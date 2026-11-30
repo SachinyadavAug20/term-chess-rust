@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-2020-12/schema",
+  "title": "termchess v1 wire envelope",
+  "description": "Every frame is exactly { v, id?, type, ts?, payload }. Field names are snake_case on the wire.",
+  "type": "object",
+  "required": ["v", "type", "payload"],
+  "properties": {
+    "v": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "type": { "type": "string" },
+    "ts": { "type": "integer" },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "TimeControl": {
+      "type": "object",
+      "required": ["initial_ms", "increment_ms"],
+      "properties": {
+        "initial_ms": { "type": "integer" },
+        "increment_ms": { "type": "integer" }
+      }
+    },
+    "User": {
+      "type": "object",
+      "required": ["user_id", "username", "rating", "games_played", "wins", "losses", "draws"],
+      "properties": {
+        "user_id": { "type": "string" },
+        "username": { "type": "string" },
+        "rating": { "type": "integer" },
+        "games_played": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "draws": { "type": "integer" }
+      }
+    },
+    "LastMove": {
+      "type": "object",
+      "required": ["from", "to", "san", "uci"],
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "san": { "type": "string" },
+        "uci": { "type": "string" }
+      }
+    },
+    "Clocks": {
+      "type": "object",
+      "required": ["white_ms", "black_ms", "active", "server_time_ms"],
+      "properties": {
+        "white_ms": { "type": "integer" },
+        "black_ms": { "type": "integer" },
+        "active": { "type": "string" },
+        "server_time_ms": { "type": "integer" }
+      }
+    }
+  }
+}

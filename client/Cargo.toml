@@ -12,5 +12,7 @@ keywords = ["chess", "tui", "terminal", "multiplayer", "game"]
 categories = ["command-line-utilities", "games"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
 
 [workspace]

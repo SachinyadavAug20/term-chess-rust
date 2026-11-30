@@ -258,7 +258,7 @@ Ticket: TICKET-01
 
 ### TICKET-02 — Versioned Wire Protocol, Shared Types, Golden Fixtures
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `76387c1`
 
 | Field | Value |
 |---|---|

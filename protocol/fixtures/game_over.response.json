@@ -1,0 +1,1 @@
+{"v":1,"type":"game_over","payload":{"match_id":"m_01J8Z3QF","result":"white_win","reason":"checkmate","winner":"u_8f21","rating_delta":{"black":-12,"white":12},"new_ratings":{"black":1483,"white":1432},"final_fen":"r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4","pgn":"1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#","ended_at":"2026-11-30T11:06:02Z"}}
