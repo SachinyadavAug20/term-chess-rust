@@ -466,7 +466,7 @@ Ticket: TICKET-05
 
 ### TICKET-06 — Legality, Check/Mate/Stalemate, Draws, SAN, Scholar's Mate
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `e26c25b`
 
 | Field | Value |
 |---|---|
