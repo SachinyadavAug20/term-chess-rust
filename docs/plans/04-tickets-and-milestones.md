@@ -365,7 +365,7 @@ Ticket: TICKET-03
 
 ### TICKET-04 — Chess Primitives: Position, PieceFactory, Board, FEN
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `6d6a10e`
 
 | Field | Value |
 |---|---|

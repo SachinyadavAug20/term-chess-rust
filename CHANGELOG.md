@@ -7,3 +7,11 @@
 - TICKET-01: scaffold monorepo, go module, cargo workspace, and CI
 - TICKET-02: versioned wire schema and Go/Rust protocol bindings
 - TICKET-03: bootstrap chessd with config, logging, and health endpoints
+
+### M2
+
+- TICKET-04: add position, piece factory, board, and FEN support
+
+- TICKET-01: scaffold monorepo, go module, cargo workspace, and CI
+- TICKET-02: versioned wire schema and Go/Rust protocol bindings
+- TICKET-03: bootstrap chessd with config, logging, and health endpoints
