@@ -15,6 +15,14 @@
 - TICKET-06: enforce legal moves with check, mate, stalemate, and SAN
 - TICKET-07: add match lifecycle, turn deque, clocks, elo, and mediator contracts
 
+### M3
+
+- TICKET-08: add sqlite persistence for users, matches, moves, and ratings
+- TICKET-09: add game manager, friend rooms, and score-based matchmaking
+- TICKET-10: add score-based matching and friend-room strategies
+- TICKET-11: implement chat mediator and websocket session transport
+
+
 - TICKET-01: scaffold monorepo, go module, cargo workspace, and CI
 - TICKET-02: versioned wire schema and Go/Rust protocol bindings
 - TICKET-03: bootstrap chessd with config, logging, and health endpoints

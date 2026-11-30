@@ -568,7 +568,7 @@ Ticket: TICKET-07
 
 ### TICKET-08 — SQLite Persistence: Users, Sessions, Matches, Moves, Ratings
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
