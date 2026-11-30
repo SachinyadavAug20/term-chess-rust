@@ -3,6 +3,8 @@ module github.com/termchess/chess/server
 go 1.26.0
 
 require (
+	github.com/gorilla/websocket v1.5.3
+	go.uber.org/goleak v1.1.12
 	golang.org/x/crypto v0.55.0
 	modernc.org/sqlite v1.60.1
 )

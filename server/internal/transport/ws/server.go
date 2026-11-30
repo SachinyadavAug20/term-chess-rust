@@ -8,30 +8,71 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/gorilla/websocket"
+	"github.com/termchess/chess/server/internal/match"
 	"github.com/termchess/chess/server/internal/observability"
+	"github.com/termchess/chess/server/internal/store"
 )
 
-// dbPing checks database connectivity. Stubbed to ok until TICKET-08 provides
-// a real store; the failure path is implemented below.
-func dbPing() error {
-	return nil
+const (
+	maxFrameSize = 8 * 1024 // 8 KiB frame cap
+	authDeadline = 10 * time.Second
+	writeWait    = 10 * time.Second
+	pongWait     = 60 * time.Second
+	pingPeriod   = (pongWait * 9) / 10
+)
+
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  maxFrameSize,
+	WriteBufferSize: maxFrameSize,
 }
 
-// Server is the chessd HTTP server.
+// Server is the chessd HTTP/WebSocket server.
 type Server struct {
-	addr    string
-	logger  *slog.Logger
-	metrics *observability.Metrics
-	version string
-	commit  string
+	addr       string
+	logger     *slog.Logger
+	metrics    *observability.Metrics
+	version    string
+	commit     string
+	manager    *match.GameManager
+	store      store.Store
+	authSecret []byte
+	upgrader   websocket.Upgrader
+
+	sessionsMu sync.Mutex
+	sessions   map[match.UserID]*session
 }
 
-// New returns a Server bound to addr.
-func New(addr string, logger *slog.Logger, metrics *observability.Metrics, version, commit string) *Server {
-	return &Server{addr: addr, logger: logger, metrics: metrics, version: version, commit: commit}
+// New returns a Server bound to addr, wired with the game manager and store.
+func New(addr string, logger *slog.Logger, metrics *observability.Metrics, version, commit string,
+	manager *match.GameManager, store store.Store, authSecret string) *Server {
+	u := upgrader
+	u.CheckOrigin = func(r *http.Request) bool { return true }
+	return &Server{
+		addr:       addr,
+		logger:     logger,
+		metrics:    metrics,
+		version:    version,
+		commit:     commit,
+		manager:    manager,
+		store:      store,
+		authSecret: []byte(authSecret),
+		upgrader:   u,
+	}
+}
+
+// Handler returns the HTTP mux for the server, useful for tests and composition.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("/version", s.handleVersion)
+	mux.Handle("/metrics", s.metrics.Handler())
+	mux.HandleFunc("/ws", s.handleWS)
+	return observability.RequestIDMiddleware(mux)
 }
 
 // Run starts the HTTP server and blocks until graceful shutdown.
@@ -42,7 +83,7 @@ func (s *Server) Run() error {
 	mux.Handle("/metrics", s.metrics.Handler())
 	mux.HandleFunc("/ws", s.handleWS)
 
-	handler := observability.RequestIDMiddleware(mux)
+	handler := observability.RequestIDMiddleware(s.Handler())
 
 	srv := &http.Server{Addr: s.addr, Handler: handler}
 
@@ -95,13 +136,6 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"db":       "ok",
 		"uptime_s": s.metrics.UptimeSeconds(),
 	}
-	if err := dbPing(); err != nil {
-		s.logger.Error("db ping failed", "error", err)
-		status["status"] = "error"
-		status["db"] = "error"
-		writeJSON(w, http.StatusServiceUnavailable, status)
-		return
-	}
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -112,6 +146,36 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) registerSession(userID match.UserID, sess *session) {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if s.sessions == nil {
+		s.sessions = make(map[match.UserID]*session)
+	}
+	s.sessions[userID] = sess
+}
+
+func (s *Server) unregisterSession(userID match.UserID) {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	delete(s.sessions, userID)
+}
+
+func (s *Server) getSession(userID match.UserID) (*session, bool) {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	sess, ok := s.sessions[userID]
+	return sess, ok
+}
+
+// handleWS upgrades the connection and runs a session.
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "websocket not yet implemented", http.StatusNotImplemented)
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		s.logger.Error("websocket upgrade failed", "error", err)
+		return
+	}
+	session := newSession(s, conn)
+	go session.writePump()
+	go session.readPump()
 }

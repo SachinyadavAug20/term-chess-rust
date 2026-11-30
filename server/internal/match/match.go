@@ -37,6 +37,9 @@ type Match struct {
 	now         func() int64
 	lastMove    int64
 	emit        EmitFunc
+	chat        *Chat
+	colleagues  map[UserID]Colleague
+	chatUsers   map[UserID]bool
 }
 
 // NewMatch constructs a Match between white and black with the given clock.
@@ -57,6 +60,9 @@ func NewMatch(id MatchID, white, black UserID, whiteRating, blackRating int,
 		now:         now,
 		lastMove:    t,
 		emit:        emit,
+		chat:        NewChat(),
+		colleagues:  make(map[UserID]Colleague),
+		chatUsers:   make(map[UserID]bool),
 	}
 }
 
@@ -276,6 +282,73 @@ func (m *Match) Result() (Result, bool) {
 	return Result{Winner: m.winner, Reason: m.reason, WhiteElo: wa, BlackElo: wb}, true
 }
 
+// WhiteUser returns the white player's user id.
+func (m *Match) WhiteUser() UserID { return m.white }
+
+// BlackUser returns the black player's user id.
+func (m *Match) BlackUser() UserID { return m.black }
+
+// Ratings returns the white and black player ratings.
+func (m *Match) Ratings() (int, int) { return m.whiteRating, m.blackRating }
+
+// LegalMovesUCI returns the UCI strings of all legal moves.
+func (m *Match) LegalMovesUCI() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.game.LegalMoves()))
+	for _, mv := range m.game.LegalMoves() {
+		out = append(out, mv.UCI())
+	}
+	return out
+}
+
+// Ply returns the number of moves played.
+func (m *Match) Ply() int { return len(m.history) }
+
+// LastMoveUCI returns the UCI of the last move, or "" if none.
+func (m *Match) LastMoveUCI() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.history) == 0 {
+		return ""
+	}
+	return m.history[len(m.history)-1].UCI
+}
+
+// InCheck reports whether the side to move is in check.
+func (m *Match) InCheck() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.game.Board()
+	side := m.game.Side()
+	return b.IsAttacked(b.KingSquare(side), side.Opposite())
+}
+
+// StatusString returns the status as a wire-safe string.
+func (m *Match) StatusString() string {
+	switch m.status {
+	case StatusCheckmate:
+		return "checkmate"
+	case StatusStalemate:
+		return "stalemate"
+	case StatusDraw:
+		return "draw"
+	case StatusResigned:
+		return "resigned"
+	case StatusTimeout:
+		return "timeout"
+	default:
+		return "in_progress"
+	}
+}
+
+// ClockMs returns remaining milliseconds for white and black.
+func (m *Match) ClockMs() (int64, int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.clock.TimeLeft(White), m.clock.TimeLeft(Black)
+}
+
 // matchStatus converts a chess.GameStatus to a MatchStatus.
 func matchStatus(st chess.GameStatus) MatchStatus {
 	switch st {
@@ -298,11 +371,6 @@ func (m *Match) ReceiveMessage(from UserID, text string) {
 		m.emit(Event{Type: EventType("chat"), MatchID: m.id, FEN: m.game.FEN()})
 	}
 }
-
-// AddUser / RemoveUser satisfy ChatMediator on behalf of the match (delegated
-// to the emit sink in TICKET-10).
-func (m *Match) AddUser(user UserID)    {}
-func (m *Match) RemoveUser(user UserID) {}
 
 // Abort terminalizes the match due to abandonment (e.g. shutdown or disconnect
 // expiry). No winner; rating is not adjusted by the match itself.

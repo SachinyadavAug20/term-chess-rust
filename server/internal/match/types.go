@@ -1,12 +1,19 @@
 package match
 
-import "github.com/termchess/chess/server/internal/chess"
+import (
+	"fmt"
+
+	"github.com/termchess/chess/server/internal/chess"
+)
 
 // Color is a side in a match.
 type Color = chess.Color
 
 // MatchID uniquely identifies a match.
 type MatchID uint64
+
+// String returns the match id as a decimal string.
+func (m MatchID) String() string { return fmt.Sprintf("%d", int64(m)) }
 
 // UserID identifies a registered player.
 type UserID string
@@ -18,6 +25,9 @@ const (
 )
 
 // Reason describes why a match ended.
+type Reason int
+
+// String returns a lowercase wire-safe reason string.
 func (r Reason) String() string {
 	switch r {
 	case ReasonResignation:
@@ -32,11 +42,31 @@ func (r Reason) String() string {
 		return "draw"
 	case ReasonAbandonment:
 		return "abandonment"
+	default:
+		return "none"
 	}
-	return "none"
 }
 
-type Reason int
+// MatchStatus is the lifecycle state of a match.
+type MatchStatus int
+
+// String returns the match status as a wire-safe string.
+func (st MatchStatus) String() string {
+	switch st {
+	case StatusCheckmate:
+		return "checkmate"
+	case StatusStalemate:
+		return "stalemate"
+	case StatusDraw:
+		return "draw"
+	case StatusResigned:
+		return "resigned"
+	case StatusTimeout:
+		return "timeout"
+	default:
+		return "in_progress"
+	}
+}
 
 const (
 	ReasonNone Reason = iota
@@ -47,9 +77,6 @@ const (
 	ReasonDraw
 	ReasonAbandonment
 )
-
-// MatchStatus is the lifecycle state of a match.
-type MatchStatus int
 
 const (
 	StatusInProgress MatchStatus = iota

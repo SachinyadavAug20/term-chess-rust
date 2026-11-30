@@ -442,3 +442,9 @@ func (m *GameManager) flushQueues() {
 		}
 	}
 }
+
+// Close stops the sweeper and releases manager resources.
+func (m *GameManager) Close() error {
+	m.sweeper.Stop()
+	return nil
+}
