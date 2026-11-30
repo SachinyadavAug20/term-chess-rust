@@ -418,7 +418,7 @@ Ticket: TICKET-04
 
 ### TICKET-05 — Pseudo-Legal Move Generation (Castling, En Passant, Promotion)
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `8a512f8`
 
 | Field | Value |
 |---|---|

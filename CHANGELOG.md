@@ -11,6 +11,7 @@
 ### M2
 
 - TICKET-04: add position, piece factory, board, and FEN support
+- TICKET-05: generate pseudo-legal moves including castling, en passant, and promotion
 
 - TICKET-01: scaffold monorepo, go module, cargo workspace, and CI
 - TICKET-02: versioned wire schema and Go/Rust protocol bindings
