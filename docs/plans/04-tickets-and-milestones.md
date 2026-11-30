@@ -673,7 +673,7 @@ Ticket: TICKET-09
 
 ### TICKET-10 — Chat Mediator Implementation + WebSocket Transport + Router
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|

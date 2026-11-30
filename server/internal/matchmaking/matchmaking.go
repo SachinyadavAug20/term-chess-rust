@@ -12,10 +12,12 @@ type TimeControl struct {
 
 // Ticket is a player waiting in a queue.
 type Ticket struct {
-	UserID     string
-	Rating     int
-	Rated      bool
-	EnqueuedAt time.Time
+	UserID      string
+	Rating      int
+	Rated       bool
+	TimeControl TimeControl
+	RoomCode    string // non-empty for friend-room tickets
+	EnqueuedAt  time.Time
 }
 
 // MatchingStrategy picks a pair of tickets from a pool. The implementation

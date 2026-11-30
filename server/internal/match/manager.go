@@ -298,10 +298,11 @@ func toTickets(pool []*queueTicket) []matchmaking.Ticket {
 	out := make([]matchmaking.Ticket, len(pool))
 	for i, t := range pool {
 		out[i] = matchmaking.Ticket{
-			UserID:     string(t.userID),
-			Rating:     t.rating,
-			Rated:      t.rated,
-			EnqueuedAt: t.enqueuedAt,
+			UserID:      string(t.userID),
+			Rating:      t.rating,
+			Rated:       t.rated,
+			TimeControl: t.timeControl,
+			EnqueuedAt:  t.enqueuedAt,
 		}
 	}
 	return out
