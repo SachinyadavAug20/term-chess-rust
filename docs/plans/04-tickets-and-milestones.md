@@ -619,7 +619,7 @@ Ticket: TICKET-08
 
 ### TICKET-09 — GameManager, Friend Rooms, Score-Based Matchmaking
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|

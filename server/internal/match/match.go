@@ -244,6 +244,8 @@ func eventTypeFor(status MatchStatus, reason Reason) EventType {
 		return EventTimeout
 	case ReasonDraw:
 		return EventDraw
+	case ReasonAbandonment:
+		return EventAbandoned
 	}
 	switch status {
 	case StatusCheckmate:
@@ -301,3 +303,14 @@ func (m *Match) ReceiveMessage(from UserID, text string) {
 // to the emit sink in TICKET-10).
 func (m *Match) AddUser(user UserID)    {}
 func (m *Match) RemoveUser(user UserID) {}
+
+// Abort terminalizes the match due to abandonment (e.g. shutdown or disconnect
+// expiry). No winner; rating is not adjusted by the match itself.
+func (m *Match) Abort() (Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.status != StatusInProgress {
+		return Event{}, ErrGameOver
+	}
+	return m.end(UserID(""), ReasonAbandonment, StatusAbandoned, "")
+}

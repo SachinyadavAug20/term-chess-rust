@@ -18,6 +18,24 @@ const (
 )
 
 // Reason describes why a match ended.
+func (r Reason) String() string {
+	switch r {
+	case ReasonResignation:
+		return "resignation"
+	case ReasonTimeout:
+		return "timeout"
+	case ReasonCheckmate:
+		return "checkmate"
+	case ReasonStalemate:
+		return "stalemate"
+	case ReasonDraw:
+		return "draw"
+	case ReasonAbandonment:
+		return "abandonment"
+	}
+	return "none"
+}
+
 type Reason int
 
 const (
@@ -27,6 +45,7 @@ const (
 	ReasonCheckmate
 	ReasonStalemate
 	ReasonDraw
+	ReasonAbandonment
 )
 
 // MatchStatus is the lifecycle state of a match.
@@ -39,6 +58,7 @@ const (
 	StatusDraw
 	StatusResigned
 	StatusTimeout
+	StatusAbandoned
 )
 
 // HistoryEntry records a single applied move.
@@ -68,6 +88,7 @@ const (
 	EventResigned    EventType = "resigned"
 	EventTimeout     EventType = "timeout"
 	EventDraw        EventType = "draw"
+	EventAbandoned   EventType = "abandoned"
 )
 
 // Result records the outcome of a completed match for rating purposes.
