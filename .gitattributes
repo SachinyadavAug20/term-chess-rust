@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+*.rs    text diff=rust
+*.go    text diff=golang
+*.toml  text
+*.json  text
+*.md    text
+*.sh    text eol=lf
+*.ps1   text eol=crlf
+
+*.png binary
+*.svg text

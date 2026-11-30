@@ -200,7 +200,7 @@ Legend: **Deps** = blocking tickets · **Effort** = ideal days · **Type** = com
 
 ### TICKET-01 — Monorepo Scaffold, Go Module, Rust Cargo Workspace, CI
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `4836b7c`
 
 | Field | Value |
 |---|---|

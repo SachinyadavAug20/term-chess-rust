@@ -1,0 +1,29 @@
+# Build output
+/bin/
+/client/target/
+/dist/
+/result
+
+# Databases
+*.db
+*.db-wal
+*.db-shm
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Logs and local state
+*.log
+.tmpdata/
+
+# Temporary cast files
+*.cast.tmp

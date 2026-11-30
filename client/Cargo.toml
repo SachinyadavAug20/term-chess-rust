@@ -1,0 +1,16 @@
+[package]
+name = "termchess"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Terminal-native online chess for developers"
+license = "MIT"
+repository = "https://github.com/termchess/chess"
+homepage = "https://github.com/termchess/chess"
+readme = "README.md"
+keywords = ["chess", "tui", "terminal", "multiplayer", "game"]
+categories = ["command-line-utilities", "games"]
+
+[dependencies]
+
+[workspace]
