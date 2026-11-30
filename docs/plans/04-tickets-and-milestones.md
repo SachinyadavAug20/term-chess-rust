@@ -310,7 +310,7 @@ Ticket: TICKET-02
 
 ### TICKET-03 — Go Server Bootstrap: Config, Logging, Health, Graceful Shutdown
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `18db510`
 
 | Field | Value |
 |---|---|
