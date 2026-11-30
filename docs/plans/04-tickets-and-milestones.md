@@ -517,7 +517,7 @@ Ticket: TICKET-06
 
 ### TICKET-07 — Match Domain: Turn Deque, Clocks, History, Resign, Elo, Mediator Contracts
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `30baa47`
 
 | Field | Value |
 |---|---|
