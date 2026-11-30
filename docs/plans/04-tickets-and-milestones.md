@@ -119,16 +119,14 @@ Release commits append `Release: vX.Y.Z` instead of a ticket (see §2.8).
 ### 2.4 Branching & merge policy
 
 ```
-main                          ← protected
-ticket/07-match-lifecycle     ← one branch per ticket, from main
-release/v0.1.0                ← optional, only for release hardening
+main                          ← protected (only branch)
 ```
 
-- Branch name: `ticket/<NN>-<kebab-slug>`.
-- Exactly one commit on the branch relative to `main`.
-- PR title = commit subject; PR body = the ticket's acceptance checklist.
-- Merge with **rebase** (never squash — squashing rewrites the mandated commit).
-- Rebase on `main` and re-run the verification command immediately before merging.
+- Every ticket is committed **directly onto `main`** in a clean, linear history.
+- No `ticket/*` branches. No feature branches. No pull requests. No merge commits.
+- Exactly one atomic conventional commit per ticket, directly on `main`, in numeric order.
+- Subject ≤ 72 chars, no trailing period, with `Ticket: TICKET-NN` trailer.
+- Re-run the verification command immediately before each commit.
 
 ### 2.5 Keep files modular
 
