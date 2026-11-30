@@ -1,7 +1,6 @@
 package matchmaking
 
 import (
-	"sort"
 	"time"
 )
 
@@ -23,12 +22,39 @@ type groupKey struct {
 	rated       bool
 }
 
+// sortIndicesByRating sorts order in place by pool rating (quicksort, no
+// reflection overhead).
+func sortIndicesByRating(pool []Ticket, order []int) {
+	var quicksort func(lo, hi int)
+	quicksort = func(lo, hi int) {
+		if lo >= hi {
+			return
+		}
+		pivot := pool[order[hi]].Rating
+		i := lo
+		for j := lo; j < hi; j++ {
+			if pool[order[j]].Rating < pivot {
+				order[i], order[j] = order[j], order[i]
+				i++
+			}
+		}
+		order[i], order[hi] = order[hi], order[i]
+		quicksort(lo, i-1)
+		quicksort(i+1, hi)
+	}
+	quicksort(0, len(order)-1)
+}
+
 func (s ScoreBasedMatching) FindMatch(pool []Ticket) (*Ticket, *Ticket, bool) {
 	n := len(pool)
 	if n < 2 {
 		return nil, nil, false
 	}
 	now := time.Now()
+	waits := make([]int64, n)
+	for i := range pool {
+		waits[i] = now.Sub(pool[i].EnqueuedAt).Nanoseconds()
+	}
 	groups := map[groupKey][]int{}
 	for i := range pool {
 		groups[groupKey{pool[i].TimeControl, pool[i].Rated}] = append(groups[groupKey{pool[i].TimeControl, pool[i].Rated}], i)
@@ -41,9 +67,9 @@ func (s ScoreBasedMatching) FindMatch(pool []Ticket) (*Ticket, *Ticket, bool) {
 		if len(idxs) < 2 {
 			continue
 		}
-		// Sort the group's own slice in place; we own it.
-		sort.Slice(idxs, func(a, b int) bool { return pool[idxs[a]].Rating < pool[idxs[b]].Rating })
-		i, j, d, ok := s.bestAdjacent(idxs, pool, now)
+		order := append([]int(nil), idxs...)
+		sortIndicesByRating(pool, order)
+		i, j, d, ok := s.bestAdjacent(order, pool, waits, now)
 		if !ok {
 			continue
 		}
@@ -67,13 +93,13 @@ func (s ScoreBasedMatching) FindMatch(pool []Ticket) (*Ticket, *Ticket, bool) {
 		}
 	}
 	if bestI < 0 {
-		return s.fallback(pool, now)
+		return s.fallback(pool, waits, now)
 	}
 	a, b := pool[bestI], pool[bestJ]
 	return &a, &b, true
 }
 
-func (s ScoreBasedMatching) bestAdjacent(order []int, pool []Ticket, now time.Time) (int, int, int, bool) {
+func (s ScoreBasedMatching) bestAdjacent(order []int, pool []Ticket, waits []int64, now time.Time) (int, int, int, bool) {
 	bestI, bestJ := -1, -1
 	bestDelta := -1
 	bestMinEnq := time.Time{}
@@ -88,8 +114,8 @@ func (s ScoreBasedMatching) bestAdjacent(order []int, pool []Ticket, now time.Ti
 		if d < 0 {
 			d = -d
 		}
-		wi := now.Sub(ti.EnqueuedAt).Nanoseconds()
-		wj := now.Sub(tj.EnqueuedAt).Nanoseconds()
+		wi := waits[i]
+		wj := waits[j]
 		wait := wi
 		if wj > wait {
 			wait = wj
@@ -121,21 +147,27 @@ func (s ScoreBasedMatching) bestAdjacent(order []int, pool []Ticket, now time.Ti
 	return bestI, bestJ, bestDelta, true
 }
 
-// toleranceNanos returns the rating tolerance for a wait expressed in
-// nanoseconds, using integer arithmetic only.
-func toleranceNanos(waitNanos int64) int {
-	tol := 100 + int(waitNanos/100000000) // 1e8 ns per rating point (0.1s)
-	switch {
-	case tol < 100:
-		return 100
-	case tol > 800:
-		return 800
-	default:
-		return tol
+func tieBetter(pool []Ticket, i, j, bestI, bestJ int, bestMinEnq time.Time, bestIDStr string) bool {
+	ti, tj := pool[i], pool[j]
+	minEnq := ti.EnqueuedAt
+	if tj.EnqueuedAt.Before(minEnq) {
+		minEnq = tj.EnqueuedAt
 	}
+	idA, idB := ti.UserID, tj.UserID
+	if idA > idB {
+		idA, idB = idB, idA
+	}
+	idStr := idA + "|" + idB
+	if minEnq.Before(bestMinEnq) {
+		return true
+	}
+	if minEnq.Equal(bestMinEnq) && idStr < bestIDStr {
+		return true
+	}
+	return false
 }
 
-func (s ScoreBasedMatching) fallback(pool []Ticket, now time.Time) (*Ticket, *Ticket, bool) {
+func (s ScoreBasedMatching) fallback(pool []Ticket, waits []int64, now time.Time) (*Ticket, *Ticket, bool) {
 	n := len(pool)
 	bestI, bestJ := -1, -1
 	bestDelta := -1

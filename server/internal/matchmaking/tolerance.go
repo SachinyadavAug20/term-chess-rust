@@ -21,3 +21,17 @@ func ToleranceFor(waitSeconds float64) int {
 const MaxTolerance = 800
 
 var _ = time.Second
+
+// toleranceNanos returns the rating tolerance for a wait expressed in
+// nanoseconds, using integer arithmetic only.
+func toleranceNanos(waitNanos int64) int {
+	tol := 100 + int(waitNanos/100000000) // 1e8 ns per rating point (0.1 s)
+	switch {
+	case tol < 100:
+		return 100
+	case tol > 800:
+		return 800
+	default:
+		return tol
+	}
+}
