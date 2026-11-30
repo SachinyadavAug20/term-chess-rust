@@ -1,12 +1,33 @@
-# ♟ termchess
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="termchess" width="80" height="80" />
+</p>
 
-**chess.com in your terminal.** A fast, keyboard-driven online chess platform for people who
-live in a shell. Rust `ratatui` clients, an authoritative Go WebSocket server, live matchmaking,
-friend rooms, and in-match chat — no browser, no mouse, no Electron.
+<h1 align="center">termchess</h1>
+
+<p align="center"><strong>Terminal-native online chess for developers — chess.com in your shell.</strong></p>
+
+<p align="center"><em>Ratatui TUI · Authoritative Go WebSocket server · Live matchmaking · Friend rooms · In-match chat</em></p>
 
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="termchess — a terminal window beside a chess king and queen" width="480">
+  <a href="https://go.dev"><img src="https://img.shields.io/badge/Go_1.23-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go" /></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust" /></a>
+  <a href="https://ratatui.rs"><img src="https://img.shields.io/badge/Ratatui-FF6B6B?style=flat-square" alt="Ratatui" /></a>
+  <a href="https://www.sqlite.org"><img src="https://img.shields.io/badge/SQLite-07405E?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" /></a>
+  <a href="https://github.com/gorilla/websocket"><img src="https://img.shields.io/badge/WebSocket-FF6B6B?style=flat-square" alt="WebSocket" /></a>
 </p>
+
+<hr />
+
+<p align="center"><strong>TERMCHESS — KEYBOARD-DRIVEN ONLINE CHESS, BUILT IN RUST &amp; GO</strong></p>
+
+<p align="center">RUST · RATATUI · GO · WEBSOCKETS · SQLITE · TERMINAL</p>
+
+<p align="center">
+  <a href="https://github.com/termchess/chess"><strong>GitHub</strong></a> ·
+  Terminal-first · No browser · No Electron
+</p>
+
+<hr />
 
 ---
 
