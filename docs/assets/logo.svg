@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" role="img" aria-labelledby="title desc">
+  <title id="title">termchess</title>
+  <desc id="desc">A terminal window mark beside a chess king and queen.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="1" stop-color="#141E36"/>
+    </linearGradient>
+    <linearGradient id="piece" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7FAFF"/>
+      <stop offset="1" stop-color="#B9C6DE"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F3D48B"/>
+      <stop offset="1" stop-color="#D9A441"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- panel -->
+  <rect x="1" y="1" width="478" height="158" rx="24" fill="url(#bg)" stroke="#2B3A5C" stroke-width="2"/>
+
+  <!-- ratatui-inspired terminal mark -->
+  <rect x="36" y="40" width="80" height="80" rx="14" fill="#111A2E" stroke="#3D4E75" stroke-width="2"/>
+  <circle cx="51" cy="53" r="3" fill="#FF6B6B"/>
+  <circle cx="62" cy="53" r="3" fill="#FFD166"/>
+  <circle cx="73" cy="53" r="3" fill="#6BCB77"/>
+  <path d="M55 71 v38 M55 71 h15 a12 12 0 0 1 0 24 h-15 M70 95 l17 14"
+        fill="none" stroke="#EAF0FB" stroke-width="8"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- divider -->
+  <line x1="146" y1="34" x2="146" y2="126" stroke="#2B3A5C" stroke-width="2"/>
+
+  <!-- king -->
+  <g fill="url(#piece)">
+    <rect x="245" y="20" width="10" height="28" rx="2"/>
+    <rect x="236" y="29" width="28" height="10" rx="2"/>
+    <path d="M214 74 C218 57 226 49 234 61 L250 47 L266 61 C274 49 282 57 286 74 Z"/>
+    <rect x="218" y="84" width="64" height="8" rx="3"/>
+    <path d="M222 92 C222 110 230 119 236 130 L264 130 C270 119 278 110 278 92 Z"/>
+    <rect x="212" y="128" width="76" height="12" rx="4"/>
+  </g>
+
+  <!-- queen -->
+  <g>
+    <circle cx="380" cy="24" r="6" fill="url(#gold)" filter="url(#glow)"/>
+    <path d="M340 72 L344 46 L358 62 L370 42 L380 58 L390 42 L402 62 L416 46 L420 72 Z"
+          fill="url(#piece)"/>
+    <circle cx="344" cy="46" r="4.5" fill="url(#gold)"/>
+    <circle cx="370" cy="42" r="4.5" fill="url(#gold)"/>
+    <circle cx="390" cy="42" r="4.5" fill="url(#gold)"/>
+    <circle cx="416" cy="46" r="4.5" fill="url(#gold)"/>
+    <rect x="342" y="72" width="76" height="10" rx="3" fill="url(#piece)"/>
+    <rect x="348" y="82" width="64" height="8" rx="3" fill="url(#piece)"/>
+    <path d="M352 90 C352 109 360 118 366 130 L394 130 C400 118 408 109 408 90 Z"
+          fill="url(#piece)"/>
+    <rect x="342" y="128" width="76" height="12" rx="4" fill="url(#piece)"/>
+  </g>
+
+  <!-- prompt accent -->
+  <rect x="44" y="128" width="18" height="4" rx="2" fill="#8AB4F8" opacity="0.55"/>
+  <rect x="66" y="128" width="6" height="4" rx="2" fill="#8AB4F8" opacity="0.3"/>
+</svg>

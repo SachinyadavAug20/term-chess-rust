@@ -4,27 +4,9 @@
 live in a shell. Rust `ratatui` clients, an authoritative Go WebSocket server, live matchmaking,
 friend rooms, and in-match chat — no browser, no mouse, no Electron.
 
-```
-┌ magnus_fan 1495 ──────────────────────────────── 09:57  ● live ────┐
-│ ┌ Board ─────────────────────────┐ ┌ Moves ──────────────────────┐ │
-│ │   a  b  c  d  e  f  g  h       │ │ 1. e4      e5               │ │
-│ │ 8 ♜ ♞ ♝ ♛ ♚ ♝ ♞ ♜  8          │ │ 2. Bc4     Nc6              │ │
-│ │ 7 ♟ ♟ ♟ ♟ ♟ ♟ ♟ ♟  7          │ │ 3. Qh5     Nf6??            │ │
-│ │ 6 · · · · · · · ·  6          │ │ 4. Qxf7#                    │ │
-│ │ 5 · · · · · · · ·  5          │ │                             │ │
-│ │ 4 · · · · ♙ · · ·  4          │ │ white 09:57   black 09:41   │ │
-│ │ 3 · · · · · · · ·  3          │ │                             │ │
-│ │ 2 ♙ ♙ ♙ ♙ · ♙ ♙ ♙  2          │ │ captured  ♟        ♙        │ │
-│ │ 1 ♖ ♘ ♗ ♕ ♔ ♗ ♘ ♖  1          │ │                             │ │
-│ │   a  b  c  d  e  f  g  h       │ └─────────────────────────────┘ │
-│ └────────────────────────────────┘ ┌ Chat ───────────────────────┐ │
-│                                    │ magnus_fan  gl hf           │ │
-│                                    │ sachin      gl!             │ │
-│                                    │ > _                         │ │
-│                                    └─────────────────────────────┘ │
-│ NORMAL  hjkl move · Enter select · e2e4 type · Tab chat · : command │
-└─────────────────────────────────────────────────────────────────────┘
-```
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="termchess — a terminal window beside a chess king and queen" width="480">
+</p>
 
 ---
 
@@ -339,6 +321,7 @@ project/                    ← this repository
 ├── client/                 # Rust: termchess (ratatui + tokio)
 ├── deploy/                 # fly.toml, railway.json, smoke tests
 ├── docs/plans/             # mirrored design docs (00–05)
+├── docs/assets/            # logo and demo recordings
 └── .github/workflows/      # ci.yml, release.yml, publish.yml
 ```
 
