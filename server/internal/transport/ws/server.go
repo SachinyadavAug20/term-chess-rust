@@ -65,6 +65,18 @@ func New(addr string, logger *slog.Logger, metrics *observability.Metrics, versi
 	}
 }
 
+// stopAllAbandonmentTimers cancels every pending abandonment timer across all
+// sessions. It is used by the test harness so that no timer goroutine leaks
+// when clients disconnect abruptly (e.g. a read deadline expiring), which
+// would otherwise leave a 30s abandonment timer running past goleak checks.
+func (s *Server) StopAllAbandonmentTimers() {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	for _, sess := range s.sessions {
+		sess.cancelAbandonTimer()
+	}
+}
+
 // Handler returns the HTTP mux for the server, useful for tests and composition.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

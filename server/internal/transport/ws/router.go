@@ -54,9 +54,48 @@ func (s *session) handleQueueJoin(msg *protocol.ClientMsg) error {
 		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
 	}
 	if matchObj != nil {
-		return s.sendMatchFound(matchObj)
+		// A match was formed: notify both players with their respective colours.
+		if err := s.sendMatchFound(matchObj); err != nil {
+			return err
+		}
+		return s.notifyOpponentMatchFound(matchObj)
 	}
 	return nil
+}
+
+// notifyOpponentMatchFound delivers match_found to the waiting opponent's
+// session (if still connected) and registers it as a chat colleague.
+func (s *session) notifyOpponentMatchFound(m *match.Match) error {
+	opponent := match.UserID("")
+	if s.userID == m.WhiteUser() {
+		opponent = m.BlackUser()
+	} else {
+		opponent = m.WhiteUser()
+	}
+	osess, ok := s.server.getSession(opponent)
+	if !ok || osess.closed.Load() {
+		return nil
+	}
+	osess.setMatch(m)
+	m.AddColleague(opponent, osess)
+	color := "white"
+	if opponent == m.BlackUser() {
+		color = "black"
+	}
+	wr, br := m.Ratings()
+	youRating, oppRating := wr, br
+	if opponent == m.BlackUser() {
+		youRating, oppRating = br, wr
+	}
+	return osess.sendEvent("match_found", protocol.MatchFound{
+		MatchID:     m.ID().String(),
+		Rated:       true,
+		Color:       color,
+		You:         protocol.User{UserID: string(opponent), Username: osess.username, Rating: youRating, GamesPlayed: 0},
+		Opponent:    protocol.User{UserID: string(s.userID), Username: s.username, Rating: oppRating, GamesPlayed: 0},
+		TimeControl: protocol.TimeControl{InitialMS: 60000, IncrementMS: 0},
+		StartedAt:   time.Now().Format(time.RFC3339),
+	}, "")
 }
 
 func (s *session) handleCreateFriendRoom(msg *protocol.ClientMsg) error {
@@ -208,7 +247,35 @@ func (s *session) handleResumeMatch(msg *protocol.ClientMsg) error {
 	s.setMatch(m)
 	s.cancelAbandonTimer()
 	m.AddColleague(s.userID, s)
-	return s.sendEvent("opponent_reconnected", protocol.OpponentReconnected{UserID: string(s.userID)}, "")
+	// Backfill the reconnecting client with the current board state and clocks.
+	bs := boardStateSync(m, match.Event{})
+	wms, bms := m.ClockMs()
+	bs.Clocks = protocol.Clocks{
+		WhiteMS:      int(wms),
+		BlackMS:      int(bms),
+		Active:       m.Front().String(),
+		ServerTimeMS: time.Now().UnixMilli(),
+	}
+	bs.Players = protocol.Players{
+		White: protocol.Player{UserID: string(m.WhiteUser()), Rating: 0, Connected: true},
+		Black: protocol.Player{UserID: string(m.BlackUser()), Rating: 0, Connected: true},
+	}
+	_ = s.sendEvent("board_state_sync", bs, "")
+	// Notify the opponent that the player reconnected.
+	opponent := match.UserID("")
+	if s.userID == m.WhiteUser() {
+		opponent = m.BlackUser()
+	} else {
+		opponent = m.WhiteUser()
+	}
+	if osess, ok := s.server.getSession(opponent); ok && !osess.closed.Load() {
+		// The opponent reconnected within the grace window: cancel their
+		// pending abandonment timer so the match is not wrongly ended and no
+		// timer goroutine is leaked.
+		osess.cancelAbandonTimer()
+		_ = osess.sendEvent("opponent_reconnected", protocol.OpponentReconnected{UserID: string(s.userID)}, "")
+	}
+	return nil
 }
 
 func (s *session) broadcastSync(bs protocol.BoardStateSync) error {

@@ -201,10 +201,14 @@ func (s *SQLiteStore) RecordResult(result GameResult) error {
 	defer tx.Rollback()
 
 	// 1. match
+	var winnerID interface{} = result.WinnerID
+	if result.WinnerID == "" {
+		winnerID = nil
+	}
 	if err := s.recordOp(func() error {
 		_, err := tx.Exec(`INSERT INTO matches(id, white_id, black_id, winner_id, reason, ended_at)
 			VALUES (?, ?, ?, ?, ?, ?)`,
-			result.MatchID, result.WhiteID, result.BlackID, result.WinnerID, result.Reason, time.Now().UTC().Format(time.RFC3339))
+			result.MatchID, result.WhiteID, result.BlackID, winnerID, result.Reason, time.Now().UTC().Format(time.RFC3339))
 		return err
 	}); err != nil {
 		return err
@@ -302,10 +306,12 @@ func (s *SQLiteStore) RecentGames(userID string, n int) ([]Game, error) {
 	var out []Game
 	for rows.Next() {
 		var g Game
+		var winner sql.NullString
 		var ended string
-		if err := rows.Scan(&g.ID, &g.WhiteID, &g.BlackID, &g.WinnerID, &g.Reason, &ended); err != nil {
+		if err := rows.Scan(&g.ID, &g.WhiteID, &g.BlackID, &winner, &g.Reason, &ended); err != nil {
 			return nil, err
 		}
+		g.WinnerID = winner.String
 		if t, err := time.Parse(time.RFC3339, ended); err == nil {
 			g.EndedAt = t
 		}

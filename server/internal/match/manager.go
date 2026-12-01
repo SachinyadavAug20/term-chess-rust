@@ -207,16 +207,19 @@ var ErrMatchNotFound = errors.New("match not found")
 // match from the registry (under lock) and persists the result via the store
 // strictly outside the lock.
 func (m *GameManager) handleEvent(ev Event) {
-	if ev.Type != EventResigned && ev.Type != EventTimeout && ev.Type != EventDraw && ev.Type != EventAbandoned {
-		return
-	}
 	m.lock()
 	match := m.activeMatches[ev.MatchID]
 	if match == nil {
 		m.unlock()
 		return
 	}
+	// Only terminal matches produce a persisted result; a non-terminal
+	// move_applied (Result() == !ok) is ignored here.
 	res, ok := match.Result()
+	if !ok {
+		m.unlock()
+		return
+	}
 	history := match.History()
 	white, black := match.white, match.black
 	delete(m.activeMatches, ev.MatchID)
@@ -228,7 +231,7 @@ func (m *GameManager) handleEvent(ev Event) {
 	}
 	m.unlock()
 
-	if !ok || m.store == nil {
+	if m.store == nil {
 		return
 	}
 	moves := make([]store.Move, 0, len(history))

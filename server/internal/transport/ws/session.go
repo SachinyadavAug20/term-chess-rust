@@ -185,14 +185,26 @@ func (s *session) cancelAbandonTimer() {
 
 func (s *session) handleAbandon(m *match.Match) {
 	s.matchMu.Lock()
-	if s.match != nil || s.closed.Load() {
+	if s.closed.Load() {
 		s.matchMu.Unlock()
-		return // reconnected or session active
+		return // session closed; nothing to abandon
 	}
 	s.matchMu.Unlock()
-	// End the match as abandonment; the emit sink (match manager) persists
-	// the rating exactly once via RecordResult.
-	_, _ = m.Abort()
+	// The timer owner is still connected while their opponent never
+	// reconnected within the grace window, so end the match as abandonment
+	// and notify the remaining player.
+	ev, err := m.Abort()
+	if err != nil {
+		return // already ended
+	}
+	_ = s.sendEvent("game_over", map[string]any{
+		"match_id":  m.ID().String(),
+		"result":    ev.Status.String(),
+		"reason":    ev.Reason.String(),
+		"winner":    string(ev.Winner),
+		"final_fen": m.FEN(),
+		"ended_at":  time.Now().UTC().Format(time.RFC3339),
+	}, "")
 }
 
 // sendEvent marshals a typed envelope and pushes it to the write pump.
