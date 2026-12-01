@@ -3,7 +3,7 @@
 use crate::model::{Model, Screen};
 use crate::ui::theme::{Role, Theme};
 use crate::ui::widgets::{apply_theme, frame};
-use crate::ui::{board, help, history, lobby, status};
+use crate::ui::{board, chat, help, history, lobby, status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -28,10 +28,21 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
         Screen::Match => {
             let bchunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(70), Constraint::Percentage(30)])
+                .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
                 .split(chunks[0]);
             board::BoardWidget::render(buf, bchunks[0], model, &theme);
-            history::HistoryWidget::render(buf, bchunks[1], model, &theme);
+            let right_chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(bchunks[1]);
+            history::HistoryWidget::render(buf, right_chunks[0], model, &theme);
+            chat::ChatWidget::render(
+                buf,
+                right_chunks[1],
+                model,
+                &theme,
+                matches!(model.board.focus, crate::model::FocusMode::Chat),
+            );
         }
     }
 

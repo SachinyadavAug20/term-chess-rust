@@ -5,6 +5,7 @@ use crate::chess::board::{Board, Color, PieceKind, Square};
 use crate::chess::input::MoveCandidate;
 use crate::config::Config;
 use crate::protocol::{TimeControl, User};
+use std::collections::VecDeque;
 use std::time::Instant;
 
 /// Top-level screens.
@@ -108,6 +109,85 @@ impl LobbyModel {
     }
 }
 
+/// Focus mode for the match screen: board input, chat composition, or command palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusMode {
+    #[default]
+    Board,
+    Chat,
+    Command,
+}
+
+/// A single chat message.
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+    pub id: u64,
+    pub user: Option<String>,
+    pub text: String,
+    pub system: bool,
+    pub timestamp: Instant,
+}
+
+/// Chat screen state with 200-message ring buffer.
+#[derive(Debug, Clone, Default)]
+pub struct ChatModel {
+    pub messages: VecDeque<ChatMessage>,
+    pub draft: String,
+    pub scroll_offset: usize,
+    pub unread_count: u32,
+    pub at_bottom: bool,
+}
+
+const CHAT_RING_SIZE: usize = 200;
+
+impl ChatModel {
+    pub fn new() -> Self {
+        Self {
+            messages: VecDeque::with_capacity(CHAT_RING_SIZE),
+            draft: String::new(),
+            scroll_offset: 0,
+            unread_count: 0,
+            at_bottom: true,
+        }
+    }
+
+    pub fn push(&mut self, msg: ChatMessage) {
+        if self.messages.len() >= CHAT_RING_SIZE {
+            self.messages.pop_front();
+        }
+        self.messages.push_back(msg);
+        if self.at_bottom {
+            self.scroll_offset = 0;
+        } else {
+            self.unread_count += 1;
+        }
+    }
+}
+
+/// Game over state.
+#[derive(Debug, Clone, Default)]
+pub struct GameOverModel {
+    pub result: String,
+    pub reason: String,
+    pub final_move: Option<String>,
+    pub rating_delta: i32,
+    pub shown: bool,
+}
+
+/// Resign confirmation state.
+#[derive(Debug, Clone, Default)]
+pub struct ResignConfirmModel {
+    pub shown: bool,
+}
+
+/// Command palette state.
+#[derive(Debug, Clone, Default)]
+pub struct CommandPaletteModel {
+    pub open: bool,
+    pub input: String,
+    pub error: Option<String>,
+}
+
 /// Board screen state.
 #[derive(Debug, Clone, Default)]
 pub struct BoardModel {
@@ -130,6 +210,12 @@ pub struct BoardModel {
     pub captured_white: Vec<PieceKind>,
     pub captured_black: Vec<PieceKind>,
     pub history_ply: i32,
+    // Match-level overlay states
+    pub focus: FocusMode,
+    pub chat: ChatModel,
+    pub command: CommandPaletteModel,
+    pub resign_confirm: ResignConfirmModel,
+    pub game_over: GameOverModel,
 }
 
 impl BoardModel {
@@ -154,6 +240,11 @@ impl BoardModel {
             captured_white: Vec::new(),
             captured_black: Vec::new(),
             history_ply: 0,
+            focus: FocusMode::Board,
+            chat: ChatModel::new(),
+            command: CommandPaletteModel::default(),
+            resign_confirm: ResignConfirmModel::default(),
+            game_over: GameOverModel::default(),
         }
     }
 

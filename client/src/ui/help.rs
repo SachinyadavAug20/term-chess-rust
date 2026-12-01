@@ -23,7 +23,7 @@ impl HelpOverlay {
             ("Tab", "board ↔ chat focus"),
             ("hjkl / arrows", "move cursor (clamped)"),
             ("HJKL", "jump 4 squares"),
-            ("Enter", "select / move"),
+            ("Enter", "select / move / send chat"),
             ("f", "flip board orientation"),
             (":", "command palette"),
             ("q", "resign / quit confirm"),

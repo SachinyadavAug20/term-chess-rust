@@ -1,13 +1,13 @@
 //! Benchmark for board rendering performance. Target: < 4 ms per redraw.
 //! Run with: cargo bench --bench board_render
 
-use std::time::Instant;
-use termchess::config::{Config, ColorChoice, UrlSource};
-use termchess::model::{Model, Screen};
-use termchess::ui::theme::Theme;
-use termchess::ui::board::BoardWidget;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use std::time::Instant;
+use termchess::config::{ColorChoice, Config, UrlSource};
+use termchess::model::{Model, Screen};
+use termchess::ui::board::BoardWidget;
+use termchess::ui::theme::Theme;
 
 #[test]
 fn bench_board_render() {
@@ -20,8 +20,7 @@ fn bench_board_render() {
     };
     let mut model = Model::new(config);
     model.screen = Screen::Match;
-    model.board.fen =
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
+    model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
     let theme = Theme::color();
 
     let mut times = Vec::new();

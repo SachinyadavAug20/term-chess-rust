@@ -21,6 +21,8 @@ pub enum Cmd {
     PersistToken { token: String },
     /// Load the persisted session token.
     LoadToken,
+    /// Store the current match ID for resume-on-reconnect.
+    SetMatchId(String),
     /// Print config and exit (handled in main before the loop starts).
     ShowConfig,
 }

@@ -182,6 +182,7 @@ fn exec(tx: &mpsc::UnboundedSender<Cmd>, _model: &mut Model, cmd: Cmd) -> io::Re
             persist_token(&token)?;
         }
         Cmd::LoadToken => {}
+        Cmd::SetMatchId(_) => {} // stored in WsClient for resume-on-reconnect
         Cmd::ShowConfig => {}
     }
     Ok(())

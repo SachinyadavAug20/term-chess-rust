@@ -100,6 +100,43 @@ pub enum BoardMsg {
     },
     /// Clear error flash.
     ClearBoardError,
+    /// Toggle focus between board and chat.
+    ToggleFocus,
+    /// Set focus mode explicitly.
+    SetFocus(super::model::FocusMode),
+    /// Type a character into the chat draft.
+    ChatInput(char),
+    /// Backspace in the chat draft.
+    ChatBackspace,
+    /// Send the chat draft.
+    ChatSend,
+    /// Scroll chat by delta lines.
+    ChatScroll(i8),
+    /// Open the command palette.
+    CommandOpen,
+    /// Type a character into the command palette input.
+    CommandInput(char),
+    /// Backspace in the command palette input.
+    CommandBackspace,
+    /// Execute the command palette input.
+    CommandExecute,
+    /// Cancel the command palette (Esc).
+    CommandCancel,
+    /// Open the resign confirmation overlay.
+    Resign,
+    /// Confirm or cancel resign.
+    ResignConfirm { confirmed: bool },
+    /// Show the game over overlay.
+    GameOverShown {
+        result: String,
+        reason: String,
+        final_move: Option<String>,
+        rating_delta: i32,
+    },
+    /// Request a rematch.
+    Rematch,
+    /// Return to lobby from game over.
+    LobbyFromGameOver,
 }
 
 /// Promotion piece kind for UI.
@@ -127,6 +164,22 @@ impl std::fmt::Display for BoardMsg {
             BoardMsg::SetLegalTargets(_) => write!(f, "SetLegalTargets(...)"),
             BoardMsg::ApplySync { .. } => write!(f, "ApplySync(...)"),
             BoardMsg::ClearBoardError => write!(f, "ClearBoardError"),
+            BoardMsg::ToggleFocus => write!(f, "ToggleFocus"),
+            BoardMsg::SetFocus(_) => write!(f, "SetFocus(...)"),
+            BoardMsg::ChatInput(c) => write!(f, "ChatInput({c})"),
+            BoardMsg::ChatBackspace => write!(f, "ChatBackspace"),
+            BoardMsg::ChatSend => write!(f, "ChatSend"),
+            BoardMsg::ChatScroll(d) => write!(f, "ChatScroll({d})"),
+            BoardMsg::CommandOpen => write!(f, "CommandOpen"),
+            BoardMsg::CommandInput(c) => write!(f, "CommandInput({c})"),
+            BoardMsg::CommandBackspace => write!(f, "CommandBackspace"),
+            BoardMsg::CommandExecute => write!(f, "CommandExecute"),
+            BoardMsg::CommandCancel => write!(f, "CommandCancel"),
+            BoardMsg::Resign => write!(f, "Resign"),
+            BoardMsg::ResignConfirm { confirmed } => write!(f, "ResignConfirm({confirmed})"),
+            BoardMsg::GameOverShown { .. } => write!(f, "GameOverShown(...)"),
+            BoardMsg::Rematch => write!(f, "Rematch"),
+            BoardMsg::LobbyFromGameOver => write!(f, "LobbyFromGameOver"),
         }
     }
 }

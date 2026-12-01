@@ -5,7 +5,7 @@ use crate::chess::board::{Color, PieceKind, Square};
 use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
-use crate::model::{ConnState, FriendRoom, Model, Screen};
+use crate::model::{ConnState, FocusMode, FriendRoom, GameOverModel, Model, Screen};
 use crate::protocol::{ClientMsg, QueueLeave};
 use crossterm::event::Event;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -137,77 +137,173 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         if modifiers.contains(KeyModifiers::CONTROL) {
             return None;
         }
+        let b = &model.board;
+        let focus = b.focus;
+        let game_over = b.game_over.shown;
+        let _ = b;
+
         match code {
-            KeyCode::Char('h') | KeyCode::Left => {
-                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: -1, dy: 0 });
+            KeyCode::Tab => {
+                return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
-            KeyCode::Char('j') | KeyCode::Down => {
-                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 0, dy: 1 });
+            KeyCode::Char(':') => {
+                return crate::update::update_board(model, BoardMsg::CommandOpen);
             }
-            KeyCode::Char('k') | KeyCode::Up => {
-                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 0, dy: -1 });
-            }
-            KeyCode::Char('l') | KeyCode::Right => {
-                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 1, dy: 0 });
-            }
-            KeyCode::Char('H') => {
-                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: -4, dy: 0 });
-            }
-            KeyCode::Char('J') => {
-                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: 0, dy: 4 });
-            }
-            KeyCode::Char('K') => {
-                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: 0, dy: -4 });
-            }
-            KeyCode::Char('L') => {
-                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: 4, dy: 0 });
-            }
-            KeyCode::Char('f') => {
-                return crate::update::update_board(model, BoardMsg::Flip);
-            }
-            KeyCode::Char('c') | KeyCode::Enter => {
-                return crate::update::update_board(model, BoardMsg::Enter);
-            }
-            KeyCode::Char(c) => {
-                if model.board.promotion_overlay {
-                    match c.to_ascii_lowercase() {
-                        'q' => {
-                            return crate::update::update_board(
-                                model,
-                                BoardMsg::Promote(PromoPiece::Queen),
-                            )
-                        }
-                        'r' => {
-                            return crate::update::update_board(
-                                model,
-                                BoardMsg::Promote(PromoPiece::Rook),
-                            )
-                        }
-                        'b' => {
-                            return crate::update::update_board(
-                                model,
-                                BoardMsg::Promote(PromoPiece::Bishop),
-                            )
-                        }
-                        'n' => {
-                            return crate::update::update_board(
-                                model,
-                                BoardMsg::Promote(PromoPiece::Knight),
-                            )
-                        }
-                        _ => {}
-                    }
-                } else {
-                    return crate::update::update_board(model, BoardMsg::InputChar(c));
+            KeyCode::Char('q') => {
+                if focus != FocusMode::Chat && focus != FocusMode::Command && !game_over {
+                    return crate::update::update_board(model, BoardMsg::Resign);
                 }
             }
-            KeyCode::Backspace => {
-                return crate::update::update_board(model, BoardMsg::Backspace);
+            KeyCode::Char('r') => {
+                if game_over {
+                    return crate::update::update_board(model, BoardMsg::Rematch);
+                }
+            }
+            KeyCode::Char('l') => {
+                if game_over {
+                    return crate::update::update_board(model, BoardMsg::LobbyFromGameOver);
+                }
             }
             KeyCode::Esc => {
+                if focus == FocusMode::Command {
+                    return crate::update::update_board(model, BoardMsg::CommandCancel);
+                }
+                if focus == FocusMode::Chat {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::SetFocus(FocusMode::Board),
+                    );
+                }
                 return crate::update::update_board(model, BoardMsg::Select);
             }
-            _ => return None,
+            _ => {}
+        }
+
+        // Focus-specific input
+        match focus {
+            FocusMode::Board => match code {
+                KeyCode::Char('h') | KeyCode::Left => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: -1, dy: 0 },
+                    );
+                }
+                KeyCode::Char('j') | KeyCode::Down => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: 0, dy: 1 },
+                    );
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: 0, dy: -1 },
+                    );
+                }
+                KeyCode::Char('l') | KeyCode::Right => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: 1, dy: 0 },
+                    );
+                }
+                KeyCode::Char('H') => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::JumpCursor { dx: -4, dy: 0 },
+                    );
+                }
+                KeyCode::Char('J') => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::JumpCursor { dx: 0, dy: 4 },
+                    );
+                }
+                KeyCode::Char('K') => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::JumpCursor { dx: 0, dy: -4 },
+                    );
+                }
+                KeyCode::Char('L') => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::JumpCursor { dx: 4, dy: 0 },
+                    );
+                }
+                KeyCode::Char('f') => {
+                    return crate::update::update_board(model, BoardMsg::Flip);
+                }
+                KeyCode::Char('c') | KeyCode::Enter => {
+                    return crate::update::update_board(model, BoardMsg::Enter);
+                }
+                KeyCode::Char(c) => {
+                    if model.board.promotion_overlay {
+                        match c.to_ascii_lowercase() {
+                            'q' => {
+                                return crate::update::update_board(
+                                    model,
+                                    BoardMsg::Promote(PromoPiece::Queen),
+                                )
+                            }
+                            'r' => {
+                                return crate::update::update_board(
+                                    model,
+                                    BoardMsg::Promote(PromoPiece::Rook),
+                                )
+                            }
+                            'b' => {
+                                return crate::update::update_board(
+                                    model,
+                                    BoardMsg::Promote(PromoPiece::Bishop),
+                                )
+                            }
+                            'n' => {
+                                return crate::update::update_board(
+                                    model,
+                                    BoardMsg::Promote(PromoPiece::Knight),
+                                )
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        return crate::update::update_board(model, BoardMsg::InputChar(c));
+                    }
+                }
+                KeyCode::Backspace => {
+                    return crate::update::update_board(model, BoardMsg::Backspace);
+                }
+                _ => return None,
+            },
+            FocusMode::Chat => match code {
+                KeyCode::Char(c) => {
+                    return crate::update::update_board(model, BoardMsg::ChatInput(c));
+                }
+                KeyCode::Backspace => {
+                    return crate::update::update_board(model, BoardMsg::ChatBackspace);
+                }
+                KeyCode::Enter => {
+                    return crate::update::update_board(model, BoardMsg::ChatSend);
+                }
+                KeyCode::Up => {
+                    return crate::update::update_board(model, BoardMsg::ChatScroll(-1));
+                }
+                KeyCode::Down => {
+                    return crate::update::update_board(model, BoardMsg::ChatScroll(1));
+                }
+                _ => return None,
+            },
+            FocusMode::Command => match code {
+                KeyCode::Char(c) => {
+                    return crate::update::update_board(model, BoardMsg::CommandInput(c));
+                }
+                KeyCode::Backspace => {
+                    return crate::update::update_board(model, BoardMsg::CommandBackspace);
+                }
+                KeyCode::Enter => {
+                    return crate::update::update_board(model, BoardMsg::CommandExecute);
+                }
+                _ => return None,
+            },
         }
     }
     None
@@ -461,6 +557,174 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             model.board.error_flash_at = None;
             None
         }
+        BoardMsg::ToggleFocus => {
+            let b = &mut model.board;
+            b.focus = match b.focus {
+                FocusMode::Board => FocusMode::Chat,
+                FocusMode::Chat => FocusMode::Board,
+                FocusMode::Command => FocusMode::Board,
+            };
+            None
+        }
+        BoardMsg::SetFocus(mode) => {
+            model.board.focus = mode;
+            None
+        }
+        BoardMsg::ChatInput(c) => {
+            let b = &mut model.board;
+            b.focus = FocusMode::Chat;
+            b.chat.draft.push(c);
+            None
+        }
+        BoardMsg::ChatBackspace => {
+            let b = &mut model.board;
+            b.chat.draft.pop();
+            None
+        }
+        BoardMsg::ChatSend => {
+            let b = &mut model.board;
+            let text = std::mem::take(&mut b.chat.draft);
+            if !text.trim().is_empty() {
+                let cmd = Some(Cmd::Send(ClientMsg::SendChat(crate::protocol::SendChat {
+                    match_id: String::new(),
+                    text,
+                })));
+                b.chat.at_bottom = true;
+                b.chat.scroll_offset = 0;
+                cmd
+            } else {
+                None
+            }
+        }
+        BoardMsg::ChatScroll(delta) => {
+            let b = &mut model.board;
+            let new_offset = (b.chat.scroll_offset as i32 + delta as i32).max(0) as usize;
+            b.chat.scroll_offset = new_offset;
+            b.chat.at_bottom = new_offset == 0;
+            if b.chat.at_bottom {
+                b.chat.unread_count = 0;
+            }
+            None
+        }
+        BoardMsg::CommandOpen => {
+            model.board.focus = FocusMode::Command;
+            model.board.command.input.clear();
+            model.board.command.error = None;
+            None
+        }
+        BoardMsg::CommandInput(c) => {
+            let b = &mut model.board;
+            b.focus = FocusMode::Command;
+            b.command.input.push(c);
+            None
+        }
+        BoardMsg::CommandBackspace => {
+            let b = &mut model.board;
+            b.command.input.pop();
+            None
+        }
+        BoardMsg::CommandExecute => {
+            let b = &mut model.board;
+            let input = std::mem::take(&mut b.command.input);
+            b.command.error = None;
+            b.focus = FocusMode::Board;
+            dispatch_command(model, &input)
+        }
+        BoardMsg::CommandCancel => {
+            model.board.focus = FocusMode::Board;
+            model.board.command.input.clear();
+            model.board.command.error = None;
+            None
+        }
+        BoardMsg::Resign => {
+            model.board.resign_confirm.shown = true;
+            None
+        }
+        BoardMsg::ResignConfirm { confirmed } => {
+            model.board.resign_confirm.shown = false;
+            if confirmed {
+                Some(Cmd::Send(ClientMsg::Resign(crate::protocol::Resign {
+                    match_id: String::new(),
+                })))
+            } else {
+                None
+            }
+        }
+        BoardMsg::GameOverShown {
+            result,
+            reason,
+            final_move,
+            rating_delta,
+        } => {
+            let b = &mut model.board;
+            b.game_over = GameOverModel {
+                result,
+                reason,
+                final_move,
+                rating_delta,
+                shown: true,
+            };
+            None
+        }
+        BoardMsg::Rematch => {
+            let b = &mut model.board;
+            b.game_over.shown = false;
+            None
+        }
+        BoardMsg::LobbyFromGameOver => {
+            model.board.game_over.shown = false;
+            model.screen = Screen::Lobby;
+            None
+        }
+    }
+}
+
+fn dispatch_command(model: &mut Model, input: &str) -> Option<Cmd> {
+    let parts: Vec<&str> = input.split_whitespace().collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let cmd = parts[0].to_lowercase();
+    match cmd.as_str() {
+        "resign" => {
+            model.board.resign_confirm.shown = true;
+            None
+        }
+        "quit" => {
+            model.board.resign_confirm.shown = true;
+            None
+        }
+        "draw" => Some(Cmd::Send(ClientMsg::RequestDraw(
+            crate::protocol::RequestDraw {
+                match_id: String::new(),
+            },
+        ))),
+        "flip" => {
+            model.board.orientation_white_bottom = !model.board.orientation_white_bottom;
+            None
+        }
+        "ascii" => {
+            model.config.ascii = !model.config.ascii;
+            None
+        }
+        "help" => {
+            model.show_help = true;
+            None
+        }
+        "reconnect" => Some(Cmd::Send(ClientMsg::ResumeMatch(
+            crate::protocol::ResumeMatch {
+                match_id: String::new(),
+            },
+        ))),
+        "debug" => {
+            model.error = Some(format!("debug: {:?}", model.board.focus));
+            model.error_at = Some(Instant::now());
+            None
+        }
+        _ => {
+            model.board.command.error = Some(format!("unknown command: {cmd}"));
+            None
+        }
     }
 }
 
@@ -473,7 +737,7 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             model.user = Some(mf.you.clone());
             model.lobby.rating = mf.you.rating;
             model.screen = Screen::Match;
-            None
+            Some(Cmd::SetMatchId(mf.match_id.clone()))
         }
         BoardStateSync(sync) => {
             let b = &mut model.board;

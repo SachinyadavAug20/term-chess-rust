@@ -284,6 +284,7 @@ pub struct WsClient {
     inbound_tx: tokio::sync::mpsc::UnboundedSender<Inbound>,
     outbound_rx: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
     running: Arc<AtomicBool>,
+    match_id: Option<String>,
 }
 
 impl WsClient {
@@ -297,6 +298,7 @@ impl WsClient {
             inbound_tx,
             outbound_rx,
             running: Arc::new(AtomicBool::new(true)),
+            match_id: None,
         }
     }
 
@@ -357,6 +359,17 @@ impl WsClient {
             }
         }
 
+        // Resume match on reconnect if we have a match id.
+        if let Some(ref mid) = self.match_id {
+            let resume = crate::protocol::ClientMsg::ResumeMatch(crate::protocol::ResumeMatch {
+                match_id: mid.clone(),
+            });
+            if let Ok(out) = Outbound::from_client_msg(resume, next_id()) {
+                let text = serde_json::to_string(&out.envelope)?;
+                let _ = ws.send_text(&text).await;
+            }
+        }
+
         loop {
             tokio::select! {
                 biased;
@@ -388,6 +401,9 @@ impl WsClient {
                             let _ = persist_token(&token);
                         }
                         Cmd::LoadToken => {},
+                        Cmd::SetMatchId(id) => {
+                            self.match_id = Some(id);
+                        }
                         Cmd::None => {},
                         Cmd::ShowConfig => {},
                     }
