@@ -1,10 +1,13 @@
 //! Pure Elm-style update: `update(model, msg) -> (Model, Option<Cmd>)`.
 //! Zero IO, no tokio, no std::net, no std::fs.
 
+use crate::chess::board::{Color, PieceKind, Square};
+use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
-use crate::message::{LobbyMsg, Msg};
+use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
 use crate::model::{ConnState, FriendRoom, Model, Screen};
 use crate::protocol::{ClientMsg, QueueLeave};
+use crossterm::event::Event;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const TICK_MS: u64 = 250;
@@ -25,29 +28,35 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             if let Some(remaining) = model.lobby.retry_countdown_ms {
                 model.lobby.retry_countdown_ms = Some(remaining.saturating_sub(TICK_MS));
             }
-            // Error flash expiry.
             if let Some(at) = model.error_at {
                 if at.elapsed() > Duration::from_millis(ERROR_FLASH_MS) {
                     model.error = None;
                     model.error_at = None;
                 }
             }
-            None
-        }
-        Msg::Render => None,
-        Msg::Input(event) => {
-            // Input is interpreted by the active screen. Key-to-action
-            // mapping is filled in by TICKET-13/TICKET-14; here we route to
-            // screen handlers that translate terminal events into lobby msgs.
-            match model.screen {
-                Screen::Connect => handle_connect_input(model, event),
-                Screen::Lobby => {
-                    // Key-to-lobby-msg mapping is implemented in TICKET-13.
-                    let _ = event;
+            if let Some(at) = model.board.error_flash_at {
+                if at.elapsed() > Duration::from_millis(ERROR_FLASH_MS) {
+                    model.board.error_flash = None;
+                    model.board.error_flash_at = None;
                 }
+            }
+            // Local clock tick.
+            if model.screen == Screen::Match {
+                let active = &mut model.board.clocks_active;
+                let remaining = match active {
+                    Color::White => &mut model.board.clocks_white_ms,
+                    Color::Black => &mut model.board.clocks_black_ms,
+                };
+                *remaining = remaining.saturating_sub(TICK_MS as i32);
             }
             None
         }
+        Msg::Render => None,
+        Msg::Input(event) => match model.screen {
+            Screen::Connect => handle_connect_input(model, event),
+            Screen::Lobby => handle_lobby_input(model, event),
+            Screen::Match => handle_board_input(model, event),
+        },
         Msg::Connect => {
             model.conn = ConnState::Connecting;
             model.screen = Screen::Lobby;
@@ -85,6 +94,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             None
         }
         Msg::Lobby(msg) => update_lobby(model, msg),
+        Msg::Board(msg) => update_board(model, msg),
         Msg::ClearError => {
             model.error = None;
             model.error_at = None;
@@ -110,11 +120,98 @@ pub fn max_inbound_per_frame() -> usize {
     MAX_INBOUND_PER_FRAME
 }
 
-fn handle_connect_input(_model: &mut Model, _event: crossterm::event::Event) {
-    // Connect screen: Enter triggers Msg::Connect (handled by the runtime
-    // input layer). Nothing to do here yet.
+fn handle_connect_input(_model: &mut Model, _event: crossterm::event::Event) -> Option<Cmd> {
+    None
 }
 
+fn handle_lobby_input(_model: &mut Model, _event: crossterm::event::Event) -> Option<Cmd> {
+    None
+}
+
+fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    if let Event::Key(KeyEvent {
+        code, modifiers, ..
+    }) = event
+    {
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            return None;
+        }
+        match code {
+            KeyCode::Char('h') | KeyCode::Left => {
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: -1, dy: 0 });
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 0, dy: 1 });
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 0, dy: -1 });
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 1, dy: 0 });
+            }
+            KeyCode::Char('H') => {
+                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: -4, dy: 0 });
+            }
+            KeyCode::Char('J') => {
+                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: 0, dy: 4 });
+            }
+            KeyCode::Char('K') => {
+                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: 0, dy: -4 });
+            }
+            KeyCode::Char('L') => {
+                return crate::update::update_board(model, BoardMsg::JumpCursor { dx: 4, dy: 0 });
+            }
+            KeyCode::Char('f') => {
+                return crate::update::update_board(model, BoardMsg::Flip);
+            }
+            KeyCode::Char('c') | KeyCode::Enter => {
+                return crate::update::update_board(model, BoardMsg::Enter);
+            }
+            KeyCode::Char(c) => {
+                if model.board.promotion_overlay {
+                    match c.to_ascii_lowercase() {
+                        'q' => {
+                            return crate::update::update_board(
+                                model,
+                                BoardMsg::Promote(PromoPiece::Queen),
+                            )
+                        }
+                        'r' => {
+                            return crate::update::update_board(
+                                model,
+                                BoardMsg::Promote(PromoPiece::Rook),
+                            )
+                        }
+                        'b' => {
+                            return crate::update::update_board(
+                                model,
+                                BoardMsg::Promote(PromoPiece::Bishop),
+                            )
+                        }
+                        'n' => {
+                            return crate::update::update_board(
+                                model,
+                                BoardMsg::Promote(PromoPiece::Knight),
+                            )
+                        }
+                        _ => {}
+                    }
+                } else {
+                    return crate::update::update_board(model, BoardMsg::InputChar(c));
+                }
+            }
+            KeyCode::Backspace => {
+                return crate::update::update_board(model, BoardMsg::Backspace);
+            }
+            KeyCode::Esc => {
+                return crate::update::update_board(model, BoardMsg::Select);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
 fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
     match msg {
         LobbyMsg::ToggleRated => {
@@ -200,6 +297,173 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
     }
 }
 
+fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
+    match msg {
+        BoardMsg::MoveCursor { dx, dy } => {
+            let b = &mut model.board;
+            let mut file = b.cursor_square.file() as i32 + dx as i32;
+            let mut rank = b.cursor_square.rank() as i32 + dy as i32;
+            file = file.clamp(0, 7);
+            rank = rank.clamp(0, 7);
+            b.cursor_square = Square((rank * 8 + file) as u8);
+            b.selected_square = None;
+            None
+        }
+        BoardMsg::JumpCursor { dx, dy } => {
+            let b = &mut model.board;
+            let mut file = b.cursor_square.file() as i32 + dx as i32;
+            let mut rank = b.cursor_square.rank() as i32 + dy as i32;
+            file = file.clamp(0, 7);
+            rank = rank.clamp(0, 7);
+            b.cursor_square = Square((rank * 8 + file) as u8);
+            None
+        }
+        BoardMsg::Select => {
+            let b = &mut model.board;
+            if b.selected_square == Some(b.cursor_square) {
+                b.selected_square = None;
+                b.legal_targets.clear();
+            } else {
+                b.selected_square = Some(b.cursor_square);
+                b.legal_targets.clear();
+            }
+            None
+        }
+        BoardMsg::Enter => {
+            let b = &mut model.board;
+            if let Some(from) = b.selected_square {
+                let to = b.cursor_square;
+                // Check if this is a legal target
+                if b.legal_targets.contains(&to) {
+                    let cand = MoveCandidate {
+                        from,
+                        to,
+                        promotion: None,
+                    };
+                    let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                        match_id: String::new(),
+                        from: from.to_alg(),
+                        to: to.to_alg(),
+                        promotion: None,
+                    })));
+                    b.selected_square = None;
+                    b.legal_targets.clear();
+                    b.pending_move = Some(cand);
+                    cmd
+                } else {
+                    b.selected_square = None;
+                    None
+                }
+            } else {
+                b.selected_square = Some(b.cursor_square);
+                None
+            }
+        }
+        BoardMsg::Flip => {
+            model.board.orientation_white_bottom = !model.board.orientation_white_bottom;
+            None
+        }
+        BoardMsg::InputChar(c) => {
+            model.board.move_input.push(c);
+            None
+        }
+        BoardMsg::Backspace => {
+            model.board.move_input.pop();
+            None
+        }
+        BoardMsg::SubmitInput => {
+            let b = &mut model.board;
+            let input = std::mem::take(&mut b.move_input);
+            let board = b.board();
+            match parse_input(&input, &board) {
+                Ok(cand) => {
+                    let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                        match_id: String::new(),
+                        from: cand.from.to_alg(),
+                        to: cand.to.to_alg(),
+                        promotion: cand
+                            .promotion
+                            .map(|p| match p {
+                                crate::chess::board::PieceKind::Queen => "q",
+                                crate::chess::board::PieceKind::Rook => "r",
+                                crate::chess::board::PieceKind::Bishop => "b",
+                                crate::chess::board::PieceKind::Knight => "n",
+                                _ => "q",
+                            })
+                            .map(|s| s.to_string()),
+                    })));
+                    b.pending_move = Some(cand);
+                    cmd
+                }
+                Err(e) => {
+                    b.error_flash = Some(e.to_string());
+                    b.error_flash_at = Some(Instant::now());
+                    None
+                }
+            }
+        }
+        BoardMsg::Promote(piece) => {
+            let b = &mut model.board;
+            if let Some(cand) = b.pending_move.take() {
+                let promo = match piece {
+                    PromoPiece::Queen => crate::chess::board::PieceKind::Queen,
+                    PromoPiece::Rook => crate::chess::board::PieceKind::Rook,
+                    PromoPiece::Bishop => crate::chess::board::PieceKind::Bishop,
+                    PromoPiece::Knight => crate::chess::board::PieceKind::Knight,
+                };
+                let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                    match_id: String::new(),
+                    from: cand.from.to_alg(),
+                    to: cand.to.to_alg(),
+                    promotion: Some(match promo {
+                        crate::chess::board::PieceKind::Queen => "q".to_string(),
+                        crate::chess::board::PieceKind::Rook => "r".to_string(),
+                        crate::chess::board::PieceKind::Bishop => "b".to_string(),
+                        crate::chess::board::PieceKind::Knight => "n".to_string(),
+                        _ => "q".to_string(),
+                    }),
+                })));
+                b.promotion_overlay = false;
+                cmd
+            } else {
+                b.promotion_overlay = false;
+                None
+            }
+        }
+        BoardMsg::CancelPromotion => {
+            model.board.promotion_overlay = false;
+            model.board.pending_move = None;
+            None
+        }
+        BoardMsg::SetLegalTargets(squares) => {
+            model.board.legal_targets = squares;
+            None
+        }
+        BoardMsg::ApplySync {
+            fen,
+            last_move_from,
+            last_move_to,
+            in_check,
+        } => {
+            let b = &mut model.board;
+            b.fen = fen;
+            b.last_move_from = last_move_from.and_then(|s| Square::from_alg(&s));
+            b.last_move_to = last_move_to.and_then(|s| Square::from_alg(&s));
+            b.in_check = in_check;
+            b.selected_square = None;
+            b.legal_targets.clear();
+            b.pending_move = None;
+            b.promotion_overlay = false;
+            None
+        }
+        BoardMsg::ClearBoardError => {
+            model.board.error_flash = None;
+            model.board.error_flash_at = None;
+            None
+        }
+    }
+}
+
 fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -> Option<Cmd> {
     use crate::protocol::ServerEvent::*;
     match event {
@@ -208,12 +472,56 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             model.lobby.queue_start = None;
             model.user = Some(mf.you.clone());
             model.lobby.rating = mf.you.rating;
-            // Transition to match screen is handled by TICKET-13; here we
-            // record the match and stay in lobby.
+            model.screen = Screen::Match;
             None
         }
-        BoardStateSync(_sync) => {
-            // Match sync handled in TICKET-13.
+        BoardStateSync(sync) => {
+            let b = &mut model.board;
+            b.fen = sync.fen;
+            b.last_move_from = Square::from_alg(&sync.last_move.from);
+            b.last_move_to = Square::from_alg(&sync.last_move.to);
+            b.in_check = sync.check;
+            b.selected_square = None;
+            b.legal_targets = sync
+                .legal_moves
+                .iter()
+                .filter_map(|m| {
+                    let parts: Vec<&str> = m.split_whitespace().collect();
+                    if parts.len() >= 2 {
+                        Square::from_alg(parts[1])
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            b.clocks_white_ms = 0;
+            b.clocks_black_ms = 0;
+            b.clocks_active = Color::White;
+            // Captured pieces
+            b.captured_white.clear();
+            b.captured_black.clear();
+            for (color, pieces) in &sync.captured {
+                let kind = if color == "white" {
+                    Color::White
+                } else {
+                    Color::Black
+                };
+                for p in pieces {
+                    let piece_kind = match p.as_str() {
+                        "p" => PieceKind::Pawn,
+                        "n" => PieceKind::Knight,
+                        "b" => PieceKind::Bishop,
+                        "r" => PieceKind::Rook,
+                        "q" => PieceKind::Queen,
+                        "k" => PieceKind::King,
+                        _ => continue,
+                    };
+                    match kind {
+                        Color::White => b.captured_white.push(piece_kind),
+                        Color::Black => b.captured_black.push(piece_kind),
+                    }
+                }
+            }
             None
         }
         ChatBroadcast(_) => None,
@@ -362,9 +670,6 @@ mod tests {
         let mut model = base_model();
         let _ = update(&mut model, Msg::Error("boom".into()));
         assert!(model.error.is_some());
-        // Advance time beyond the flash window by manipulating last_tick is
-        // not enough; error_at is the source. Simulate by setting error_at in
-        // the past.
         model.error_at = Some(Instant::now() - Duration::from_secs(10));
         let _ = update(&mut model, Msg::Tick);
         assert!(model.error.is_none());
@@ -373,5 +678,67 @@ mod tests {
     #[test]
     fn max_inbound_limit_is_256() {
         assert_eq!(max_inbound_per_frame(), 256);
+    }
+
+    #[test]
+    fn board_cursor_move() {
+        let mut model = base_model();
+        let _ = update(&mut model, Msg::Connect);
+        let _ = update(
+            &mut model,
+            Msg::Board(BoardMsg::MoveCursor { dx: 1, dy: 0 }),
+        );
+        assert_eq!(model.board.cursor_square, Square::from_alg("f1").unwrap());
+    }
+
+    #[test]
+    fn board_cursor_clamp() {
+        let mut model = base_model();
+        let _ = update(&mut model, Msg::Connect);
+        // Move to a1 first
+        let _ = update(
+            &mut model,
+            Msg::Board(BoardMsg::MoveCursor { dx: -4, dy: 0 }),
+        );
+        assert_eq!(model.board.cursor_square, Square::from_alg("a1").unwrap());
+        // Try to move left from a1 (file 0) - should clamp
+        let _ = update(
+            &mut model,
+            Msg::Board(BoardMsg::MoveCursor { dx: -1, dy: 0 }),
+        );
+        assert_eq!(model.board.cursor_square, Square::from_alg("a1").unwrap());
+    }
+
+    #[test]
+    fn board_cursor_jump() {
+        let mut model = base_model();
+        let _ = update(&mut model, Msg::Connect);
+        let _ = update(
+            &mut model,
+            Msg::Board(BoardMsg::JumpCursor { dx: 4, dy: 0 }),
+        );
+        assert_eq!(model.board.cursor_square, Square::from_alg("h1").unwrap());
+    }
+
+    #[test]
+    fn board_select_and_enter() {
+        let mut model = base_model();
+        let _ = update(&mut model, Msg::Connect);
+        let _ = update(&mut model, Msg::Board(BoardMsg::Select));
+        assert_eq!(
+            model.board.selected_square,
+            Some(Square::from_alg("e1").unwrap())
+        );
+        let _ = update(&mut model, Msg::Board(BoardMsg::Enter));
+        assert_eq!(model.board.selected_square, None);
+    }
+
+    #[test]
+    fn board_flip() {
+        let mut model = base_model();
+        let _ = update(&mut model, Msg::Connect);
+        assert!(model.board.orientation_white_bottom);
+        let _ = update(&mut model, Msg::Board(BoardMsg::Flip));
+        assert!(!model.board.orientation_white_bottom);
     }
 }

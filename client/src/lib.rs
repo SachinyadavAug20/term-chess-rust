@@ -4,6 +4,7 @@
 //! by the binary and integration tests.
 
 pub mod app;
+pub mod chess;
 pub mod command;
 pub mod config;
 pub mod message;

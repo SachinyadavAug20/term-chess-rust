@@ -785,7 +785,7 @@ Ticket: TICKET-11
 
 ### TICKET-12 — Board Renderer, Vim Navigation, Algebraic Input, Move History
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|

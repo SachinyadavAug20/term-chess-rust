@@ -1,6 +1,8 @@
 //! The UI model. `update` transitions this; `view` renders it. ui modules
 //! never mutate `Model` directly.
 
+use crate::chess::board::{Board, Color, PieceKind, Square};
+use crate::chess::input::MoveCandidate;
 use crate::config::Config;
 use crate::protocol::{TimeControl, User};
 use std::time::Instant;
@@ -10,6 +12,7 @@ use std::time::Instant;
 pub enum Screen {
     Connect,
     Lobby,
+    Match,
 }
 
 /// Connection lifecycle state.
@@ -105,6 +108,67 @@ impl LobbyModel {
     }
 }
 
+/// Board screen state.
+#[derive(Debug, Clone, Default)]
+pub struct BoardModel {
+    pub fen: String,
+    pub orientation_white_bottom: bool,
+    pub cursor_square: Square,
+    pub selected_square: Option<Square>,
+    pub legal_targets: Vec<Square>,
+    pub last_move_from: Option<Square>,
+    pub last_move_to: Option<Square>,
+    pub in_check: bool,
+    pub pending_move: Option<MoveCandidate>,
+    pub error_flash: Option<String>,
+    pub error_flash_at: Option<Instant>,
+    pub move_input: String,
+    pub promotion_overlay: bool,
+    pub clocks_white_ms: i32,
+    pub clocks_black_ms: i32,
+    pub clocks_active: Color,
+    pub captured_white: Vec<PieceKind>,
+    pub captured_black: Vec<PieceKind>,
+    pub history_ply: i32,
+}
+
+impl BoardModel {
+    pub fn new() -> Self {
+        Self {
+            fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string(),
+            orientation_white_bottom: true,
+            cursor_square: Square::from_alg("e1").unwrap(),
+            selected_square: None,
+            legal_targets: Vec::new(),
+            last_move_from: None,
+            last_move_to: None,
+            in_check: false,
+            pending_move: None,
+            error_flash: None,
+            error_flash_at: None,
+            move_input: String::new(),
+            promotion_overlay: false,
+            clocks_white_ms: 180_000,
+            clocks_black_ms: 180_000,
+            clocks_active: Color::White,
+            captured_white: Vec::new(),
+            captured_black: Vec::new(),
+            history_ply: 0,
+        }
+    }
+
+    pub fn board(&self) -> Board {
+        crate::chess::board::parse_fen(&self.fen).unwrap_or_default()
+    }
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        crate::chess::board::parse_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+            .unwrap()
+    }
+}
+
 /// Top-level model.
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -113,6 +177,7 @@ pub struct Model {
     pub config: Config,
     pub user: Option<User>,
     pub lobby: LobbyModel,
+    pub board: BoardModel,
     pub show_help: bool,
     pub error: Option<String>,
     pub error_at: Option<Instant>,
@@ -128,6 +193,7 @@ impl Model {
             config,
             user: None,
             lobby: LobbyModel::default(),
+            board: BoardModel::new(),
             show_help: false,
             error: None,
             error_at: None,

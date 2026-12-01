@@ -3,7 +3,7 @@
 use crate::model::{Model, Screen};
 use crate::ui::theme::{Role, Theme};
 use crate::ui::widgets::{apply_theme, frame};
-use crate::ui::{help, lobby, status};
+use crate::ui::{board, help, history, lobby, status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -25,6 +25,14 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
     match model.screen {
         Screen::Connect => render_connect(buf, chunks[0], model, &theme),
         Screen::Lobby => lobby::render(buf, chunks[0], model, &theme, tick),
+        Screen::Match => {
+            let bchunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(70), Constraint::Percentage(30)])
+                .split(chunks[0]);
+            board::BoardWidget::render(buf, bchunks[0], model, &theme);
+            history::HistoryWidget::render(buf, bchunks[1], model, &theme);
+        }
     }
 
     status::render(buf, chunks[1], model, &theme, tick);

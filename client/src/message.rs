@@ -1,6 +1,9 @@
 //! Messages driving the Elm-style update loop. Every transition of the UI
 //! (timer, network, input, command) is represented as a `Msg`.
+//! Pure consumers of these messages never perform IO; they only transition
+//! the `Model`.
 
+use crate::chess::board::Square;
 use crate::protocol::{ServerEvent, User};
 use crossterm::event::Event;
 
@@ -28,6 +31,8 @@ pub enum Msg {
     Error(String),
     /// Lobby sub-messages.
     Lobby(LobbyMsg),
+    /// Board sub-messages.
+    Board(BoardMsg),
     /// Clear a transient error flash.
     ClearError,
     /// Toggle the help overlay.
@@ -59,4 +64,69 @@ pub enum LobbyMsg {
     SetLiveMatches(u32),
     /// Update user rating / W-L-D from auth.
     SetUser(User),
+}
+
+/// Messages internal to the board screen.
+#[derive(Debug, Clone)]
+pub enum BoardMsg {
+    /// Move cursor by delta (file, rank).
+    MoveCursor { dx: i8, dy: i8 },
+    /// Jump cursor by 4 squares.
+    JumpCursor { dx: i8, dy: i8 },
+    /// Select/deselect the square under cursor.
+    Select,
+    /// Enter a move (confirm selection or execute move).
+    Enter,
+    /// Flip board orientation.
+    Flip,
+    /// Type a character into the move input buffer.
+    InputChar(char),
+    /// Backspace in the move input buffer.
+    Backspace,
+    /// Submit the move input buffer as a move.
+    SubmitInput,
+    /// Select a promotion piece.
+    Promote(PromoPiece),
+    /// Cancel promotion overlay.
+    CancelPromotion,
+    /// Set legal targets from server sync.
+    SetLegalTargets(Vec<Square>),
+    /// Apply server board sync (fen, clock, etc.).
+    ApplySync {
+        fen: String,
+        last_move_from: Option<String>,
+        last_move_to: Option<String>,
+        in_check: bool,
+    },
+    /// Clear error flash.
+    ClearBoardError,
+}
+
+/// Promotion piece kind for UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromoPiece {
+    Queen,
+    Rook,
+    Bishop,
+    Knight,
+}
+
+impl std::fmt::Display for BoardMsg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BoardMsg::MoveCursor { dx, dy } => write!(f, "MoveCursor({dx},{dy})"),
+            BoardMsg::JumpCursor { dx, dy } => write!(f, "JumpCursor({dx},{dy})"),
+            BoardMsg::Select => write!(f, "Select"),
+            BoardMsg::Enter => write!(f, "Enter"),
+            BoardMsg::Flip => write!(f, "Flip"),
+            BoardMsg::InputChar(c) => write!(f, "InputChar({c})"),
+            BoardMsg::Backspace => write!(f, "Backspace"),
+            BoardMsg::SubmitInput => write!(f, "SubmitInput"),
+            BoardMsg::Promote(p) => write!(f, "Promote({p:?})"),
+            BoardMsg::CancelPromotion => write!(f, "CancelPromotion"),
+            BoardMsg::SetLegalTargets(_) => write!(f, "SetLegalTargets(...)"),
+            BoardMsg::ApplySync { .. } => write!(f, "ApplySync(...)"),
+            BoardMsg::ClearBoardError => write!(f, "ClearBoardError"),
+        }
+    }
 }
