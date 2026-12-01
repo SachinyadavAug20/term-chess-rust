@@ -728,7 +728,7 @@ Ticket: TICKET-10
 
 ### TICKET-11 — TUI Foundation: TEA Runtime, Baked Server Config, Connect + Lobby
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|

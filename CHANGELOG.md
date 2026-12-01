@@ -23,6 +23,11 @@
 - TICKET-11: implement chat mediator and websocket session transport
 
 
+### M4
+
+- TICKET-11: add tea runtime, baked server config, and lobby screen
+
+
 - TICKET-01: scaffold monorepo, go module, cargo workspace, and CI
 - TICKET-02: versioned wire schema and Go/Rust protocol bindings
 - TICKET-03: bootstrap chessd with config, logging, and health endpoints

@@ -13,6 +13,21 @@ categories = ["command-line-utilities", "games"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1" }
+serde_json = "1"
+ratatui = "=0.28.0"
+crossterm = "0.28"
+tokio = { version = "=1.46.0", features = ["full"] }
+futures-util = "0.3"
+anyhow = "1"
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-width = "0.1"
+instability = "=0.3.10"
+unicode-segmentation = "=1.12.0"
+
+[dev-dependencies]
+assert_cmd = "=2.0.12"
+predicates = "3"
 
 [workspace]

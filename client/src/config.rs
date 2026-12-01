@@ -1,0 +1,175 @@
+//! Client configuration: server URL precedence, colour/ascii flags, and
+//! `--show-config` reporting.
+
+use std::env;
+
+/// Compile-time default server URL, baked by `build.rs` from
+/// `TERMCHESS_DEFAULT_SERVER_URL` (falls back to `wss://termchess.fly.dev/ws`).
+pub const DEFAULT_SERVER_URL: &str = env!("DEFAULT_SERVER_URL");
+pub const FALLBACK_SERVER_URL: &str = "ws://127.0.0.1:8080/ws";
+
+/// Source resolved for the final server URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UrlSource {
+    Flag,
+    Env,
+    Baked,
+    Default,
+}
+impl std::fmt::Display for UrlSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UrlSource::Flag => write!(f, "flag"),
+            UrlSource::Env => write!(f, "env"),
+            UrlSource::Baked => write!(f, "baked"),
+            UrlSource::Default => write!(f, "default"),
+        }
+    }
+}
+
+/// Colour behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorChoice {
+    #[default]
+    Auto,
+    Never,
+    Always,
+}
+
+impl ColorChoice {
+    pub fn from_env() -> Self {
+        match env::var("NO_COLOR").ok().as_deref() {
+            Some(_) => ColorChoice::Never,
+            None => match env::var("TERMCHESS_COLOR").ok().as_deref() {
+                Some("never") => ColorChoice::Never,
+                Some("always") => ColorChoice::Always,
+                _ => ColorChoice::Auto,
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for ColorChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ColorChoice::Auto => write!(f, "auto"),
+            ColorChoice::Never => write!(f, "never"),
+            ColorChoice::Always => write!(f, "always"),
+        }
+    }
+}
+
+/// Parsed command-line arguments (minimal manual parser).
+#[derive(Debug, Clone)]
+pub struct CliArgs {
+    pub server: Option<String>,
+    pub show_config: bool,
+    pub ascii: bool,
+    pub color: Option<ColorChoice>,
+}
+
+fn parse_color(s: &str) -> Option<ColorChoice> {
+    match s {
+        "auto" => Some(ColorChoice::Auto),
+        "never" => Some(ColorChoice::Never),
+        "always" => Some(ColorChoice::Always),
+        _ => None,
+    }
+}
+
+pub fn parse_args() -> CliArgs {
+    let mut server = None;
+    let mut show_config = false;
+    let mut ascii = false;
+    let mut color = None;
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--show-config" => show_config = true,
+            "--ascii" => ascii = true,
+            "--server" => server = args.next(),
+            "--color" => color = args.next().as_deref().and_then(parse_color),
+            s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
+            s if s.starts_with("--color=") => color = parse_color(&s["--color=".len()..]),
+            _ => {}
+        }
+    }
+    CliArgs {
+        server,
+        show_config,
+        ascii,
+        color,
+    }
+}
+
+/// Resolved client configuration.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub server_url: String,
+    pub url_source: UrlSource,
+    pub ascii: bool,
+    pub color: ColorChoice,
+    pub version: String,
+}
+
+impl Config {
+    pub fn target(&self) -> &'static str {
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    }
+}
+
+/// Load configuration applying precedence:
+/// `--server` > `TERMCHESS_SERVER` > `DEFAULT_SERVER_URL` (baked) >
+/// `ws://127.0.0.1:8080/ws`.
+pub fn load_config() -> Result<Config, ConfigError> {
+    let cli = parse_args();
+    let version = option_env!("TERMCHESS_VERSION")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_string();
+
+    let (server_url, url_source) = if let Some(url) = &cli.server {
+        if url.is_empty() {
+            (FALLBACK_SERVER_URL.to_string(), UrlSource::Default)
+        } else {
+            (url.clone(), UrlSource::Flag)
+        }
+    } else if let Ok(url) = env::var("TERMCHESS_SERVER") {
+        if !url.is_empty() {
+            (url, UrlSource::Env)
+        } else {
+            (DEFAULT_SERVER_URL.to_string(), UrlSource::Baked)
+        }
+    } else {
+        (DEFAULT_SERVER_URL.to_string(), UrlSource::Baked)
+    };
+
+    let color = cli.color.unwrap_or_else(ColorChoice::from_env);
+
+    Ok(Config {
+        server_url,
+        url_source,
+        ascii: cli.ascii,
+        color,
+        version,
+    })
+}
+
+/// Print the `--show-config` report.
+pub fn show_config(config: &Config) {
+    println!("server URL: {}", config.server_url);
+    println!("source: {}", config.url_source);
+    println!("version: {}", config.version);
+    println!("target: {}", config.target());
+    println!("ascii: {}", config.ascii);
+    println!("color: {}", config.color);
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("invalid --color value (expected auto/never/always)")]
+    InvalidColor,
+}
