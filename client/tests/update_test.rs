@@ -12,6 +12,7 @@ use termchess::update::update;
 fn base_model() -> Model {
     Model::new(Config {
         server_url: "ws://127.0.0.1:8080/ws".into(),
+        username: String::new(),
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Auto,
@@ -24,7 +25,7 @@ fn connect_transitions_to_lobby() {
     let mut model = base_model();
     assert!(!model.connected());
     update(&mut model, Msg::Connect);
-    assert_eq!(model.screen, termchess::model::Screen::Lobby);
+    assert_eq!(model.screen, Screen::Lobby);
 }
 
 #[test]
@@ -46,10 +47,10 @@ fn connected_updates_stats() {
         },
     );
     assert!(model.connected());
+    assert_eq!(model.screen, Screen::Lobby);
     assert_eq!(model.lobby.rating, 1500);
     assert_eq!(model.lobby.wld(), "5W 3L 2D");
 }
-
 #[test]
 fn disconnected_banner() {
     let mut model = base_model();
@@ -331,4 +332,99 @@ fn game_over_blocks_resign_and_quit() {
     // rematch / lobby still work
     update(&mut model, Msg::Board(BoardMsg::Rematch));
     assert!(!model.board.game_over.shown);
+}
+
+#[test]
+fn ctrl_c_quits_from_connect() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let ctrl_c = Msg::Input(Event::Key(KeyEvent {
+        code: KeyCode::Char('c'),
+        modifiers: KeyModifiers::CONTROL,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let mut model = base_model();
+    assert!(!model.should_quit);
+    update(&mut model, ctrl_c);
+    assert!(model.should_quit);
+}
+
+#[test]
+fn ctrl_c_quits_from_lobby() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let ctrl_c = Msg::Input(Event::Key(KeyEvent {
+        code: KeyCode::Char('c'),
+        modifiers: KeyModifiers::CONTROL,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, ctrl_c);
+    assert!(model.should_quit);
+}
+
+#[test]
+fn ctrl_c_quits_from_match() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let ctrl_c = Msg::Input(Event::Key(KeyEvent {
+        code: KeyCode::Char('c'),
+        modifiers: KeyModifiers::CONTROL,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let mut model = base_model();
+    model.screen = Screen::Match;
+    update(&mut model, ctrl_c);
+    assert!(model.should_quit);
+}
+
+#[test]
+fn q_quits_from_connect() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let q = Msg::Input(Event::Key(KeyEvent {
+        code: KeyCode::Char('q'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let mut model = base_model();
+    assert!(!model.should_quit);
+    update(&mut model, q);
+    assert!(model.should_quit);
+}
+
+#[test]
+fn enter_on_connect_reaches_lobby() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let mut model = base_model();
+    assert_eq!(model.screen, Screen::Connect);
+    assert!(!model.connected());
+
+    let enter = Msg::Input(Event::Key(KeyEvent {
+        code: KeyCode::Enter,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let cmd = update(&mut model, enter);
+    assert!(cmd.is_some());
+    assert_eq!(model.screen, Screen::Lobby);
+    assert_eq!(model.conn, termchess::model::ConnState::Connecting);
+}
+
+#[test]
+fn auto_auth_when_username_configured() {
+    let mut model = base_model();
+    model.config.username = "bob".into();
+    update(&mut model, Msg::Connect);
+    assert_eq!(model.conn, termchess::model::ConnState::Connecting);
+    let cmd = update(&mut model, Msg::Connected { user: None });
+    assert!(cmd.is_some());
+    assert!(model.connected());
+    match cmd {
+        Some(termchess::command::Cmd::Send(termchess::protocol::ClientMsg::Auth(a)))
+            if a.username == "bob" => {}
+        other => panic!("expected auto-auth with username bob, got {other:?}"),
+    }
 }

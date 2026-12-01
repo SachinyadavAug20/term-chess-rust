@@ -56,11 +56,21 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             None
         }
         Msg::Render => None,
-        Msg::Input(event) => match model.screen {
-            Screen::Connect => handle_connect_input(model, event),
-            Screen::Lobby => handle_lobby_input(model, event),
-            Screen::Match => handle_board_input(model, event),
-        },
+        Msg::Input(event) => {
+            use crossterm::event::{KeyCode, KeyModifiers};
+            // Global Ctrl+C quit on every screen and mode.
+            if let Event::Key(e) = &event {
+                if e.modifiers.contains(KeyModifiers::CONTROL) && e.code == KeyCode::Char('c') {
+                    model.should_quit = true;
+                    return None;
+                }
+            }
+            match model.screen {
+                Screen::Connect => handle_connect_input(model, event),
+                Screen::Lobby => handle_lobby_input(model, event),
+                Screen::Match => handle_board_input(model, event),
+            }
+        }
         Msg::Connect => {
             model.conn = ConnState::Connecting;
             model.screen = Screen::Lobby;
@@ -80,6 +90,16 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             }
             model.lobby.disconnected = false;
             model.lobby.retry_countdown_ms = None;
+            // Auto-auth when a username was supplied on the CLI and no user
+            // was included in the connected notification.
+            if model.user.is_none() && !model.config.username.is_empty() {
+                return Some(Cmd::Send(ClientMsg::Auth(crate::protocol::Auth {
+                    username: model.config.username.clone(),
+                    password: None,
+                    token: None,
+                    client: "termchess-tui".into(),
+                })));
+            }
             None
         }
         Msg::Disconnected => {
@@ -135,7 +155,33 @@ pub fn max_inbound_per_frame() -> usize {
     MAX_INBOUND_PER_FRAME
 }
 
-fn handle_connect_input(_model: &mut Model, _event: crossterm::event::Event) -> Option<Cmd> {
+fn handle_connect_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    if let Event::Key(KeyEvent {
+        code,
+        modifiers,
+        kind,
+        ..
+    }) = event
+    {
+        if kind != KeyEventKind::Press {
+            return None;
+        }
+        // Ctrl+C is handled globally above; ignore other control keys here.
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            return None;
+        }
+        match code {
+            KeyCode::Char('q') => {
+                model.should_quit = true;
+                return None;
+            }
+            KeyCode::Enter => {
+                return crate::update::update(model, Msg::Connect);
+            }
+            _ => {}
+        }
+    }
     None
 }
 
@@ -922,6 +968,7 @@ mod tests {
     fn base_model() -> Model {
         Model::new(Config {
             server_url: "ws://127.0.0.1:8080/ws".into(),
+            username: String::new(),
             url_source: UrlSource::Default,
             ascii: false,
             color: ColorChoice::Auto,

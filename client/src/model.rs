@@ -277,6 +277,9 @@ pub struct Model {
     pub error: Option<String>,
     pub error_at: Option<Instant>,
     pub last_tick: Instant,
+    /// Set to true when the user requests an exit (Ctrl+C / `q` on connect).
+    /// The runtime breaks out of the render loop and restores the terminal.
+    pub should_quit: bool,
 }
 
 impl Model {
@@ -293,6 +296,7 @@ impl Model {
             error: None,
             error_at: None,
             last_tick: now,
+            should_quit: false,
         }
     }
 
@@ -305,6 +309,7 @@ impl Default for Model {
     fn default() -> Self {
         Self::new(Config {
             server_url: crate::config::FALLBACK_SERVER_URL.to_string(),
+            username: String::new(),
             url_source: crate::config::UrlSource::Default,
             ascii: false,
             color: crate::config::ColorChoice::Auto,

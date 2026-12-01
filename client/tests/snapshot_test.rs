@@ -16,6 +16,7 @@ use termchess::view;
 fn base_config() -> Config {
     Config {
         server_url: "ws://127.0.0.1:8080/ws".into(),
+        username: String::new(),
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Auto,

@@ -63,6 +63,7 @@ impl std::fmt::Display for ColorChoice {
 #[derive(Debug, Clone)]
 pub struct CliArgs {
     pub server: Option<String>,
+    pub username: Option<String>,
     pub show_config: bool,
     pub ascii: bool,
     pub color: Option<ColorChoice>,
@@ -79,6 +80,7 @@ fn parse_color(s: &str) -> Option<ColorChoice> {
 
 pub fn parse_args() -> CliArgs {
     let mut server = None;
+    let mut username = None;
     let mut show_config = false;
     let mut ascii = false;
     let mut color = None;
@@ -88,14 +90,19 @@ pub fn parse_args() -> CliArgs {
             "--show-config" => show_config = true,
             "--ascii" => ascii = true,
             "--server" => server = args.next(),
+            "--username" => username = args.next(),
             "--color" => color = args.next().as_deref().and_then(parse_color),
             s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
+            s if s.starts_with("--username=") => {
+                username = Some(s["--username=".len()..].to_string())
+            }
             s if s.starts_with("--color=") => color = parse_color(&s["--color=".len()..]),
             _ => {}
         }
     }
     CliArgs {
         server,
+        username,
         show_config,
         ascii,
         color,
@@ -106,6 +113,7 @@ pub fn parse_args() -> CliArgs {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub server_url: String,
+    pub username: String,
     pub url_source: UrlSource,
     pub ascii: bool,
     pub color: ColorChoice,
@@ -151,6 +159,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     Ok(Config {
         server_url,
+        username: cli.username.unwrap_or_default(),
         url_source,
         ascii: cli.ascii,
         color,

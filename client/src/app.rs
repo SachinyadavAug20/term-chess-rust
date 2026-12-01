@@ -79,7 +79,11 @@ impl App {
             view::render(buf, size, &model, tick_count);
         });
 
-        while !quit && running.load(Ordering::Relaxed) && ws_running.load(Ordering::Relaxed) {
+        while !quit
+            && !model.should_quit
+            && running.load(Ordering::Relaxed)
+            && ws_running.load(Ordering::Relaxed)
+        {
             let mut needs_render = false;
             let mut processed = 0usize;
 
@@ -158,6 +162,9 @@ impl App {
             }
 
             if quit {
+                break;
+            }
+            if model.should_quit {
                 break;
             }
 
