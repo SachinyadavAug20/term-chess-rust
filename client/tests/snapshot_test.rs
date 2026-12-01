@@ -1,11 +1,15 @@
 //! Snapshot tests: render every screen to a `ratatui::Buffer` at 100×30 and
 //! 60×20 and assert key content is present. No terminal is touched.
 
+use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::Terminal;
+use std::collections::BTreeMap;
 use termchess::config::{ColorChoice, Config, UrlSource};
-use termchess::message::{LobbyMsg, Msg};
+use termchess::message::{BoardMsg, LobbyMsg, Msg};
 use termchess::model::Model;
+use termchess::protocol::{ChatBroadcast, GameOver, MatchFound, ServerEvent, User};
 use termchess::update::update;
 use termchess::view;
 
@@ -37,9 +41,7 @@ fn buf_text(buf: &Buffer) -> String {
     for y in 0..area.height {
         for x in 0..area.width {
             let cell = &buf[(x, y)];
-            if cell.symbol() != " " {
-                out.push_str(cell.symbol());
-            }
+            out.push_str(cell.symbol());
         }
         out.push('\n');
     }
@@ -133,4 +135,194 @@ fn snapshot_lobby_error_60x20() {
     let buf = render_at(&m, 60, 20, 0);
     let text = buf_text(&buf);
     assert!(text.contains("error"));
+}
+
+fn render_with_backend(model: &Model, width: u16, height: u16, tick: u64) -> Buffer {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|frame| {
+            let size = frame.area();
+            let buf = frame.buffer_mut();
+            view::render(buf, size, model, tick);
+        })
+        .unwrap();
+    terminal.backend().buffer().clone()
+}
+
+fn match_model() -> Model {
+    let mut m = Model::new(base_config());
+    update(&mut m, Msg::Connect);
+    update(
+        &mut m,
+        Msg::ServerEvent(ServerEvent::MatchFound(MatchFound {
+            match_id: "m1".into(),
+            rated: true,
+            color: "white".into(),
+            you: User {
+                user_id: "u1".into(),
+                username: "sachin".into(),
+                rating: 1420,
+                games_played: 10,
+                wins: 5,
+                losses: 3,
+                draws: 2,
+            },
+            opponent: User {
+                user_id: "u2".into(),
+                username: "magnus".into(),
+                rating: 1495,
+                games_played: 12,
+                wins: 6,
+                losses: 4,
+                draws: 2,
+            },
+            time_control: termchess::protocol::TimeControl {
+                initial_ms: 600_000,
+                increment_ms: 0,
+            },
+            started_at: "t".into(),
+        })),
+    );
+    m
+}
+
+fn chat_focused_model() -> Model {
+    let mut m = match_model();
+    update(
+        &mut m,
+        Msg::ServerEvent(ServerEvent::ChatBroadcast(ChatBroadcast {
+            match_id: "m1".into(),
+            from: "u2".into(),
+            from_username: "magnus".into(),
+            text: "gl hf".into(),
+            seq: 1,
+            at: "t".into(),
+            system: false,
+        })),
+    );
+    update(&mut m, Msg::Board(BoardMsg::ToggleFocus));
+    m
+}
+
+#[test]
+fn snapshot_chat_focused_100x30() {
+    let m = chat_focused_model();
+    let buf = render_with_backend(&m, 100, 30, 0);
+    let text = buf_text(&buf);
+    assert!(text.contains("gl hf"), "chat message missing: {text}");
+    assert!(text.contains("magnus"), "username missing: {text}");
+    assert!(text.contains("chat"), "chat pane missing: {text}");
+}
+
+#[test]
+fn snapshot_chat_focused_60x20() {
+    let m = chat_focused_model();
+    let buf = render_with_backend(&m, 60, 20, 0);
+    let text = buf_text(&buf);
+    assert!(text.contains("gl hf"));
+    assert!(text.contains("chat"));
+}
+
+#[test]
+fn snapshot_command_palette_100x30() {
+    let mut m = match_model();
+    update(&mut m, Msg::Board(BoardMsg::CommandOpen));
+    update(&mut m, Msg::Board(BoardMsg::CommandInput('r')));
+    let buf = render_with_backend(&m, 100, 30, 0);
+    let text = buf_text(&buf);
+    assert!(text.contains(":r"), "command input missing: {text}");
+    assert!(text.contains("resign"), "resign missing: {text}");
+    assert!(text.contains("reconnect"), "reconnect missing: {text}");
+}
+
+#[test]
+fn snapshot_command_palette_unknown_60x20() {
+    let mut m = match_model();
+    update(&mut m, Msg::Board(BoardMsg::CommandOpen));
+    for c in "frobnicate".chars() {
+        update(&mut m, Msg::Board(BoardMsg::CommandInput(c)));
+    }
+    let buf = render_with_backend(&m, 60, 20, 0);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("unknown command"),
+        "inline error missing: {text}"
+    );
+}
+
+#[test]
+fn snapshot_resign_confirm_100x30() {
+    let mut m = match_model();
+    update(&mut m, Msg::Board(BoardMsg::Resign));
+    let buf = render_with_backend(&m, 100, 30, 0);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("resign the game"),
+        "resign confirm missing: {text}"
+    );
+    assert!(text.contains("y = resign"), "hint missing: {text}");
+}
+
+#[test]
+fn snapshot_game_over_100x30() {
+    let mut m = match_model();
+    let mut delta = BTreeMap::new();
+    delta.insert("white".into(), 12);
+    update(
+        &mut m,
+        Msg::ServerEvent(ServerEvent::GameOver(GameOver {
+            match_id: "m1".into(),
+            result: "white_win".into(),
+            reason: "checkmate".into(),
+            winner: "u1".into(),
+            rating_delta: delta,
+            new_ratings: BTreeMap::new(),
+            final_fen: "fen".into(),
+            pgn: "1. e4 e5 2. Qxf7#".into(),
+            ended_at: "t".into(),
+        })),
+    );
+    let buf = render_with_backend(&m, 100, 30, 0);
+    let text = buf_text(&buf);
+    assert!(text.contains("checkmate"), "reason missing: {text}");
+    assert!(text.contains("white_win"), "result missing: {text}");
+    assert!(text.contains("Qxf7#"), "final move missing: {text}");
+    assert!(text.contains("+12"), "rating delta missing: {text}");
+    assert!(text.contains("[r] rematch"), "rematch hint missing: {text}");
+    assert!(text.contains("[l] lobby"), "lobby hint missing: {text}");
+}
+
+#[test]
+fn snapshot_reconnect_banner_100x30() {
+    let mut m = match_model();
+    update(
+        &mut m,
+        Msg::Reconnecting {
+            attempt: 2,
+            retry_in_ms: 8_000,
+        },
+    );
+    let buf = render_with_backend(&m, 100, 30, 0);
+    let text = buf_text(&buf);
+    assert!(text.contains("reconnecting"), "banner missing: {text}");
+    assert!(text.contains("#2"), "attempt missing: {text}");
+    assert!(text.contains("8s"), "countdown missing: {text}");
+    assert!(text.contains("[r] retry"), "retry hint missing: {text}");
+}
+
+#[test]
+fn snapshot_reconnect_banner_60x20() {
+    let mut m = match_model();
+    update(
+        &mut m,
+        Msg::Reconnecting {
+            attempt: 2,
+            retry_in_ms: 8_000,
+        },
+    );
+    let buf = render_with_backend(&m, 60, 20, 0);
+    let text = buf_text(&buf);
+    assert!(text.contains("reconnecting"));
+    assert!(text.contains("[r] retry"));
 }

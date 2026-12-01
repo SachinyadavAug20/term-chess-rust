@@ -23,8 +23,8 @@ pub enum Msg {
     Connected { user: Option<User> },
     /// Websocket disconnected.
     Disconnected,
-    /// A reconnect attempt is starting (attempt number).
-    Reconnecting { attempt: u32 },
+    /// A reconnect attempt is starting (attempt number, ms until next try).
+    Reconnecting { attempt: u32, retry_in_ms: u64 },
     /// Raw server event received from the websocket task.
     ServerEvent(ServerEvent),
     /// A UI command completed with an error message.
@@ -41,6 +41,8 @@ pub enum Msg {
     QuitConfirm { confirmed: bool },
     /// Request to quit the application.
     Quit,
+    /// Retry a reconnect immediately (reset backoff).
+    ReconnectNow,
 }
 
 /// Messages internal to the lobby screen.

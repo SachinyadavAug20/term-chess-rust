@@ -104,7 +104,9 @@ impl App {
                     let msg = match inb {
                         Inbound::Connected => Msg::Connected { user: None },
                         Inbound::Disconnected => Msg::Disconnected,
-                        Inbound::Reconnecting { attempt } => Msg::Reconnecting { attempt },
+                        Inbound::Reconnecting { attempt, retry_in_ms } => {
+                            Msg::Reconnecting { attempt, retry_in_ms }
+                        }
                         Inbound::Event(ev) => Msg::ServerEvent(ev),
                     };
                     if let Some(cmd) = crate::update::update(&mut model, msg) {
@@ -137,7 +139,13 @@ impl App {
                     let msg = match inb {
                         Inbound::Connected => Msg::Connected { user: None },
                         Inbound::Disconnected => Msg::Disconnected,
-                        Inbound::Reconnecting { attempt } => Msg::Reconnecting { attempt },
+                        Inbound::Reconnecting {
+                            attempt,
+                            retry_in_ms,
+                        } => Msg::Reconnecting {
+                            attempt,
+                            retry_in_ms,
+                        },
                         Inbound::Event(ev) => Msg::ServerEvent(ev),
                     };
                     if let Some(cmd) = crate::update::update(&mut model, msg) {

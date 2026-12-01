@@ -22,7 +22,7 @@ pub enum ConnState {
     Disconnected,
     Connecting,
     Connected,
-    Reconnecting { attempt: u32 },
+    Reconnecting { attempt: u32, retry_in_ms: u64 },
 }
 
 /// A persisted friend room.
@@ -210,6 +210,8 @@ pub struct BoardModel {
     pub captured_white: Vec<PieceKind>,
     pub captured_black: Vec<PieceKind>,
     pub history_ply: i32,
+    pub my_color: Option<Color>,
+    pub reconnect_retry_in_ms: Option<u64>,
     // Match-level overlay states
     pub focus: FocusMode,
     pub chat: ChatModel,
@@ -240,6 +242,8 @@ impl BoardModel {
             captured_white: Vec::new(),
             captured_black: Vec::new(),
             history_ply: 0,
+            my_color: None,
+            reconnect_retry_in_ms: None,
             focus: FocusMode::Board,
             chat: ChatModel::new(),
             command: CommandPaletteModel::default(),

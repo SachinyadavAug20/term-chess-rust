@@ -894,7 +894,7 @@ Ticket: TICKET-13
 
 ### TICKET-14 — Client CLI, Themes, Accessibility, Protocol & Snapshot Hardening
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `85dcff5`
 
 | Field | Value |
 |---|---|

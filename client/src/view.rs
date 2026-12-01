@@ -43,6 +43,9 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                 &theme,
                 matches!(model.board.focus, crate::model::FocusMode::Chat),
             );
+            if model.board.command.open {
+                render_command_palette(buf, bchunks[0], model, &theme);
+            }
         }
     }
 
@@ -51,6 +54,12 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
     // Overlays (rendered full-screen over everything).
     if model.show_help {
         help::HelpOverlay::render(buf, area, &theme);
+    }
+    if model.board.resign_confirm.shown {
+        render_resign_confirm(buf, area, &theme);
+    }
+    if model.board.game_over.shown {
+        render_game_over(buf, area, model, &theme);
     }
     if model.error.is_some() {
         render_error(buf, area, model, &theme);
@@ -102,4 +111,176 @@ fn render_error(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         height: 4,
     };
     paragraph.render(rect, buf);
+}
+
+fn render_command_palette(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    let input = &model.board.command.input;
+    let commands = [
+        "resign",
+        "quit",
+        "draw",
+        "flip",
+        "ascii",
+        "help",
+        "reconnect",
+        "debug",
+    ];
+    let filtered: Vec<&str> = commands
+        .iter()
+        .copied()
+        .filter(|c| c.starts_with(&input.to_lowercase()))
+        .collect();
+
+    let mut lines: Vec<Line> = vec![];
+    lines.push(Line::from(Span::styled(
+        format!(":{}", input),
+        theme.style(Role::Fg),
+    )));
+    if input.is_empty() {
+        for c in commands {
+            lines.push(Line::from(Span::styled(
+                format!("  {c}"),
+                theme.style(Role::Muted),
+            )));
+        }
+    } else if filtered.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("unknown command: {input}"),
+            theme.style(Role::Error),
+        )));
+    } else {
+        for c in filtered.iter().take(6) {
+            lines.push(Line::from(Span::styled(
+                format!("  {c}"),
+                theme.style(Role::Fg),
+            )));
+        }
+        if filtered.len() > 6 {
+            lines.push(Line::from(Span::styled(
+                format!("  ... {} more", filtered.len() - 6),
+                theme.style(Role::Muted),
+            )));
+        }
+    }
+
+    let h = (lines.len() + 2).clamp(2, 9) as u16;
+    let y = area.top() + area.height.saturating_sub(h + 2);
+    let rect = Rect {
+        x: area.left(),
+        y,
+        width: area.width,
+        height: h,
+    };
+    let inner = frame(buf, rect, Some("commands"), theme.style(Role::Accent));
+    let height = inner.height as usize;
+    let limit = height;
+    for (i, line) in lines.iter().enumerate() {
+        if i >= limit {
+            break;
+        }
+        let rect = Rect {
+            x: inner.left(),
+            y: inner.top() + i as u16,
+            width: inner.width,
+            height: 1,
+        };
+        line.clone().render(rect, buf);
+    }
+}
+
+fn render_resign_confirm(buf: &mut Buffer, area: Rect, theme: &Theme) {
+    let w = u16::min(32, area.width.saturating_sub(2));
+    let x = area.left() + (area.width.saturating_sub(w)) / 2;
+    let y = area.top() + area.height / 3;
+    let rect = Rect {
+        x,
+        y,
+        width: w,
+        height: 6,
+    };
+    let inner = frame(buf, rect, Some("resign"), theme.style(Role::Warn));
+    let lines: Vec<Line> = vec![
+        Line::from(""),
+        Line::from(Span::styled("resign the game?", theme.style(Role::Fg))),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  y = resign   n = cancel",
+            theme.style(Role::Muted),
+        )),
+    ];
+    let _: ratatui::text::Text = lines.iter().cloned().collect();
+    let height = inner.height as usize;
+    let limit = height;
+    for (i, line) in lines.iter().enumerate() {
+        if i >= limit {
+            break;
+        }
+        let rect = Rect {
+            x: inner.left(),
+            y: inner.top() + i as u16,
+            width: inner.width,
+            height: 1,
+        };
+        line.clone().render(rect, buf);
+    }
+}
+
+fn render_game_over(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    let go = &model.board.game_over;
+    let w = u16::min(46, area.width.saturating_sub(2));
+    let x = area.left() + (area.width.saturating_sub(w)) / 2;
+    let y = area.top() + area.height / 4;
+    let rect = Rect {
+        x,
+        y,
+        width: w,
+        height: 9,
+    };
+    let inner = frame(buf, rect, Some("game over"), theme.style(Role::Error));
+    let my_delta = go.rating_delta;
+    let delta_text = match my_delta {
+        d if d > 0 => format!("rating +{d}"),
+        d if d < 0 => format!("rating {d}"),
+        _ => "rating 0".to_string(),
+    };
+    let final_move = go.final_move.as_deref().unwrap_or("-").to_string();
+    let mut lines: Vec<Line> = vec![];
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!("  {}", go.reason),
+        theme.style(Role::Fg),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("  result: {}", go.result),
+        theme.style(Role::Muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("  final move: {final_move}"),
+        theme.style(Role::Muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("  {delta_text}"),
+        theme.style(Role::Accent),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  [r] rematch   [l] lobby",
+        theme.style(Role::Fg),
+    )));
+    let text: ratatui::text::Text = lines.iter().cloned().collect();
+    let _ = text;
+    let height = inner.height as usize;
+    let limit = height;
+    for (i, line) in lines.iter().enumerate() {
+        if i >= limit {
+            break;
+        }
+        let rect = Rect {
+            x: inner.left(),
+            y: inner.top() + i as u16,
+            width: inner.width,
+            height: 1,
+        };
+        line.clone().render(rect, buf);
+    }
 }

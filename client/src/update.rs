@@ -5,7 +5,7 @@ use crate::chess::board::{Color, PieceKind, Square};
 use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
-use crate::model::{ConnState, FocusMode, FriendRoom, GameOverModel, Model, Screen};
+use crate::model::{ChatMessage, ConnState, FocusMode, FriendRoom, GameOverModel, Model, Screen};
 use crate::protocol::{ClientMsg, QueueLeave};
 use crossterm::event::Event;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,6 +39,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     model.board.error_flash = None;
                     model.board.error_flash_at = None;
                 }
+            }
+            // Reconnect countdown.
+            if let Some(ms) = model.board.reconnect_retry_in_ms {
+                model.board.reconnect_retry_in_ms = Some(ms.saturating_sub(TICK_MS));
             }
             // Local clock tick.
             if model.screen == Screen::Match {
@@ -83,9 +87,20 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             model.lobby.disconnected = true;
             None
         }
-        Msg::Reconnecting { attempt } => {
-            model.conn = ConnState::Reconnecting { attempt };
+        Msg::Reconnecting {
+            attempt,
+            retry_in_ms,
+        } => {
+            model.conn = ConnState::Reconnecting {
+                attempt,
+                retry_in_ms,
+            };
+            model.board.reconnect_retry_in_ms = Some(retry_in_ms);
             None
+        }
+        Msg::ReconnectNow => {
+            model.board.reconnect_retry_in_ms = Some(0);
+            Some(Cmd::Close)
         }
         Msg::ServerEvent(event) => handle_server_event(model, event),
         Msg::Error(msg) => {
@@ -140,6 +155,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         let b = &model.board;
         let focus = b.focus;
         let game_over = b.game_over.shown;
+        let reconnecting = b.reconnect_retry_in_ms.is_some();
         let _ = b;
 
         match code {
@@ -147,14 +163,22 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
             KeyCode::Char(':') => {
-                return crate::update::update_board(model, BoardMsg::CommandOpen);
+                if !reconnecting && !game_over {
+                    return crate::update::update_board(model, BoardMsg::CommandOpen);
+                }
             }
             KeyCode::Char('q') => {
+                if reconnecting {
+                    return None;
+                }
                 if focus != FocusMode::Chat && focus != FocusMode::Command && !game_over {
                     return crate::update::update_board(model, BoardMsg::Resign);
                 }
             }
             KeyCode::Char('r') => {
+                if reconnecting {
+                    return Some(Cmd::Close);
+                }
                 if game_over {
                     return crate::update::update_board(model, BoardMsg::Rematch);
                 }
@@ -607,9 +631,11 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             None
         }
         BoardMsg::CommandOpen => {
-            model.board.focus = FocusMode::Command;
-            model.board.command.input.clear();
-            model.board.command.error = None;
+            let b = &mut model.board;
+            b.focus = FocusMode::Command;
+            b.command.open = true;
+            b.command.input.clear();
+            b.command.error = None;
             None
         }
         BoardMsg::CommandInput(c) => {
@@ -627,13 +653,16 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             let b = &mut model.board;
             let input = std::mem::take(&mut b.command.input);
             b.command.error = None;
+            b.command.open = false;
             b.focus = FocusMode::Board;
             dispatch_command(model, &input)
         }
         BoardMsg::CommandCancel => {
-            model.board.focus = FocusMode::Board;
-            model.board.command.input.clear();
-            model.board.command.error = None;
+            let b = &mut model.board;
+            b.focus = FocusMode::Board;
+            b.command.input.clear();
+            b.command.error = None;
+            b.command.open = false;
             None
         }
         BoardMsg::Resign => {
@@ -737,6 +766,10 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             model.user = Some(mf.you.clone());
             model.lobby.rating = mf.you.rating;
             model.screen = Screen::Match;
+            model.board.my_color = Some(match mf.color.as_str() {
+                "white" => Color::White,
+                _ => Color::Black,
+            });
             Some(Cmd::SetMatchId(mf.match_id.clone()))
         }
         BoardStateSync(sync) => {
@@ -788,8 +821,37 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             }
             None
         }
-        ChatBroadcast(_) => None,
-        GameOver(_) => None,
+        ChatBroadcast(cb) => {
+            let b = &mut model.board;
+            b.chat.push(ChatMessage {
+                id: cb.seq as u64,
+                user: Some(cb.from_username),
+                text: cb.text,
+                system: cb.system,
+                timestamp: Instant::now(),
+            });
+            None
+        }
+        GameOver(go) => {
+            let b = &mut model.board;
+            let color_key = match b.my_color {
+                Some(Color::White) => "white",
+                Some(Color::Black) => "black",
+                None => "",
+            };
+            let rating_delta = go.rating_delta.get(color_key).copied().unwrap_or(0);
+            let final_move = go.pgn.split_whitespace().last().map(|s| s.to_string());
+            let _ = crate::update::update_board(
+                model,
+                BoardMsg::GameOverShown {
+                    result: go.result,
+                    reason: go.reason,
+                    final_move,
+                    rating_delta,
+                },
+            );
+            None
+        }
         Error(err) => {
             model.error = Some(err.message);
             model.error_at = Some(Instant::now());

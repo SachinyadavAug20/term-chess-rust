@@ -27,6 +27,7 @@
 
 - TICKET-11: add tea runtime, baked server config, and lobby screen
 - TICKET-12: render chessboard with vim and algebraic move input
+- TICKET-14: complete chat pane, command palette, resign confirm, and reconnect UX
 
 
 - TICKET-01: scaffold monorepo, go module, cargo workspace, and CI

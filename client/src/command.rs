@@ -74,6 +74,6 @@ impl ClientMsg {
 pub enum Inbound {
     Connected,
     Disconnected,
-    Reconnecting { attempt: u32 },
+    Reconnecting { attempt: u32, retry_in_ms: u64 },
     Event(ServerEvent),
 }

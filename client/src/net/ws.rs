@@ -285,6 +285,7 @@ pub struct WsClient {
     outbound_rx: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
     running: Arc<AtomicBool>,
     match_id: Option<String>,
+    reconnect_attempts: u32,
 }
 
 impl WsClient {
@@ -299,6 +300,7 @@ impl WsClient {
             outbound_rx,
             running: Arc::new(AtomicBool::new(true)),
             match_id: None,
+            reconnect_attempts: 0,
         }
     }
 
@@ -317,6 +319,7 @@ impl WsClient {
                     }
                     Err(e) => {
                         warn!("websocket error: {e}");
+                        self.reconnect_attempts += 1;
                         let _ = self.inbound_tx.send(Inbound::Disconnected);
                         if !self.running.load(Ordering::Relaxed) {
                             break;
@@ -324,7 +327,8 @@ impl WsClient {
                         let delay = next_backoff(backoff, &mut rng);
                         backoff = Some(delay);
                         let _ = self.inbound_tx.send(Inbound::Reconnecting {
-                            attempt: delay.as_secs() as u32,
+                            attempt: self.reconnect_attempts,
+                            retry_in_ms: delay.as_millis() as u64,
                         });
                         tokio::time::sleep(delay).await;
                     }

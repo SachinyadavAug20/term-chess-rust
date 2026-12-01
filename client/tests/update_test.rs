@@ -1,10 +1,12 @@
 //! Integration tests for the pure TEA update function.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
+use termchess::chess::board::Color;
 use termchess::config::{ColorChoice, Config, UrlSource};
-use termchess::message::{LobbyMsg, Msg};
-use termchess::model::Model;
-use termchess::protocol::User;
+use termchess::message::{BoardMsg, LobbyMsg, Msg};
+use termchess::model::{FocusMode, Model, Screen};
+use termchess::protocol::{ChatBroadcast, GameOver, ServerEvent, User};
 use termchess::update::update;
 
 fn base_model() -> Model {
@@ -93,4 +95,240 @@ fn update_never_allocates_cmd_on_tick() {
     let mut model = base_model();
     assert!(update(&mut model, Msg::Tick).is_none());
     assert!(update(&mut model, Msg::Render).is_none());
+}
+
+#[test]
+fn focus_toggles_board_chat_command() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    update(&mut model, Msg::Board(BoardMsg::ToggleFocus));
+    assert_eq!(model.board.focus, FocusMode::Chat);
+    update(&mut model, Msg::Board(BoardMsg::ToggleFocus));
+    assert_eq!(model.board.focus, FocusMode::Board);
+    update(&mut model, Msg::Board(BoardMsg::CommandOpen));
+    assert_eq!(model.board.focus, FocusMode::Command);
+    assert!(model.board.command.open);
+    update(&mut model, Msg::Board(BoardMsg::CommandCancel));
+    assert_eq!(model.board.focus, FocusMode::Board);
+    assert!(!model.board.command.open);
+}
+
+#[test]
+fn command_palette_filters_and_errors() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    update(&mut model, Msg::Board(BoardMsg::CommandOpen));
+    // typing narrows the fuzzy palette
+    update(&mut model, Msg::Board(BoardMsg::CommandInput('r')));
+    assert!(model.board.command.input == "r");
+    // unknown command produces an inline error
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('f')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('r')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('o')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('b')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('n')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('i')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('c')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('a')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandInput('t')));
+    let _ = update(&mut model, Msg::Board(BoardMsg::CommandExecute));
+    assert!(model.board.command.error.is_some());
+    assert!(model
+        .board
+        .command
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("unknown command"));
+    update(&mut model, Msg::Board(BoardMsg::CommandCancel));
+    assert_eq!(model.board.focus, FocusMode::Board);
+}
+
+#[test]
+fn resign_confirm_y_sends_resign_n_cancels() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    update(&mut model, Msg::Board(BoardMsg::Resign));
+    assert!(model.board.resign_confirm.shown);
+    let cmd = update(
+        &mut model,
+        Msg::Board(BoardMsg::ResignConfirm { confirmed: true }),
+    );
+    assert!(!model.board.resign_confirm.shown);
+    assert!(matches!(cmd, Some(termchess::command::Cmd::Send(_))));
+    let mut model2 = base_model();
+    update(&mut model2, Msg::Connect);
+    update(&mut model2, Msg::Board(BoardMsg::Resign));
+    let cmd = update(
+        &mut model2,
+        Msg::Board(BoardMsg::ResignConfirm { confirmed: false }),
+    );
+    assert!(!model2.board.resign_confirm.shown);
+    assert!(cmd.is_none());
+}
+
+#[test]
+fn game_over_overlay_shown() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    update(
+        &mut model,
+        Msg::Board(BoardMsg::GameOverShown {
+            result: "white_win".into(),
+            reason: "checkmate".into(),
+            final_move: Some("Qxf7#".into()),
+            rating_delta: 12,
+        }),
+    );
+    assert!(model.board.game_over.shown);
+    assert_eq!(model.board.game_over.reason, "checkmate");
+    assert_eq!(model.board.game_over.rating_delta, 12);
+    assert_eq!(model.board.game_over.final_move.as_deref(), Some("Qxf7#"));
+    update(&mut model, Msg::Board(BoardMsg::Rematch));
+    assert!(!model.board.game_over.shown);
+}
+
+#[test]
+fn server_event_game_over_shows_overlay() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    model.board.my_color = Some(Color::White);
+    let mut delta = BTreeMap::new();
+    delta.insert("white".into(), 12);
+    update(
+        &mut model,
+        Msg::ServerEvent(ServerEvent::GameOver(GameOver {
+            match_id: "m1".into(),
+            result: "white_win".into(),
+            reason: "checkmate".into(),
+            winner: "u1".into(),
+            rating_delta: delta.clone(),
+            new_ratings: BTreeMap::new(),
+            final_fen: "fen".into(),
+            pgn: "1. e4 e5 2. Qxf7#".into(),
+            ended_at: "t".into(),
+        })),
+    );
+    assert!(model.board.game_over.shown);
+    assert_eq!(model.board.game_over.reason, "checkmate");
+    assert_eq!(model.board.game_over.final_move.as_deref(), Some("Qxf7#"));
+    assert_eq!(model.board.game_over.rating_delta, 12);
+}
+
+#[test]
+fn server_event_chat_broadcast_appends_message() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    update(
+        &mut model,
+        Msg::ServerEvent(ServerEvent::ChatBroadcast(ChatBroadcast {
+            match_id: "m1".into(),
+            from: "u1".into(),
+            from_username: "alice".into(),
+            text: "gl hf".into(),
+            seq: 1,
+            at: "t".into(),
+            system: false,
+        })),
+    );
+    assert_eq!(model.board.chat.messages.len(), 1);
+    assert_eq!(model.board.chat.messages[0].user.as_deref(), Some("alice"));
+    assert_eq!(model.board.chat.messages[0].text, "gl hf");
+    assert!(!model.board.chat.messages[0].system);
+}
+
+#[test]
+fn reconnecting_sets_banner_and_countdown() {
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    update(
+        &mut model,
+        Msg::Reconnecting {
+            attempt: 3,
+            retry_in_ms: 12_000,
+        },
+    );
+    match model.conn {
+        termchess::model::ConnState::Reconnecting {
+            attempt,
+            retry_in_ms,
+        } => {
+            assert_eq!(attempt, 3);
+            assert_eq!(retry_in_ms, 12_000);
+        }
+        other => panic!("expected reconnecting, got {other:?}"),
+    }
+    assert!(model.board.reconnect_retry_in_ms.is_some());
+    // Tick decrements the countdown.
+    update(&mut model, Msg::Tick);
+    assert_eq!(model.board.reconnect_retry_in_ms, Some(11_750));
+}
+
+#[test]
+fn reconnecting_blocks_command_and_resign() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let colon = Msg::Input(crossterm::event::Event::Key(KeyEvent {
+        code: KeyCode::Char(':'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let q = Msg::Input(crossterm::event::Event::Key(KeyEvent {
+        code: KeyCode::Char('q'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    model.screen = Screen::Match;
+    update(
+        &mut model,
+        Msg::Reconnecting {
+            attempt: 1,
+            retry_in_ms: 5_000,
+        },
+    );
+    assert!(model.board.reconnect_retry_in_ms.is_some());
+    // ':' and 'q' are blocked while reconnecting
+    assert!(update(&mut model, colon).is_none());
+    assert_eq!(model.board.focus, FocusMode::Board);
+    assert!(update(&mut model, q).is_none());
+    assert!(!model.board.resign_confirm.shown);
+}
+
+#[test]
+fn game_over_blocks_resign_and_quit() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    let q = Msg::Input(crossterm::event::Event::Key(KeyEvent {
+        code: KeyCode::Char('q'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let colon = Msg::Input(crossterm::event::Event::Key(KeyEvent {
+        code: KeyCode::Char(':'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }));
+    let mut model = base_model();
+    update(&mut model, Msg::Connect);
+    model.screen = Screen::Match;
+    update(
+        &mut model,
+        Msg::Board(BoardMsg::GameOverShown {
+            result: "draw".into(),
+            reason: "stalemate".into(),
+            final_move: None,
+            rating_delta: 0,
+        }),
+    );
+    // resign/quit are blocked while game over is shown
+    assert!(update(&mut model, q).is_none());
+    assert!(!model.board.resign_confirm.shown);
+    assert!(update(&mut model, colon).is_none());
+    // rematch / lobby still work
+    update(&mut model, Msg::Board(BoardMsg::Rematch));
+    assert!(!model.board.game_over.shown);
 }

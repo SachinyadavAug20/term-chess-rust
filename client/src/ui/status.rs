@@ -16,7 +16,13 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     let conn_text = match model.conn {
         ConnState::Connected => format!("{} connected", GlyphSet::Unicode.check()),
         ConnState::Connecting => " connecting..".to_string(),
-        ConnState::Reconnecting { attempt } => format!(" reconnecting #{attempt}"),
+        ConnState::Reconnecting {
+            attempt,
+            retry_in_ms,
+        } => format!(
+            " reconnecting #{attempt} in {}s  [r] retry",
+            retry_in_ms / 1000
+        ),
         ConnState::Disconnected => format!("{} disconnected", GlyphSet::Unicode.dot()),
     };
     lines.push(Line::from(Span::styled(
