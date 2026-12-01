@@ -949,7 +949,7 @@ Ticket: TICKET-14
 
 ### TICKET-15 — End-to-End Integration: Matchmaking, Chat, Penalties, Reconnection
 
-- [x] Status: `DONE` · **Commit:** `dffeccf`
+- [x] Status: `DONE` · **Commit:** `9671463`
 
 | Field | Value |
 |---|---|
