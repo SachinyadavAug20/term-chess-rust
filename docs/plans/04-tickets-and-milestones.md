@@ -1005,7 +1005,7 @@ Ticket: TICKET-15
 
 ### TICKET-16 — Hardening, Load Benchmarks, UX Polish
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `64fc941`
 
 | Field | Value |
 |---|---|
