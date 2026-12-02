@@ -43,6 +43,7 @@ workspace/
 | **M4** | Rust TUI | 11–14 | Two terminals complete a game; baked URL works with no flags; `--server` overrides |
 | **M5** | Integration & hardening | 15–16 | E2E suite green in CI; load benchmark recorded; UX polish merged |
 | **M6** | Deployment & distribution | 17–20 | Image on Fly `bom` serving `wss://`; tag publishes 5 binaries + installers; `brew`/`yay`/`nix run` work |
+| **M7** | Champion Bots & Legend Personas | 21–25 | Pure Go search engine; 6 Champion personalities with ELO-adaptive strength; BotColleague + empty-queue fallback + `create_bot_match`; TUI `Play vs Legend` + `[BOT]` badge + thinking indicator; `make e2e` bot games green with `-race` + `goleak` |
 
 ```mermaid
 graph LR
@@ -66,6 +67,11 @@ graph LR
     T17 --> T18[18 cargo-dist]
     T18 --> T19[19 package managers]
     T19 --> T20[20 ssh gateway+smoke]
+    T20 --> T21[21 bot search engine]
+    T21 --> T22[22 legend personalities]
+    T22 --> T23[23 BotColleague + fallback]
+    T23 --> T24[24 protocol + TUI]
+    T24 --> T25[25 e2e bot integration]
 ```
 
 ---
@@ -119,14 +125,16 @@ Release commits append `Release: vX.Y.Z` instead of a ticket (see §2.8).
 ### 2.4 Branching & merge policy
 
 ```
-main                          ← protected (only branch)
+main                          ← protected
+ticket/07-match-lifecycle     ← one branch per ticket, from main
+release/v0.1.0                ← optional, only for release hardening
 ```
 
-- Every ticket is committed **directly onto `main`** in a clean, linear history.
-- No `ticket/*` branches. No feature branches. No pull requests. No merge commits.
-- Exactly one atomic conventional commit per ticket, directly on `main`, in numeric order.
-- Subject ≤ 72 chars, no trailing period, with `Ticket: TICKET-NN` trailer.
-- Re-run the verification command immediately before each commit.
+- Branch name: `ticket/<NN>-<kebab-slug>`.
+- Exactly one commit on the branch relative to `main`.
+- PR title = commit subject; PR body = the ticket's acceptance checklist.
+- Merge with **rebase** (never squash — squashing rewrites the mandated commit).
+- Rebase on `main` and re-run the verification command immediately before merging.
 
 ### 2.5 Keep files modular
 
@@ -198,7 +206,7 @@ Legend: **Deps** = blocking tickets · **Effort** = ideal days · **Type** = com
 
 ### TICKET-01 — Monorepo Scaffold, Go Module, Rust Cargo Workspace, CI
 
-- [x] Status: `DONE` · **Commit:** `4836b7c`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -256,7 +264,7 @@ Ticket: TICKET-01
 
 ### TICKET-02 — Versioned Wire Protocol, Shared Types, Golden Fixtures
 
-- [x] Status: `DONE` · **Commit:** `76387c1`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -308,7 +316,7 @@ Ticket: TICKET-02
 
 ### TICKET-03 — Go Server Bootstrap: Config, Logging, Health, Graceful Shutdown
 
-- [x] Status: `DONE` · **Commit:** `18db510`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -363,7 +371,7 @@ Ticket: TICKET-03
 
 ### TICKET-04 — Chess Primitives: Position, PieceFactory, Board, FEN
 
-- [x] Status: `DONE` · **Commit:** `6d6a10e`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -416,7 +424,7 @@ Ticket: TICKET-04
 
 ### TICKET-05 — Pseudo-Legal Move Generation (Castling, En Passant, Promotion)
 
-- [x] Status: `DONE` · **Commit:** `8a512f8`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -464,7 +472,7 @@ Ticket: TICKET-05
 
 ### TICKET-06 — Legality, Check/Mate/Stalemate, Draws, SAN, Scholar's Mate
 
-- [x] Status: `DONE` · **Commit:** `e26c25b`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -515,7 +523,7 @@ Ticket: TICKET-06
 
 ### TICKET-07 — Match Domain: Turn Deque, Clocks, History, Resign, Elo, Mediator Contracts
 
-- [x] Status: `DONE` · **Commit:** `30baa47`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -568,7 +576,7 @@ Ticket: TICKET-07
 
 ### TICKET-08 — SQLite Persistence: Users, Sessions, Matches, Moves, Ratings
 
-- [x] Status: `DONE` · **Commit:** `TBD`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -619,7 +627,7 @@ Ticket: TICKET-08
 
 ### TICKET-09 — GameManager, Friend Rooms, Score-Based Matchmaking
 
-- [x] Status: `DONE` · **Commit:** `TBD`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -673,7 +681,7 @@ Ticket: TICKET-09
 
 ### TICKET-10 — Chat Mediator Implementation + WebSocket Transport + Router
 
-- [x] Status: `DONE` · **Commit:** `TBD`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -728,7 +736,7 @@ Ticket: TICKET-10
 
 ### TICKET-11 — TUI Foundation: TEA Runtime, Baked Server Config, Connect + Lobby
 
-- [x] Status: `DONE` · **Commit:** `TBD`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -785,7 +793,7 @@ Ticket: TICKET-11
 
 ### TICKET-12 — Board Renderer, Vim Navigation, Algebraic Input, Move History
 
-- [x] Status: `DONE` · **Commit:** `TBD`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -894,7 +902,7 @@ Ticket: TICKET-13
 
 ### TICKET-14 — Client CLI, Themes, Accessibility, Protocol & Snapshot Hardening
 
-- [x] Status: `DONE` · **Commit:** `85dcff5`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -949,7 +957,7 @@ Ticket: TICKET-14
 
 ### TICKET-15 — End-to-End Integration: Matchmaking, Chat, Penalties, Reconnection
 
-- [x] Status: `DONE` · **Commit:** `9671463`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -1005,7 +1013,7 @@ Ticket: TICKET-15
 
 ### TICKET-16 — Hardening, Load Benchmarks, UX Polish
 
-- [x] Status: `DONE` · **Commit:** `64fc941`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -1060,7 +1068,7 @@ Ticket: TICKET-16
 
 ### TICKET-17 — Distroless Dockerfile + Fly.io (`bom`) + Railway Configs
 
-- [x] Status: `DONE` · **Commit:** `2ca9784`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -1123,7 +1131,7 @@ Ticket: TICKET-17
 
 ### TICKET-18 — `cargo-dist` Release Automation (musl, macOS, Windows + installers)
 
-- [x] Status: `DONE` · **Commit:** `ce7a0f6`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -1182,7 +1190,7 @@ Ticket: TICKET-18
 
 ### TICKET-19 — Package Managers: crates.io, Homebrew Tap, AUR, Nix Flake
 
-- [x] Status: `DONE` · **Commit:** `c824708`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -1244,7 +1252,7 @@ Ticket: TICKET-19
 
 ### TICKET-20 — Optional SSH TUI Gateway + Production Smoke Suite
 
-- [x] Status: `DONE` · **Commit:** `de18920`
+- [ ] Status: `TODO` · **Commit:** `TBD`
 
 | Field | Value |
 |---|---|
@@ -1306,6 +1314,261 @@ Ticket: TICKET-20
 
 ---
 
+### TICKET-21 — Pure Go Bot Search Engine (`server/internal/bot/engine/`)
+
+- [ ] Status: `TODO` · **Commit:** `TBD`
+
+| Field | Value |
+|---|---|
+| Milestone | M7 |
+| Deps | 06 (chess rules/legality), 07 (match domain) |
+| Effort | 3.0 |
+| Type | `feat(engine)` |
+
+**Scope / Files**
+
+```
+project/server/internal/bot/engine/{search.go,eval.go,quiesce.go,tt.go,book.go,types.go} + *_test.go
+project/server/internal/bot/{engine_test.go}
+```
+
+No networking, no store, no `time.Now()` — clocks are injected via `now func() time.Time`. Implements `plans/06` §3.4/§4.
+
+**Acceptance Criteria**
+
+- `Searcher.BestMove(ctx, pos, legal, ply)` returns a UCI string from `legal`, think time ≤ `ThinkMs`, and honors `ctx.Done()` at every node (stops within the deadline).
+- Alpha-beta Negamax with iterative deepening, quiescence search (captures/checks until quiet), and a ≤ 4 MB transposition table.
+- Piece-square tables + `EvalWeights` feed static evaluation and move ordering (MVV-LVA captures first, then quiet moves by history).
+- `BenchmarkNegamax` and `BenchmarkQuiescence` < 1 ms/op on the start position, 0 allocs/op after warm-up.
+- `go test -race` clean under a 100-concurrent-search stress test; `goleak` clean.
+
+**Verification**
+
+```bash
+cd project/server && go test ./internal/bot/engine -race -v -cover && \
+go test ./internal/bot/engine -bench 'BenchmarkNegamax|BenchmarkQuiescence' -benchmem -run '^$'
+```
+
+**Exact commit message**
+
+```
+feat(engine): add pure Go bot search engine with alpha-beta, quiescence, and time budget
+
+Implements Negamax with iterative deepening, quiescence search, transposition
+table, piece-square tables, and strict context/time cancellation in
+server/internal/bot/engine.
+
+Ticket: TICKET-21
+```
+
+---
+
+### TICKET-22 — Legend Personalities & Opening Books (`Tal`, `Karpov`, `Fischer`, `Carlsen`, `Anand`, `Morphy`)
+
+- [ ] Status: `TODO` · **Commit:** `TBD`
+
+| Field | Value |
+|---|---|
+| Milestone | M7 |
+| Deps | 21 |
+| Effort | 2.5 |
+| Type | `feat(engine)` |
+
+**Scope / Files**
+
+```
+project/server/internal/bot/{personality.go,eval_weights.go,opening_book.go} + *_test.go
+```
+
+Six Champion personalities per `plans/06` §4, each with `EvalWeights`, a static 3–6 ply ECO opening book, depth/think-time/noise budget, and ELO-scaled strength.
+
+**Acceptance Criteria**
+
+- Six personalities registered: `tal`, `karpov`, `fischer`, `carlsen`, `anand`, `morphy` with distinct `EvalWeights` and opening books (Tal: Sicilian/KID sac-friendly; Karpov: Caro-Kann/QGM prophylaxis; Fischer: Ruy Lopez/Najdorf bishop-pair/open-file; Carlsen: balanced + endgame king/anti-draw; Anand: fast think-time + coordination; Morphy: gambit-friendly rapid development).
+- ELO-adaptive strength table (depth/think/noise vs human rating band) implemented; a 1000-rated player is not crushed instantly, a 2000+-rated player gets a real fight.
+- Style-differentiation unit tests: given identical tactical vs positional test FENs, Tal and Karpov evaluate/rank candidate moves differently (asserted by move ranking, not just score).
+- `EvalWeights` and `OpeningBook` are pure data — no `net`, `database/sql`, `os`, `log`, or `time.Now()`.
+
+**Verification**
+
+```bash
+cd project/server && go test ./internal/bot -race -run 'TestPersonality|TestStyle|TestEval|TestOpening' -v -cover
+```
+
+**Exact commit message**
+
+```
+feat(engine): add six Champion legend personalities with ELO-scaled strength
+
+Adds Tal, Karpov, Fischer, Carlsen, Anand, and Morphy evaluation weights,
+opening books, think-time pacing, and style-differentiation tests proving
+each Champion plays a measurably different style.
+
+Ticket: TICKET-22
+```
+
+---
+
+### TICKET-23 — `BotColleague`, In-Character Chat Quips, & `GameManager` Empty-Queue Fallback + `create_bot_match`
+
+- [ ] Status: `TODO` · **Commit:** `TBD`
+
+| Field | Value |
+|---|---|
+| Milestone | M7 |
+| Deps | 09 (GameManager), 10 (ChatMediator/Colleague), 21, 22 |
+| Effort | 3.5 |
+| Type | `feat(server)` |
+
+**Scope / Files**
+
+```
+project/server/internal/bot/{colleague.go,quips.go} + *_test.go
+project/server/internal/match/{manager.go,sweeper.go}      (fallback timer, create_bot_match wiring)
+project/server/internal/transport/ws/router.go             (create_bot_match RPC, allow_bot_fallback on queue_join)
+project/server/internal/match/mediator.go                  (ChatMediator unchanged; BotColleague participates)
+```
+
+Implements `plans/06` §2.2/§3.3/§5/§6/§7. `Match` contains zero `if isBot` branches (grep test).
+
+**Acceptance Criteria**
+
+- `BotColleague` implements `match.Colleague` (`UserID()`, `Color()`, `Deliver(ServerEvent)`) — compile-time interface assertion.
+- `BotColleague` participates in `ChatMediator`: sends opening greeting, after a sacrifice/blunder/check, and `gg` on game over, with strict rate limits (≤ 1 quip per 30 s per match, ≤ 3 per game).
+- Empty-queue fallback: Quick Match queue timeout at `TERMCHESS_BOT_FALLBACK_MS` (default `12000` ms) with no human match → `match_found{opponent:{is_bot:true, legend_id, style_tag}}`; bot matched to the human's rating band.
+- `create_bot_match { legend_id, time_control, color_pref }` RPC starts a bot game immediately; `queue_join` gains optional `allow_bot_fallback` (default `true`).
+- Bot matches default to `rated: false`, tagged `is_bot: true` in `match_found` and the `matches` table.
+- Worker semaphore caps concurrent bot searches (default 4 on 1 vCPU); search `context.Context` cancelled on resign/disconnect/timeout/`GameManager.Shutdown(ctx)`; `Shutdown(ctx)` waits for active bot searches via `sync.WaitGroup` before returning.
+- `go test -race` clean; `goleak` verifies zero leaked goroutines after every bot-match test.
+
+**Verification**
+
+```bash
+cd project/server && go test ./internal/bot ./internal/match ./internal/transport/ws -race -v -cover && \
+go test ./internal/bot -run TestGoleak -v
+```
+
+**Exact commit message**
+
+```
+feat(server): add BotColleague, in-character chat quips, and empty-queue bot fallback
+
+Introduces a match.Colleague adapter so Match plays bots identically to humans,
+rate-limited in-character Champion quips, TERMCHESS_BOT_FALLBACK_MS auto-pairing,
+and the create_bot_match RPC with unrated bot matches.
+
+Ticket: TICKET-23
+```
+
+---
+
+### TICKET-24 — Protocol v1 Additive Extensions + Rust TUI `Play vs Legend`, `[BOT]` Badge, Thinking Indicator
+
+- [ ] Status: `TODO` · **Commit:** `TBD`
+
+| Field | Value |
+|---|---|
+| Milestone | M7 |
+| Deps | 14 (TUI polish), 23 |
+| Effort | 3.0 |
+| Type | `feat(protocol)` / `feat(tui)` |
+
+**Scope / Files**
+
+```
+project/server/internal/protocol/{client_msg.go,server_event.go} + protocol_test.go
+project/client/src/protocol/mod.rs
+project/client/src/ui/lobby.rs   (Play vs Legend row, Legend selector, h/l colour/difficulty)
+project/client/src/ui/status.rs  ([BOT · Tal] badge + "Tal is thinking…" indicator)
+project/client/src/update.rs     (create_bot_match dispatch, is_bot handling)
+project/client/tests/{protocol_conformance.rs,snapshot_test.rs,update_test.rs}
+```
+
+Additive fields only — wire `v: 1` preserved; existing envelopes round-trip unchanged.
+
+**Acceptance Criteria**
+
+- `match_found` payload gains optional `opponent.{is_bot, legend_id, style_tag}`; `auth_ok` gains optional `legend_roster[{id,name,tag,style_tag,openings[]}]` (or a `list_legends` request).
+- Client → Server: `create_bot_match { legend_id, time_control, color_pref }`; `queue_join` gains optional `allow_bot_fallback` (default `true`).
+- Unknown/new fields ignored in both directions (forward-compatible catch-all).
+- TUI Lobby: `Play vs Legend` row; `j/k` pick a Champion; `h/l` pick colour/difficulty; `Enter` sends `create_bot_match` and enters `Screen::Match`.
+- Match header shows `[BOT · Tal]` badge when `opponent.is_bot`; thinking indicator (`Tal is thinking…`) while the bot searches.
+- Protocol conformance suite passes against shared fixtures; snapshot tests for `Play vs Legend`, `[BOT]` badge, thinking indicator at 100×30 and 60×20.
+- `cargo fmt --check` and `clippy -D warnings` clean; `cargo test` green.
+
+**Verification**
+
+```bash
+cd project && go test ./server/internal/protocol -v && \
+(cd client && cargo test && cargo clippy --all-targets -- -D warnings)
+```
+
+**Exact commit message**
+
+```
+feat(protocol, tui): add bot match protocol extensions and Play vs Legend TUI
+
+Adds additive is_bot/legend_id/style_tag fields to match_found, the
+create_bot_match RPC, the Play vs Legend Lobby selector, the [BOT] header
+badge, and the bot thinking indicator.
+
+Ticket: TICKET-24
+```
+
+---
+
+### TICKET-25 — End-to-End Bot Integration Tests & README/docs Update
+
+- [ ] Status: `TODO` · **Commit:** `TBD`
+
+| Field | Value |
+|---|---|
+| Milestone | M7 |
+| Deps | 15 (E2E harness), 24 |
+| Effort | 2.5 |
+| Type | `test(e2e)` |
+
+**Scope / Files**
+
+```
+project/server/test/e2e/{bot_test.go}      (empty-queue fallback + human-vs-Legend game + resign/shutdown cancellation)
+project/server/test/e2e/cmd/smokeclient/main.go   (optional headless bot client)
+project/docs/install.md   (bot fallback note)
+project/README.md         (one-line note, optional)
+project/CHANGELOG.md      (M7 entry)
+```
+
+**Acceptance Criteria**
+
+- `TestBotFallbackAndLegendGame`: two-headless-client E2E where the queue times out → bot fallback with `is_bot:true`; full human-vs-Legend game completes over WebSockets with the bot moving within its budget; `game_over` emitted correctly; ratings not affected (unrated).
+- `TestBotResignCancellation`: human resigns mid-bot-search → search context cancelled, no goroutine leak, `goleak` clean.
+- `TestBotShutdownCancellation`: `GameManager.Shutdown(ctx)` with an in-flight bot search → search cancelled, `Shutdown` returns within deadline, `goleak` clean.
+- `make e2e` runs `< 90 s` with `-race` and zero goroutine leaks (bot tests included in the race count).
+- `docs/install.md` notes bot fallback is opt-in via `allow_bot_fallback`; README one-line note; `CHANGELOG.md` M7 entry added.
+
+**Verification**
+
+```bash
+cd project && make e2e && \
+cd server && go test -race -count=1 ./test/e2e/... -run 'TestBot' -v && \
+go test -race -count=1 ./test/e2e/... -v | tail -3
+```
+
+**Exact commit message**
+
+```
+test(e2e): add end-to-end bot integration tests and docs
+
+Adds empty-queue fallback, full human-vs-Legend games, and
+resign/shutdown cancellation tests to make e2e, plus install/README/CHANGELOG
+notes for Champion bots.
+
+Ticket: TICKET-25
+```
+
+
+---
+
 ## 5. Risk Register
 
 | Risk | Likelihood | Impact | Mitigation |
@@ -1320,6 +1583,11 @@ Ticket: TICKET-20
 | Baked URL drift between client/server versions | Medium | Medium | `--show-config`; release assertion on `wss://`; protocol version negotiation |
 | supply-chain compromise of release artifacts | Low | High | Checksummed installers, pinned base digests, `cargo deny`/`govulncheck` |
 | Deploy during live games | Medium | Medium | Announce, drain signal, `kill_timeout`, accept short downtime pre-1.0 |
+| Bot search starves human matches on 1 vCPU | Medium | High | Worker semaphore cap; bounded ThinkMs; `-race`/load e2e |
+| Goroutine leak on disconnect mid-bot-search | Low | High | `context.WithCancel` + `WaitGroup` in `Shutdown`; `goleak` gate |
+| Personality differences too subtle | Medium | Medium | Style-differentiation unit tests on tactical vs positional FENs |
+| Rated Elo farming vs bots | Medium | High | Bot matches unrated by default; `is_bot` tagged in DB; operator opt-in |
+| `Match` gains `isBot` branches | Low | High | Compile-time interface assertion; code review rule |
 
 ---
 
@@ -1336,6 +1604,10 @@ Ticket: TICKET-20
 - [ ] README install matrix matches the actual published versions.
 - [ ] `plans/04` fully checked off with SHAs; `CHANGELOG.md` dated.
 - [ ] Backup + restore drill executed; ops runbook signed off.
+- [ ] All 25 tickets merged; each commit carries `Ticket: TICKET-NN`.
+- [ ] `git log --oneline main` shows 26 commits (plans snapshot + 25 tickets).
+- [ ] Bot fallback: `TestBotFallbackAndLegendGame` green under `-race` + `goleak`.
+- [ ] Style-differentiation tests prove Tal ≠ Karpov on identical tactical/positional FENs.
 
 ---
 
@@ -1356,4 +1628,8 @@ Ticket: TICKET-20
 | `cargo-dist` cross-platform releases | 18 |
 | crates.io / Homebrew / AUR / Nix | 19 |
 | SSH gateway + production smoke | 20 |
+| Bot search engine + six Champion personalities | 21, 22 |
+| BotColleague + empty-queue fallback + `create_bot_match` | 23 |
+| Protocol extensions + TUI `Play vs Legend` / `[BOT]` badge / thinking indicator | 24 |
+| E2E bot integration tests | 25 |
 | Atomic commits, modular files, plans-first | §2 |
