@@ -1,10 +1,8 @@
 package ws
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,8 +35,9 @@ type session struct {
 	authTimer   *time.Timer
 
 	abandonMu     sync.Mutex
-	abandonCtx    context.Context
-	abandonCancel context.CancelFunc
+	abandonTimer  *time.Timer
+	abandonDone   chan struct{}
+	abandonWg     sync.WaitGroup
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -152,35 +151,45 @@ func (s *session) handleDisconnect() {
 }
 
 func (s *session) startAbandonmentTimer(m *match.Match) {
-	s.abandonMu.Lock()
-	if s.abandonCancel != nil {
-		s.abandonCancel()
-		s.abandonCancel = nil
-		s.abandonCtx = nil
+	// Don't start a timer on a session that is already closed; it will never
+	// be cancelled and the timer goroutine would leak.
+	if s.closed.Load() {
+		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	s.abandonCtx = ctx
-	s.abandonCancel = cancel
+	s.abandonMu.Lock()
+	if s.abandonTimer != nil {
+		s.abandonTimer.Stop()
+		close(s.abandonDone)
+	}
+	timer := time.NewTimer(30 * time.Second)
+	s.abandonTimer = timer
+	done := make(chan struct{})
+	s.abandonDone = done
+	s.abandonWg.Add(1)
 	s.abandonMu.Unlock()
-	go func() {
+	go func(done chan struct{}) {
+		defer s.abandonWg.Done()
 		select {
-		case <-ctx.Done():
-			return // reconnected or session closed
-		case <-time.After(30 * time.Second):
+		case <-timer.C:
 			s.handleAbandon(m)
+		case <-done:
+			return
 		}
-	}()
+	}(done)
 }
 
 func (s *session) cancelAbandonTimer() {
 	s.abandonMu.Lock()
-	if s.abandonCancel != nil {
-		s.abandonCancel()
-		s.abandonCancel = nil
-		s.abandonCtx = nil
+	if s.abandonTimer != nil {
+		s.abandonTimer.Stop()
+		s.abandonTimer = nil
+	}
+	if s.abandonDone != nil {
+		close(s.abandonDone)
+		s.abandonDone = nil
 	}
 	s.abandonMu.Unlock()
-	runtime.Gosched()
+	s.abandonWg.Wait()
 }
 
 func (s *session) handleAbandon(m *match.Match) {
