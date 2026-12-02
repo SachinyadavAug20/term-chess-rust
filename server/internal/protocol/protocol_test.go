@@ -105,7 +105,7 @@ func TestClientPayloadKeySetsMatchSpec(t *testing.T) {
 		want map[string]bool
 	}{
 		{"auth", Auth{}, map[string]bool{"username": true, "password": true, "token": true, "client": true}},
-		{"queue_join", QueueJoin{}, map[string]bool{"time_control": true, "rated": true}},
+		{"queue_join", QueueJoin{}, map[string]bool{"time_control": true, "rated": true, "allow_bot_fallback": true}},
 		{"create_friend_room", CreateFriendRoom{}, map[string]bool{"time_control": true, "color_pref": true, "rated": true}},
 		{"join_friend_room", JoinFriendRoom{}, map[string]bool{"code": true}},
 		{"make_move", MakeMove{}, map[string]bool{"match_id": true, "from": true, "to": true, "promotion": true}},
@@ -113,6 +113,7 @@ func TestClientPayloadKeySetsMatchSpec(t *testing.T) {
 		{"resign", Resign{}, map[string]bool{"match_id": true}},
 		{"queue_leave", QueueLeave{}, map[string]bool{}},
 		{"resume_match", ResumeMatch{}, map[string]bool{"match_id": true}},
+		{"create_bot_match", CreateBotMatch{}, map[string]bool{"legend_id": true, "time_control": true, "color_pref": true, "rated": true}},
 		{"request_draw", RequestDraw{}, map[string]bool{"match_id": true}},
 		{"accept_draw", AcceptDraw{}, map[string]bool{"match_id": true}},
 		{"decline_draw", DeclineDraw{}, map[string]bool{"match_id": true}},

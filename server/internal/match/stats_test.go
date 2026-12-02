@@ -14,8 +14,8 @@ func TestStats(t *testing.T) {
 	if s.ActiveMatches != 0 || s.QueuedPlayers != 0 || s.FriendRooms != 0 {
 		t.Errorf("empty stats = %+v", s)
 	}
-	m.Enqueue("alice", tc, true, 1500)
-	m.Enqueue("bob", tc, true, 1500)
+	m.Enqueue("alice", tc, true, 1500, false)
+	m.Enqueue("bob", tc, true, 1500, false)
 	m.flushQueues()
 	m.CreateFriendRoom("carol", tc, true, "white")
 	s = m.Stats()

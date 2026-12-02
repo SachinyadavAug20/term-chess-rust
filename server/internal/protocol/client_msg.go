@@ -20,6 +20,10 @@ type User struct {
 	Wins        int    `json:"wins"`
 	Losses      int    `json:"losses"`
 	Draws       int    `json:"draws"`
+	// Additive v1 bot fields.
+	IsBot     bool   `json:"is_bot,omitempty"`
+	LegendID  string `json:"legend_id,omitempty"`
+	StyleTag  string `json:"style_tag,omitempty"`
 }
 
 // ClientMsg is a decoded, type-dispatched client message.
@@ -38,11 +42,19 @@ type Auth struct {
 }
 
 type QueueJoin struct {
-	TimeControl TimeControl `json:"time_control"`
-	Rated       *bool       `json:"rated,omitempty"`
+	TimeControl     TimeControl `json:"time_control"`
+	Rated           *bool       `json:"rated,omitempty"`
+	AllowBotFallback *bool      `json:"allow_bot_fallback,omitempty"`
 }
 
 type CreateFriendRoom struct {
+	TimeControl TimeControl `json:"time_control"`
+	ColorPref   string      `json:"color_pref"`
+	Rated       *bool       `json:"rated,omitempty"`
+}
+
+type CreateBotMatch struct {
+	LegendID    string      `json:"legend_id"`
 	TimeControl TimeControl `json:"time_control"`
 	ColorPref   string      `json:"color_pref"`
 	Rated       *bool       `json:"rated,omitempty"`
@@ -122,6 +134,12 @@ func DecodeClientMsg(data []byte) (*ClientMsg, error) {
 		var p CreateFriendRoom
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("create_friend_room payload: %s", err), MsgID: env.ID}
+		}
+		msg.Payload = p
+	case "create_bot_match":
+		var p CreateBotMatch
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("create_bot_match payload: %s", err), MsgID: env.ID}
 		}
 		msg.Payload = p
 	case "join_friend_room":

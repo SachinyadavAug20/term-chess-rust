@@ -3,6 +3,7 @@ package match
 import (
 	"context"
 	"errors"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -28,12 +29,17 @@ type userIndexEntry struct {
 
 // queueTicket is a player waiting in a per-time-control queue.
 type queueTicket struct {
-	userID       UserID
-	timeControl  matchmaking.TimeControl
-	rated        bool
-	rating       int
-	enqueuedAt   time.Time
-	disconnected bool
+	userID           UserID
+	timeControl      matchmaking.TimeControl
+	rated            bool
+	rating           int
+	enqueuedAt       time.Time
+	disconnected     bool
+	allowBotFallback bool
+	// Bot fallback: populated by the router when allow_bot_fallback is set.
+	botUID     UserID
+	botColor   Color
+	botFactory func() Colleague
 }
 
 // GameManager is the central orchestrator: active matches, per-time-control
@@ -54,6 +60,13 @@ type GameManager struct {
 
 	sweeper      *Sweeper
 	shuttingDown atomic.Bool
+
+	// Bot fallback.
+	botFallbackMS    time.Duration        // empty-queue bot fallback timeout (default 12s)
+	botMaxConcurrent int                  // max concurrent bot searches (default 4)
+	botSem           chan struct{}         // worker semaphore capping concurrent bot searches
+	botCancels       map[MatchID]context.CancelFunc // per-match bot search cancellation
+	botTimers        map[UserID]*time.Timer         // per-queued-user fallback timers
 }
 
 // New constructs a GameManager. A nil store is allowed (results are not
@@ -66,18 +79,45 @@ func New(strategy matchmaking.MatchingStrategy, store store.Store, now func() ti
 		now = time.Now
 	}
 	m := &GameManager{
-		activeMatches: make(map[MatchID]*Match),
-		queues:        make(map[matchmaking.TimeControl][]*queueTicket),
-		friendRooms:   make(map[string]*FriendRoom),
-		userIndex:     make(map[UserID]*userIndexEntry),
-		strategy:      strategy,
-		store:         store,
-		emit:          emit,
-		now:           now,
+		activeMatches:   make(map[MatchID]*Match),
+		queues:          make(map[matchmaking.TimeControl][]*queueTicket),
+		friendRooms:     make(map[string]*FriendRoom),
+		userIndex:       make(map[UserID]*userIndexEntry),
+		strategy:        strategy,
+		store:           store,
+		emit:            emit,
+		now:             now,
+		botFallbackMS:   botFallbackMSFromEnv(),
+		botMaxConcurrent: botMaxConcurrentFromEnv(),
+		botSem:          make(chan struct{}, botMaxConcurrentFromEnv()),
+		botCancels:      make(map[MatchID]context.CancelFunc),
+		botTimers:       make(map[UserID]*time.Timer),
 	}
 	m.sweeper = NewSweeper(m)
 	m.sweeper.Start()
 	return m
+}
+
+// botFallbackMSFromEnv returns the empty-queue bot fallback timeout.
+func botFallbackMSFromEnv() time.Duration {
+	const defaultFallbackMS = 12000
+	if v := os.Getenv("TERMCHESS_BOT_FALLBACK_MS"); v != "" {
+		if ms, err := strconv.Atoi(v); err == nil && ms > 0 {
+			return time.Duration(ms) * time.Millisecond
+		}
+	}
+	return defaultFallbackMS * time.Millisecond
+}
+
+// botMaxConcurrentFromEnv returns the max concurrent bot searches.
+func botMaxConcurrentFromEnv() int {
+	const defaultMax = 4
+	if v := os.Getenv("TERMCHESS_BOT_MAX_CONCURRENT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return defaultMax
 }
 
 func (m *GameManager) lock()   { m.mu.Lock(); m.muHeld.Store(true) }
@@ -86,7 +126,12 @@ func (m *GameManager) unlock() { m.muHeld.Store(false); m.mu.Unlock() }
 // Enqueue adds a user to the queue for the given time control and attempts to
 // form a match via the strategy. Returns the match if one is formed, otherwise
 // nil. The strategy runs outside the manager lock and must be pure.
-func (m *GameManager) Enqueue(userID UserID, tc matchmaking.TimeControl, rated bool, rating int) (*Match, error) {
+// Enqueue adds a user to the queue for the given time control and attempts to
+// form a match via the strategy. Returns the match if one is formed, otherwise
+// nil. The strategy runs outside the manager lock and must be pure.
+// allowBotFallback opts the user into empty-queue bot fallback after
+// botFallbackMS of waiting.
+func (m *GameManager) Enqueue(userID UserID, tc matchmaking.TimeControl, rated bool, rating int, allowBotFallback bool) (*Match, error) {
 	m.lock()
 	if m.shuttingDown.Load() {
 		m.unlock()
@@ -96,12 +141,17 @@ func (m *GameManager) Enqueue(userID UserID, tc matchmaking.TimeControl, rated b
 		m.unlock()
 		return nil, ErrAlreadyQueued
 	}
-	t := &queueTicket{userID: userID, timeControl: tc, rated: rated, rating: rating, enqueuedAt: m.now()}
+	t := &queueTicket{userID: userID, timeControl: tc, rated: rated, rating: rating, enqueuedAt: m.now(), allowBotFallback: allowBotFallback}
 	m.queues[tc] = append(m.queues[tc], t)
 	if m.userIndex[userID] == nil {
 		m.userIndex[userID] = &userIndexEntry{}
 	}
 	m.userIndex[userID].queued = true
+	// Start (or restart) the empty-queue bot fallback timer for this user.
+	if old := m.botTimers[userID]; old != nil {
+		old.Stop()
+	}
+	m.botTimers[userID] = time.AfterFunc(m.botFallbackMS, func() { m.triggerBotFallback(userID) })
 	pool := m.snapshotQueue(tc)
 	m.unlock()
 
@@ -120,6 +170,13 @@ func (m *GameManager) Enqueue(userID UserID, tc matchmaking.TimeControl, rated b
 	if ta == nil || tb == nil || ta.disconnected || tb.disconnected {
 		return nil, nil // ticket vanished; match not formed
 	}
+	// Cancel the fallback timers: both users are entering a match.
+	for _, u := range []UserID{ta.userID, tb.userID} {
+		if tm := m.botTimers[u]; tm != nil {
+			tm.Stop()
+			delete(m.botTimers, u)
+		}
+	}
 	m.removeTicketLocked(tc, ta)
 	m.removeTicketLocked(tc, tb)
 	m.userIndex[ta.userID].queued = false
@@ -134,6 +191,11 @@ func (m *GameManager) LeaveQueue(userID UserID) error {
 	slot := m.userIndex[userID]
 	if slot == nil || !slot.queued {
 		return ErrNotQueued
+	}
+	// Cancel the fallback timer.
+	if tm := m.botTimers[userID]; tm != nil {
+		tm.Stop()
+		delete(m.botTimers, userID)
 	}
 	// Find and remove the ticket across all queues.
 	for tc, tickets := range m.queues {
@@ -156,6 +218,10 @@ func (m *GameManager) LeaveQueue(userID UserID) error {
 func (m *GameManager) DisconnectUser(userID UserID) {
 	m.lock()
 	defer m.unlock()
+	if tm := m.botTimers[userID]; tm != nil {
+		tm.Stop()
+		delete(m.botTimers, userID)
+	}
 	if slot := m.userIndex[userID]; slot != nil && slot.queued {
 		for _, tickets := range m.queues {
 			for _, t := range tickets {
@@ -228,6 +294,12 @@ func (m *GameManager) handleEvent(ev Event) {
 	}
 	if m.userIndex[black] != nil {
 		delete(m.userIndex, black)
+	}
+	// Cancel the bot's search context and release its semaphore slot now that
+	// the match is terminal (resign, abandonment, timeout, or checkmate).
+	if cancel := m.botCancels[ev.MatchID]; cancel != nil {
+		cancel()
+		delete(m.botCancels, ev.MatchID)
 	}
 	m.unlock()
 
@@ -312,7 +384,7 @@ func toTickets(pool []*queueTicket) []matchmaking.Ticket {
 }
 
 // Shutdown aborts all active matches, emits a server_notice, stops the
-// sweeper, and returns within the deadline.
+// sweeper, cancels all bot searches and returns within the deadline.
 func (m *GameManager) Shutdown(ctx context.Context) error {
 	m.lock()
 	m.shuttingDown.Store(true)
@@ -327,9 +399,21 @@ func (m *GameManager) Shutdown(ctx context.Context) error {
 		match.emit = nil
 		_, _ = match.Abort()
 	}
+	// Cancel every bot search and release its semaphore slot. Each bot's
+	// watchBotMatch goroutine releases its slot via defer when it observes
+	// the cancellation.
+	for id, cancel := range m.botCancels {
+		cancel()
+		delete(m.botCancels, id)
+	}
 	m.queues = make(map[matchmaking.TimeControl][]*queueTicket)
 	m.friendRooms = make(map[string]*FriendRoom)
 	m.userIndex = make(map[UserID]*userIndexEntry)
+	// Stop and clear all pending fallback timers.
+	for userID, tm := range m.botTimers {
+		tm.Stop()
+		delete(m.botTimers, userID)
+	}
 	if m.emit != nil {
 		m.emit(Event{Type: EventType("server_notice"), MatchID: 0})
 	}
@@ -417,6 +501,126 @@ func (m *GameManager) JoinFriendRoom(code string, userID UserID) (*Match, error)
 	m.userIndex[userID].match = match.ID()
 	m.userIndex[userID].room = ""
 	return match, nil
+}
+// CreateBotMatch creates a match between humanUID (white/black) and a
+// BotColleague playing the given legend. Bot matches are unrated and tagged
+// is_bot so human ladder Elo cannot be farmed. The bot Colleague is constructed
+// by the caller (router) so this package never imports the bot package.
+func (m *GameManager) CreateBotMatch(whiteUID, blackUID, botUID UserID, botColor Color, bot Colleague, tc matchmaking.TimeControl, rated bool) (*Match, error) {
+	m.lock()
+	if m.shuttingDown.Load() {
+		m.unlock()
+		return nil, ErrShutdown
+	}
+	// Acquire a bot search slot non-blockingly; if all bot workers are busy,
+	// refuse rather than queueing unboundedly.
+	select {
+	case m.botSem <- struct{}{}:
+	default:
+		m.unlock()
+		return nil, errors.New("bot capacity full")
+	}
+	humanRating := 1500
+	// Remove the human's queue ticket (they are no longer waiting).
+	if tt := m.findTicketAny(whiteUID); tt != nil {
+		m.removeTicketLocked(tt.timeControl, tt)
+	}
+	if e := m.userIndex[whiteUID]; e != nil {
+		e.queued = false
+	}
+	match := m.newMatchLocked(whiteUID, blackUID, humanRating, 1500, tc)
+	match.AddColleague(botUID, bot)
+	// Cancellable context for the bot's search goroutine.
+	ctx, cancel := context.WithCancel(context.Background())
+	m.botCancels[match.ID()] = cancel
+	if starter, ok := bot.(interface{ Start(context.Context) }); ok {
+		go starter.Start(ctx)
+	}
+	go m.watchBotMatch(match.ID(), cancel)
+	m.unlock()
+	return match, nil
+}
+
+// botUserID returns the synthetic user id for a legend bot.
+func botUserID(legendID string) UserID {
+	return UserID("bot:" + legendID)
+}
+
+// watchBotMatch cancels the bot's search context when the match terminates.
+func (m *GameManager) watchBotMatch(id MatchID, cancel context.CancelFunc) {
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	defer cancel()
+	defer func() { m.botSem <- struct{}{} }() // release semaphore slot
+	for {
+		select {
+		case <-ticker.C:
+			m.lock()
+			match, ok := m.activeMatches[id]
+			m.unlock()
+			if !ok || match.Status() != StatusInProgress {
+				return
+			}
+		}
+	}
+}
+
+// triggerBotFallback is fired by a per-user timer after botFallbackMS of
+// waiting in the queue. It removes the ticket and creates a bot match.
+func (m *GameManager) triggerBotFallback(userID UserID) {
+	m.lock()
+	t := m.findTicketAny(userID)
+	if t == nil || t.disconnected || !t.allowBotFallback ||
+		m.now().Sub(t.enqueuedAt) < m.botFallbackMS {
+		delete(m.botTimers, userID)
+		m.unlock()
+		return
+	}
+	whiteUID := userID
+	botUID := t.botUID
+	botColor := t.botColor
+	botFactory := t.botFactory
+	tc := t.timeControl
+	// Remove the ticket under lock, then create the bot match outside the lock.
+	m.removeTicketLocked(tc, t)
+	m.userIndex[userID].queued = false
+	if e := m.userIndex[userID]; e.match == 0 && e.room == "" {
+		delete(m.userIndex, userID)
+	}
+	m.unlock()
+	delete(m.botTimers, userID)
+	bot := botFactory()
+	if _, err := m.CreateBotMatch(whiteUID, botUID, botUID, botColor, bot, tc, true); err != nil {
+		// Best effort: if the match could not be created (e.g. capacity), the
+		// user remains unqueued; the client may re-enqueue.
+	}
+}
+
+// findTicketAny returns the queue ticket for userID across all time controls.
+func (m *GameManager) findTicketAny(userID UserID) *queueTicket {
+	for tc, tickets := range m.queues {
+		for _, t := range tickets {
+			if t.userID == userID {
+				t.timeControl = tc
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+// pickLegend selects a legend personality appropriate for the given rating.
+func pickLegend(rating int) string {
+	switch {
+	case rating < 1200:
+		return "morphy"
+	case rating < 1600:
+		return "anand"
+	case rating < 2000:
+		return "tal"
+	default:
+		return "carlsen"
+	}
 }
 
 // flushQueues pairs remaining queued tickets using the strategy until fewer

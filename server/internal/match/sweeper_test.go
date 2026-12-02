@@ -13,7 +13,7 @@ func TestSweeperPurgesDisconnectedQueueTicket(t *testing.T) {
 	m.now = func() time.Time { return base }
 	m.sweeper.now = func() time.Time { return base }
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
-	if _, err := m.Enqueue("alice", tc, true, 1500); err != nil {
+	if _, err := m.Enqueue("alice", tc, true, 1500, false); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
 	m.DisconnectUser("alice")
@@ -60,7 +60,7 @@ func TestSweeperKeepsValidRoomAndTicket(t *testing.T) {
 	m.sweeper.now = func() time.Time { return base }
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
 	code, _ := m.CreateFriendRoom("alice", tc, true, "white")
-	if _, err := m.Enqueue("bob", tc, true, 1500); err != nil {
+	if _, err := m.Enqueue("bob", tc, true, 1500, false); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
 	m.sweeper.sweep()

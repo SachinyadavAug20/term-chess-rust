@@ -75,7 +75,7 @@ func TestMatchCounterMonotonic(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			mt, _ := m.Enqueue(UserID("u"+string(rune('0'+n%10))), tc, true, 1500)
+			mt, _ := m.Enqueue(UserID("u"+string(rune('0'+n%10))), tc, true, 1500, false)
 			mu.Lock()
 			if mt != nil {
 				ids = append(ids, mt.ID())
@@ -101,7 +101,7 @@ func TestConcurrentEnqueuesExactlyFiftyMatches(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			mt, _ := m.Enqueue(UserID("user"+string(rune('0'+n%10))+string(rune('0'+(n/10)%10))), tc, true, 1500)
+			mt, _ := m.Enqueue(UserID("user"+string(rune('0'+n%10))+string(rune('0'+(n/10)%10))), tc, true, 1500, false)
 			if mt != nil {
 				atomic.AddInt32(&matched, 1)
 			}
@@ -120,16 +120,16 @@ func TestConcurrentEnqueuesExactlyFiftyMatches(t *testing.T) {
 func TestDuplicateUserRejected(t *testing.T) {
 	m := newTestManager(t, matchmaking.StubStrategy{})
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
-	if _, err := m.Enqueue("alice", tc, true, 1500); err != nil {
+	if _, err := m.Enqueue("alice", tc, true, 1500, false); err != nil {
 		t.Fatalf("first enqueue: %v", err)
 	}
-	if _, err := m.Enqueue("alice", tc, true, 1500); err != ErrAlreadyQueued {
+	if _, err := m.Enqueue("alice", tc, true, 1500, false); err != ErrAlreadyQueued {
 		t.Errorf("duplicate enqueue: got %v, want ErrAlreadyQueued", err)
 	}
 	if err := m.LeaveQueue("alice"); err != nil {
 		t.Fatalf("leave queue: %v", err)
 	}
-	if _, err := m.Enqueue("alice", tc, true, 1500); err != nil {
+	if _, err := m.Enqueue("alice", tc, true, 1500, false); err != nil {
 		t.Errorf("re-enqueue after leave: %v", err)
 	}
 }
@@ -137,8 +137,8 @@ func TestDuplicateUserRejected(t *testing.T) {
 func TestShutdown(t *testing.T) {
 	m := newTestManager(t, matchmaking.StubStrategy{})
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
-	_, _ = m.Enqueue("alice", tc, true, 1500)
-	mt2, _ := m.Enqueue("bob", tc, true, 1500)
+	_, _ = m.Enqueue("alice", tc, true, 1500, false)
+	mt2, _ := m.Enqueue("bob", tc, true, 1500, false)
 	_ = mt2
 	var noticed atomic.Int32
 	m.emit = func(ev Event) {
@@ -171,8 +171,8 @@ func TestLockDisciplineStoreNotHeld(t *testing.T) {
 	m.store.(*fakeStore).muHeld = func() bool { return m.muHeld.Load() }
 	st := m.store.(*fakeStore)
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
-	m.Enqueue("alice", tc, true, 1500)
-	m.Enqueue("bob", tc, true, 1500)
+	m.Enqueue("alice", tc, true, 1500, false)
+	m.Enqueue("bob", tc, true, 1500, false)
 	m.flushQueues()
 	// Resign one match to trigger RecordResult via handleEvent.
 	var mt *Match

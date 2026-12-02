@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/termchess/chess/server/internal/bot"
 	"github.com/termchess/chess/server/internal/match"
 	"github.com/termchess/chess/server/internal/matchmaking"
 	"github.com/termchess/chess/server/internal/protocol"
@@ -18,6 +19,8 @@ func Route(s *session, msg *protocol.ClientMsg) error {
 		return s.handleAuth(p, id)
 	case "queue_join":
 		return s.handleQueueJoin(msg)
+	case "create_bot_match":
+		return s.handleCreateBotMatch(msg)
 	case "create_friend_room":
 		return s.handleCreateFriendRoom(msg)
 	case "join_friend_room":
@@ -48,8 +51,12 @@ func (s *session) handleQueueJoin(msg *protocol.ClientMsg) error {
 	if p.Rated != nil {
 		rated = *p.Rated
 	}
+	allowBotFallback := false
+	if p.AllowBotFallback != nil {
+		allowBotFallback = *p.AllowBotFallback
+	}
 	tc := matchmaking.TimeControl{InitialMS: p.TimeControl.InitialMS, IncrementMS: p.TimeControl.IncrementMS}
-	matchObj, err := s.server.manager.Enqueue(s.userID, tc, rated, 1500)
+	matchObj, err := s.server.manager.Enqueue(s.userID, tc, rated, 1500, allowBotFallback)
 	if err != nil {
 		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
 	}
@@ -98,6 +105,56 @@ func (s *session) notifyOpponentMatchFound(m *match.Match) error {
 	}, "")
 }
 
+func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
+	if !s.requireAuth() {
+		return nil
+	}
+	p := msg.Payload.(protocol.CreateBotMatch)
+	tc := matchmaking.TimeControl{InitialMS: p.TimeControl.InitialMS, IncrementMS: p.TimeControl.IncrementMS}
+	rated := false
+	if p.Rated != nil {
+		rated = *p.Rated
+	}
+	legend := bot.ByID(p.LegendID)
+	if legend == nil {
+		return s.sendError(protocol.ErrMatchNotFound, "unknown legend", msg.Envelope.ID)
+	}
+	scaled := legend.ScaleForRating(1500)
+	botID := match.UserID("bot:" + p.LegendID)
+	var whiteUID, blackUID, botUID match.UserID
+	var botColor match.Color
+	var humanColor string
+	if p.ColorPref == "black" {
+		// Human plays black; bot plays white.
+		whiteUID, blackUID = botID, s.userID
+		botUID = botID
+		botColor = match.White
+		humanColor = "black"
+	} else {
+		// Human plays white; bot plays black.
+		whiteUID, blackUID = s.userID, botID
+		botUID = botID
+		botColor = match.Black
+		humanColor = "white"
+	}
+	bc := bot.NewBotColleague(botUID, botColor, scaled)
+	matchObj, err := s.server.manager.CreateBotMatch(whiteUID, blackUID, botUID, botColor, bc, tc, rated)
+	if err != nil {
+		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+	}
+	bc.SetMatch(matchObj)
+	matchObj.AddColleague(s.userID, s)
+	s.setMatch(matchObj)
+	return s.sendEvent("match_found", protocol.MatchFound{
+		MatchID:     matchObj.ID().String(),
+		Rated:       rated,
+		Color:       humanColor,
+		You:         protocol.User{UserID: string(s.userID), Username: s.username, Rating: 1500, GamesPlayed: 0},
+		Opponent:    protocol.User{UserID: string(botID), Username: legend.Name, Rating: 1500, GamesPlayed: 0, IsBot: true, LegendID: legend.ID, StyleTag: legend.Tag},
+		TimeControl: protocol.TimeControl{InitialMS: tc.InitialMS, IncrementMS: tc.IncrementMS},
+		StartedAt:   time.Now().Format(time.RFC3339),
+	}, "")
+}
 func (s *session) handleCreateFriendRoom(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
