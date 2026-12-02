@@ -1,0 +1,18 @@
+pkgname=termchess-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Terminal-native online chess for developers"
+arch=('x86_64' 'aarch64')
+url="https://github.com/termchess/chess"
+license=('MIT')
+provides=('termchess')
+conflicts=('termchess')
+source_x86_64=("${url}/releases/download/v${pkgver}/termchess-x86_64-unknown-linux-musl.tar.xz")
+source_aarch64=("${url}/releases/download/v${pkgver}/termchess-aarch64-unknown-linux-musl.tar.xz")
+sha256sums_x86_64=('REPLACE_WITH_RELEASE_SHA256')
+sha256sums_aarch64=('REPLACE_WITH_RELEASE_SHA256')
+
+package() {
+  install -Dm755 termchess-*/termchess "$pkgdir/usr/bin/termchess"
+  install -Dm644 termchess-*/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

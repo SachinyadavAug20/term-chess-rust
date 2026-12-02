@@ -1182,7 +1182,7 @@ Ticket: TICKET-18
 
 ### TICKET-19 — Package Managers: crates.io, Homebrew Tap, AUR, Nix Flake
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `c824708`
 
 | Field | Value |
 |---|---|

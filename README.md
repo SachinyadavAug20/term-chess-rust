@@ -97,6 +97,15 @@ powershell -c "irm https://github.com/termchess/chess/releases/latest/download/t
 
 Windows Terminal is recommended; if glyphs misrender, run `termchess --ascii`.
 
+### Zero-install (SSH gateway, experimental)
+
+```bash
+ssh play.termchess.dev
+```
+
+Connects directly to the hosted TUI with no local install. Requires a Nerd Font
+and Windows Terminal (or equivalent). Marked experimental — subject to change.
+
 ### From source
 
 ```bash
