@@ -1060,7 +1060,7 @@ Ticket: TICKET-16
 
 ### TICKET-17 — Distroless Dockerfile + Fly.io (`bom`) + Railway Configs
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `2ca9784`
 
 | Field | Value |
 |---|---|

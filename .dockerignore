@@ -1,0 +1,15 @@
+# termchess server dockerignore
+client/
+target/
+*.db
+.git/
+docs/
+bin/
+dist/
+*.tar.gz
+*.tar.xz
+*.zip
+.vscode/
+.idea/
+*.swp
+*~
