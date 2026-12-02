@@ -1,12 +1,15 @@
 //! Lobby screen widget: rating/W-L-D, quick match, friend room, queue.
+//! Render-only: never mutates `Model`.
 
 use crate::model::Model;
 use crate::ui::theme::{Role, Theme};
-use crate::ui::widgets::{frame, wrap, GlyphSet};
+use crate::ui::widgets::{frame, GlyphSet};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
+
+const LOBBY_ROWS: &[&str] = &["Quick Match", "Create Friend Room", "Join Friend Room"];
 
 /// Render the lobby screen.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: u64) {
@@ -16,67 +19,89 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
+            Constraint::Length(4),
+            Constraint::Length(3 * LOBBY_ROWS.len() as u16),
+            Constraint::Length(3),
             Constraint::Min(0),
         ])
         .split(inner);
 
-    // Header: rating + W-L-D + live matches.
+    // Header: username + rating + W-L-D + live matches.
+    let username = model
+        .user
+        .as_ref()
+        .map(|u| u.username.as_str())
+        .unwrap_or("guest");
     let header = vec![
-        Line::from(Span::styled(
-            format!(
-                " {}  {}",
-                model
-                    .user
-                    .as_ref()
-                    .map(|u| u.username.as_str())
-                    .unwrap_or("guest"),
-                lobby.wld()
+        Line::from(vec![
+            Span::styled(
+                format!(" {}  {}  {}", username, lobby.rating, lobby.wld()),
+                theme.style(Role::Fg),
             ),
-            theme.style(Role::Fg),
-        )),
+            Span::styled(
+                format!("  live: {}", lobby.live_matches),
+                theme.style(Role::Muted),
+            ),
+        ]),
         Line::from(Span::styled(
-            format!("  live matches: {}", lobby.live_matches),
+            " j/k move · h/l time control · r rated · Enter select · c room · / join · ? help · q quit",
             theme.style(Role::Muted),
         )),
     ];
     Paragraph::new(header).render(chunks[0], buf);
 
-    // Quick match row: time control + rated + queue state.
+    // Menu rows.
     let tc = lobby.time_control();
     let mins = tc.initial_ms / 60_000;
     let inc = tc.increment_ms / 1000;
-    let mut queue_line = format!(
-        "quick match: {mins}m+{inc}s  rated: {}  {}",
-        if lobby.rated { "on" } else { "off" },
-        if lobby.queued {
-            format!("queueing {}s", lobby.queue_elapsed_ms / 1000)
-        } else {
-            "idle".to_string()
-        }
-    );
-    if lobby.queued {
-        queue_line.push_str(&format!("  {}", GlyphSet::Unicode.spinner(tick)));
-    }
-    Paragraph::new(Line::from(Span::styled(queue_line, theme.style(Role::Fg))))
+    for (i, row) in LOBBY_ROWS.iter().enumerate() {
+        let selected = lobby.selected == i;
+        let prefix = if selected { "▸ " } else { "  " };
+        let body = match i {
+            0 => {
+                let mut s = format!(
+                    "{} {mins}m+{inc}s  rated: {}",
+                    prefix,
+                    if lobby.rated { "on" } else { "off" }
+                );
+                if lobby.queued {
+                    s.push_str(&format!(
+                        "  queueing {}s {}",
+                        lobby.queue_elapsed_ms / 1000,
+                        GlyphSet::Unicode.spinner(tick)
+                    ));
+                } else {
+                    s.push_str("  idle");
+                }
+                s
+            }
+            1 => {
+                if let Some(room) = &lobby.friend_room {
+                    format!("{} {}  code: {}", prefix, row, room.code)
+                } else {
+                    format!("{} {}", prefix, row)
+                }
+            }
+            2 => {
+                if lobby.join_input {
+                    format!("{} {} >{}", prefix, row, lobby.join_code)
+                } else if let Some(room) = &lobby.friend_room {
+                    format!("{} {}  (your room: {})", prefix, row, room.code)
+                } else {
+                    format!("{} {}", prefix, row)
+                }
+            }
+            _ => row.to_string(),
+        };
+        Paragraph::new(Line::from(Span::styled(
+            body,
+            theme.style(if selected { Role::Highlight } else { Role::Fg }),
+        )))
         .render(chunks[1], buf);
+    }
 
-    // Friend room.
-    let fr_line = match &lobby.friend_room {
-        Some(room) => format!("friend room: {}  share: {}", room.code, room.share_text),
-        None => "friend room: none created".to_string(),
-    };
-    Paragraph::new(Line::from(Span::styled(fr_line, theme.style(Role::Fg)))).render(chunks[2], buf);
-
-    // Join form + disconnected banner.
+    // Bottom: disconnected banner + join hint.
     let mut bottom: Vec<Line> = Vec::new();
-    bottom.push(Line::from(Span::styled(
-        format!("join code: {}", lobby.join_code),
-        theme.style(Role::Fg),
-    )));
     if lobby.disconnected {
         let mut banner = "disconnected".to_string();
         if let Some(ms) = lobby.retry_countdown_ms {
@@ -84,13 +109,15 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
         }
         bottom.push(Line::from(Span::styled(banner, theme.style(Role::Error))));
     }
-    for line in wrap(
-        "Enter = connect / join   Tab = help   q = quit",
-        inner.width as usize,
-    ) {
-        bottom.push(Line::from(Span::styled(line, theme.style(Role::Muted))));
+    let hint = if lobby.join_input {
+        "Enter join · Esc cancel"
+    } else {
+        "Enter select · / join code"
+    };
+    bottom.push(Line::from(Span::styled(hint, theme.style(Role::Muted))));
+    if !bottom.is_empty() {
+        Paragraph::new(bottom).render(chunks[2], buf);
     }
-    Paragraph::new(bottom).render(chunks[4], buf);
 
     // Quit confirm overlay.
     if model.screen == crate::model::Screen::Lobby && lobby.show_quit_confirm {

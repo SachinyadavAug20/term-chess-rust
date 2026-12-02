@@ -16,6 +16,15 @@ pub enum Screen {
     Match,
 }
 
+/// Input mode for the current screen (Neovim-style statusline).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Normal,
+    Insert,
+    Command,
+}
+
 /// Connection lifecycle state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnState {
@@ -56,6 +65,10 @@ pub struct LobbyModel {
     pub retry_countdown_ms: Option<u64>,
     pub error: Option<String>,
     pub error_at: Option<Instant>,
+    /// Currently selected lobby row (0 = quick match, 1 = create room, 2 = join room).
+    pub selected: usize,
+    /// Whether the join-code inline input is active.
+    pub join_input: bool,
 }
 
 impl Default for LobbyModel {
@@ -95,6 +108,8 @@ impl Default for LobbyModel {
             retry_countdown_ms: None,
             error: None,
             error_at: None,
+            selected: 0,
+            join_input: false,
         }
     }
 }
@@ -277,6 +292,8 @@ pub struct Model {
     pub error: Option<String>,
     pub error_at: Option<Instant>,
     pub last_tick: Instant,
+    /// Input mode for the Neovim-style statusline.
+    pub mode: Mode,
     /// Set to true when the user requests an exit (Ctrl+C / `q` on connect).
     /// The runtime breaks out of the render loop and restores the terminal.
     pub should_quit: bool,
@@ -296,6 +313,7 @@ impl Model {
             error: None,
             error_at: None,
             last_tick: now,
+            mode: Mode::default(),
             should_quit: false,
         }
     }
@@ -314,6 +332,7 @@ impl Default for Model {
             ascii: false,
             color: crate::config::ColorChoice::Auto,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            manual_connect: false,
         })
     }
 }

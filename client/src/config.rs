@@ -67,6 +67,9 @@ pub struct CliArgs {
     pub show_config: bool,
     pub ascii: bool,
     pub color: Option<ColorChoice>,
+    /// Do not auto-connect on startup; stay on the connect screen until
+    /// the user presses Enter.
+    pub manual_connect: bool,
 }
 
 fn parse_color(s: &str) -> Option<ColorChoice> {
@@ -84,6 +87,7 @@ pub fn parse_args() -> CliArgs {
     let mut show_config = false;
     let mut ascii = false;
     let mut color = None;
+    let mut manual_connect = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -92,6 +96,7 @@ pub fn parse_args() -> CliArgs {
             "--server" => server = args.next(),
             "--username" => username = args.next(),
             "--color" => color = args.next().as_deref().and_then(parse_color),
+            "--manual-connect" => manual_connect = true,
             s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
             s if s.starts_with("--username=") => {
                 username = Some(s["--username=".len()..].to_string())
@@ -106,6 +111,7 @@ pub fn parse_args() -> CliArgs {
         show_config,
         ascii,
         color,
+        manual_connect,
     }
 }
 
@@ -118,6 +124,8 @@ pub struct Config {
     pub ascii: bool,
     pub color: ColorChoice,
     pub version: String,
+    /// When true, stay on the connect screen until the user presses Enter.
+    pub manual_connect: bool,
 }
 
 impl Config {
@@ -164,6 +172,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
         ascii: cli.ascii,
         color,
         version,
+        manual_connect: cli.manual_connect,
     })
 }
 

@@ -64,6 +64,16 @@ pub enum LobbyMsg {
     EditJoinCode(String),
     /// Live match counter updated.
     SetLiveMatches(u32),
+    /// Move lobby selection down / up.
+    SelectNext,
+    SelectPrev,
+    /// Cycle the selected time control forward / backward.
+    CycleTCNext,
+    CycleTCPrev,
+    /// Toggle the inline join-code input.
+    ToggleJoinInput,
+    /// Toggle the help overlay.
+    ShowHelp,
     /// Update user rating / W-L-D from auth.
     SetUser(User),
 }

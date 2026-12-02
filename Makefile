@@ -7,7 +7,7 @@ CLIENT_BIN := client/target/release/termchess
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 SERVER ?= http://127.0.0.1:8080
 
-.PHONY: help fmt lint test build ci e2e dev smoke release plans-sync clean
+.PHONY: help fmt lint test build ci e2e dev smoke release play plans-sync clean
 
 help: ## show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*##/ {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -54,6 +54,13 @@ smoke: ## run the deploy smoke suite against $(SERVER)
 	else \
 		echo "no smoke suite yet (arrives in TICKET-17)"; \
 	fi
+
+play: build ## build and run a local server + client for manual play
+	./$(SERVER_BIN) --addr 127.0.0.1:8080 & \
+	SERVER_PID=$$!; \
+	sleep 1; \
+	./$(CLIENT_BIN) --server ws://127.0.0.1:8080/ws --username "$${USER:-guest}"; \
+	kill $$SERVER_PID 2>/dev/null || true
 
 release: ## cut a release via cargo-dist (see docs/release.md)
 	@echo "release: git tag vX.Y.Z && git push origin vX.Y.Z"

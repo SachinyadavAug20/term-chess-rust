@@ -19,7 +19,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(3)])
+        .constraints([Constraint::Min(0), Constraint::Length(4)])
         .split(area);
 
     match model.screen {

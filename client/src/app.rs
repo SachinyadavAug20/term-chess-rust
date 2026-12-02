@@ -4,7 +4,7 @@
 use crate::command::{Cmd, Inbound};
 use crate::config::Config;
 use crate::message::Msg;
-use crate::model::Model;
+use crate::model::{ConnState, Model, Screen};
 use crate::net::ws::WsClient;
 use crate::view;
 use crossterm::execute;
@@ -70,6 +70,14 @@ impl App {
         tokio::pin!(tick_interval);
 
         let mut model = Model::new(self.config.clone());
+        // Auto-connect on startup unless `--manual-connect` was passed: go
+        // straight into the lobby (connecting state) instead of showing the
+        // connect screen. The WsClient task is already establishing the
+        // websocket, so we only mirror the state here.
+        if !self.config.manual_connect {
+            model.screen = Screen::Lobby;
+            model.conn = ConnState::Connecting;
+        }
         let mut tick_count: u64 = 0;
         let mut quit = false;
 

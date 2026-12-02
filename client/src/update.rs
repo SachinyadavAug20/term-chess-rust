@@ -5,7 +5,9 @@ use crate::chess::board::{Color, PieceKind, Square};
 use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
-use crate::model::{ChatMessage, ConnState, FocusMode, FriendRoom, GameOverModel, Model, Screen};
+use crate::model::{
+    ChatMessage, ConnState, FocusMode, FriendRoom, GameOverModel, Mode, Model, Screen,
+};
 use crate::protocol::{ClientMsg, QueueLeave};
 use crossterm::event::Event;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -172,6 +174,9 @@ fn handle_connect_input(model: &mut Model, event: crossterm::event::Event) -> Op
             return None;
         }
         match code {
+            KeyCode::Char('?') => {
+                return crate::update::update(model, Msg::HelpToggle);
+            }
             KeyCode::Char('q') => {
                 model.should_quit = true;
                 return None;
@@ -185,7 +190,101 @@ fn handle_connect_input(model: &mut Model, event: crossterm::event::Event) -> Op
     None
 }
 
-fn handle_lobby_input(_model: &mut Model, _event: crossterm::event::Event) -> Option<Cmd> {
+fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
+    use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+    if let Event::Key(e) = &event {
+        if e.kind != KeyEventKind::Press {
+            return None;
+        }
+        if e.modifiers.contains(KeyModifiers::CONTROL) {
+            return None;
+        }
+        let lobby = &model.lobby;
+        match e.code {
+            KeyCode::Char('?') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::ShowHelp));
+            }
+            KeyCode::Char('q') => {
+                model.should_quit = true;
+                return None;
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::SelectNext));
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::SelectPrev));
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                if lobby.selected == 0 {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleTCPrev));
+                }
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                if lobby.selected == 0 {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleTCNext));
+                }
+            }
+            KeyCode::Char('r') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::ToggleRated));
+            }
+            KeyCode::Char('c') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::CreateFriendRoom));
+            }
+            KeyCode::Char('/') => {
+                model.lobby.selected = 2;
+                model.lobby.join_input = true;
+                model.mode = Mode::Insert;
+                return None;
+            }
+            KeyCode::Enter => match lobby.selected {
+                0 => {
+                    if lobby.queued {
+                        return crate::update::update(model, Msg::Lobby(LobbyMsg::QueueLeave));
+                    } else {
+                        return crate::update::update(model, Msg::Lobby(LobbyMsg::QueueJoin));
+                    }
+                }
+                1 => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CreateFriendRoom));
+                }
+                2 => {
+                    if lobby.join_input {
+                        return crate::update::update(model, Msg::Lobby(LobbyMsg::JoinFriendRoom));
+                    } else {
+                        model.lobby.join_input = true;
+                        model.mode = Mode::Insert;
+                        return None;
+                    }
+                }
+                _ => {}
+            },
+            KeyCode::Esc => {
+                if lobby.join_input {
+                    model.lobby.join_input = false;
+                    model.mode = Mode::Normal;
+                } else {
+                    model.lobby.selected = 0;
+                }
+                return None;
+            }
+            _ => {}
+        }
+    }
+    // Text input while in join-code mode.
+    if model.lobby.join_input {
+        if let Event::Key(e) = event {
+            if e.kind == KeyEventKind::Press && e.modifiers.is_empty() {
+                if let KeyCode::Char(c) = e.code {
+                    model.lobby.join_code.push(c);
+                    return None;
+                }
+            }
+            if let KeyCode::Backspace = e.code {
+                model.lobby.join_code.pop();
+                return None;
+            }
+        }
+    }
     None
 }
 
@@ -205,6 +304,9 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         let _ = b;
 
         match code {
+            KeyCode::Char('?') => {
+                return crate::update::update(model, Msg::HelpToggle);
+            }
             KeyCode::Tab => {
                 return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
@@ -452,6 +554,37 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             model.lobby.live_matches = n;
             None
         }
+        LobbyMsg::SelectNext => {
+            let n = model.lobby.selected.saturating_add(1).clamp(0, 2);
+            model.lobby.selected = n;
+            None
+        }
+        LobbyMsg::SelectPrev => {
+            model.lobby.selected = model.lobby.selected.saturating_sub(1);
+            None
+        }
+        LobbyMsg::CycleTCNext => {
+            let n = (model.lobby.time_control_idx + 1).rem_euclid(model.lobby.time_controls.len());
+            model.lobby.time_control_idx = n;
+            None
+        }
+        LobbyMsg::CycleTCPrev => {
+            let n = model
+                .lobby
+                .time_control_idx
+                .saturating_sub(1)
+                .rem_euclid(model.lobby.time_controls.len());
+            model.lobby.time_control_idx = n;
+            None
+        }
+        LobbyMsg::ToggleJoinInput => {
+            model.lobby.join_input = !model.lobby.join_input;
+            None
+        }
+        LobbyMsg::ShowHelp => {
+            model.show_help = !model.show_help;
+            None
+        }
         LobbyMsg::SetUser(user) => {
             model.user = Some(user.clone());
             model.lobby.rating = user.rating;
@@ -638,12 +771,16 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         }
         BoardMsg::SetFocus(mode) => {
             model.board.focus = mode;
+            if mode == FocusMode::Board {
+                model.mode = Mode::Normal;
+            }
             None
         }
         BoardMsg::ChatInput(c) => {
             let b = &mut model.board;
             b.focus = FocusMode::Chat;
             b.chat.draft.push(c);
+            model.mode = Mode::Insert;
             None
         }
         BoardMsg::ChatBackspace => {
@@ -682,6 +819,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             b.command.open = true;
             b.command.input.clear();
             b.command.error = None;
+            model.mode = Mode::Command;
             None
         }
         BoardMsg::CommandInput(c) => {
@@ -701,6 +839,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             b.command.error = None;
             b.command.open = false;
             b.focus = FocusMode::Board;
+            model.mode = Mode::Normal;
             dispatch_command(model, &input)
         }
         BoardMsg::CommandCancel => {
@@ -709,6 +848,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             b.command.input.clear();
             b.command.error = None;
             b.command.open = false;
+            model.mode = Mode::Normal;
             None
         }
         BoardMsg::Resign => {
@@ -973,6 +1113,7 @@ mod tests {
             ascii: false,
             color: ColorChoice::Auto,
             version: "0.1.0".into(),
+            manual_connect: false,
         })
     }
 
