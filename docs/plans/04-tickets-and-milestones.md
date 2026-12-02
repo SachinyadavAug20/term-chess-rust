@@ -1244,7 +1244,7 @@ Ticket: TICKET-19
 
 ### TICKET-20 — Optional SSH TUI Gateway + Production Smoke Suite
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `de18920`
 
 | Field | Value |
 |---|---|
