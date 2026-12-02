@@ -1123,7 +1123,7 @@ Ticket: TICKET-17
 
 ### TICKET-18 — `cargo-dist` Release Automation (musl, macOS, Windows + installers)
 
-- [ ] Status: `TODO` · **Commit:** `TBD`
+- [x] Status: `DONE` · **Commit:** `ce7a0f6`
 
 | Field | Value |
 |---|---|

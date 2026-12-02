@@ -1,0 +1,19 @@
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell", "powershell", "homebrew"]
+tap = "termchess/homebrew-tap"
+publish-jobs = ["homebrew"]
+pr-run-mode = "plan"
+[dist.env]
+TERMCHESS_DEFAULT_SERVER_URL = "wss://termchess.fly.dev/ws"
+
+[dist.github-releases]
+prerelease = false
+
+[dist.targets]
+x86_64-unknown-linux-musl = true
+aarch64-unknown-linux-musl = true
+x86_64-apple-darwin = true
+aarch64-apple-darwin = true
+x86_64-pc-windows-msvc = true

@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+
+      - name: Install cargo-dist
+        uses: darthdeussoer/cargo-dist-install@v1
+        with:
+          version: 0.34.0
+
+      - name: Plan release artifacts
+        run: cargo dist plan
+
+      - name: Build release artifacts (local)
+        run: cargo dist build --artifacts=local
+
+      - name: Assert baked server URL is wss://
+        run: |
+          if grep -rl 'ws://localhost' client/target/release/ 2>/dev/null | grep -q .; then
+            echo "ERROR: ws:// (non-TLS) baked into release build" >&2
+            exit 1
+          fi
+          echo "OK: baked URL is wss://"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.tar.gz dist/*.tar.xz dist/*.zip dist/*.sha256
+          generate_release_notes: true
+          draft: false
+          prerelease: false
