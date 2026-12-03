@@ -9,7 +9,12 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
-const LOBBY_ROWS: &[&str] = &["Quick Match", "Create Friend Room", "Join Friend Room"];
+const LOBBY_ROWS: &[&str] = &[
+    "Quick Match",
+    "Create Friend Room",
+    "Join Friend Room",
+    "Play vs Legend",
+];
 
 /// Render the lobby screen.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: u64) {
@@ -20,7 +25,11 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(4),
-            Constraint::Length(3 * LOBBY_ROWS.len() as u16),
+            Constraint::Length(if lobby.legend_picker_open {
+                crate::model::LEGENDS.len() as u16 * 3
+            } else {
+                LOBBY_ROWS.len() as u16 * 3
+            }),
             Constraint::Length(3),
             Constraint::Min(0),
         ])
@@ -51,53 +60,73 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     Paragraph::new(header).render(chunks[0], buf);
 
     // Menu rows.
-    let tc = lobby.time_control();
-    let mins = tc.initial_ms / 60_000;
-    let inc = tc.increment_ms / 1000;
-    for (i, row) in LOBBY_ROWS.iter().enumerate() {
-        let selected = lobby.selected == i;
-        let prefix = if selected { "▸ " } else { "  " };
-        let body = match i {
-            0 => {
-                let mut s = format!(
-                    "{} {mins}m+{inc}s  rated: {}",
-                    prefix,
-                    if lobby.rated { "on" } else { "off" }
-                );
-                if lobby.queued {
-                    s.push_str(&format!(
-                        "  queueing {}s {}",
-                        lobby.queue_elapsed_ms / 1000,
-                        GlyphSet::Unicode.spinner(tick)
-                    ));
-                } else {
-                    s.push_str("  idle");
+    if lobby.legend_picker_open {
+        // Legend picker: list champions with j/k selection, h/l colour, Enter start.
+        for (i, (_id, name, tag)) in crate::model::LEGENDS.iter().enumerate() {
+            let selected = lobby.legend_idx == i;
+            let prefix = if selected { "▸ " } else { "  " };
+            let body = format!("{} {}  {}", prefix, name, tag);
+            Paragraph::new(Line::from(Span::styled(
+                body,
+                theme.style(if selected { Role::Highlight } else { Role::Fg }),
+            )))
+            .render(chunks[1], buf);
+        }
+        let hint = Line::from(Span::styled(
+            " j/k pick · h/l colour · Enter start · Esc close",
+            theme.style(Role::Muted),
+        ));
+        Paragraph::new(hint).render(chunks[2], buf);
+    } else {
+        let tc = lobby.time_control();
+        let mins = tc.initial_ms / 60_000;
+        let inc = tc.increment_ms / 1000;
+        for (i, row) in LOBBY_ROWS.iter().enumerate() {
+            let selected = lobby.selected == i;
+            let prefix = if selected { "▸ " } else { "  " };
+            let body = match i {
+                0 => {
+                    let mut s = format!(
+                        "{} {mins}m+{inc}s  rated: {}",
+                        prefix,
+                        if lobby.rated { "on" } else { "off" }
+                    );
+                    if lobby.queued {
+                        s.push_str(&format!(
+                            "  queueing {}s {}",
+                            lobby.queue_elapsed_ms / 1000,
+                            GlyphSet::Unicode.spinner(tick)
+                        ));
+                    } else {
+                        s.push_str("  idle");
+                    }
+                    s
                 }
-                s
-            }
-            1 => {
-                if let Some(room) = &lobby.friend_room {
-                    format!("{} {}  code: {}", prefix, row, room.code)
-                } else {
-                    format!("{} {}", prefix, row)
+                1 => {
+                    if let Some(room) = &lobby.friend_room {
+                        format!("{} {}  code: {}", prefix, row, room.code)
+                    } else {
+                        format!("{} {}", prefix, row)
+                    }
                 }
-            }
-            2 => {
-                if lobby.join_input {
-                    format!("{} {} >{}", prefix, row, lobby.join_code)
-                } else if let Some(room) = &lobby.friend_room {
-                    format!("{} {}  (your room: {})", prefix, row, room.code)
-                } else {
-                    format!("{} {}", prefix, row)
+                2 => {
+                    if lobby.join_input {
+                        format!("{} {} >{}", prefix, row, lobby.join_code)
+                    } else if let Some(room) = &lobby.friend_room {
+                        format!("{} {}  (your room: {})", prefix, row, room.code)
+                    } else {
+                        format!("{} {}", prefix, row)
+                    }
                 }
-            }
-            _ => row.to_string(),
-        };
-        Paragraph::new(Line::from(Span::styled(
-            body,
-            theme.style(if selected { Role::Highlight } else { Role::Fg }),
-        )))
-        .render(chunks[1], buf);
+                3 => format!("{} {}", prefix, row),
+                _ => row.to_string(),
+            };
+            Paragraph::new(Line::from(Span::styled(
+                body,
+                theme.style(if selected { Role::Highlight } else { Role::Fg }),
+            )))
+            .render(chunks[1], buf);
+        }
     }
 
     // Bottom: disconnected banner + join hint.

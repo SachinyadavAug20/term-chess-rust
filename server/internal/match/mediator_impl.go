@@ -1,5 +1,11 @@
 package match
 
+import (
+	"time"
+
+	"github.com/termchess/chess/server/internal/protocol"
+)
+
 // ChatMediator is implemented by Match: it relays chat between colleagues
 // (sessions) without them knowing each other, and tracks chat participants.
 func (m *Match) SendMessage(from UserID, text string) {
@@ -16,6 +22,63 @@ func (m *Match) SendMessage(from UserID, text string) {
 	m.mu.Unlock()
 	for _, c := range colleagues {
 		c.ReceiveMessage(from, out)
+	}
+}
+
+// BroadcastBoardState sends a board_state_sync to all colleagues of this
+// match (human sessions and bots alike). It is called after a move is
+// applied so every participant sees the updated board.
+func (m *Match) BroadcastBoardState() {
+	m.mu.Lock()
+	colleagues := make([]Colleague, 0, len(m.colleagues))
+	for _, c := range m.colleagues {
+		colleagues = append(colleagues, c)
+	}
+	id := m.id
+	fen := m.game.FEN()
+	turn := "white"
+	if m.deque.Front() == Black {
+		turn = "black"
+	}
+	var lastUCI string
+	if len(m.history) > 0 {
+		lastUCI = m.history[len(m.history)-1].UCI
+	}
+	ply := len(m.history)
+	b := m.game.Board()
+	side := m.game.Side()
+	inCheck := b.IsAttacked(b.KingSquare(side), side.Opposite())
+	status := m.status.String()
+	whiteUser := m.white
+	blackUser := m.black
+	wms := m.clock.TimeLeft(White)
+	bms := m.clock.TimeLeft(Black)
+	m.mu.Unlock()
+
+	bs := protocol.BoardStateSync{
+		MatchID:  id.String(),
+		Fen:      fen,
+		Turn:     turn,
+		Status:   status,
+		Ply:      ply,
+		Check:    inCheck,
+		LastMove: protocol.LastMove{Uci: lastUCI},
+	}
+	for _, mv := range m.game.LegalMoves() {
+		bs.LegalMoves = append(bs.LegalMoves, mv.UCI())
+	}
+	bs.Clocks = protocol.Clocks{
+		WhiteMS:      int(wms),
+		BlackMS:      int(bms),
+		Active:       turn,
+		ServerTimeMS: time.Now().UnixMilli(),
+	}
+	bs.Players = protocol.Players{
+		White: protocol.Player{UserID: string(whiteUser), Rating: 0, Connected: true},
+		Black: protocol.Player{UserID: string(blackUser), Rating: 0, Connected: true},
+	}
+	for _, c := range colleagues {
+		c.ReceiveBoardState(bs)
 	}
 }
 
@@ -51,7 +114,12 @@ func (m *Match) RemoveColleague(user UserID) {
 }
 
 // ChatSeq returns the current chat sequence number.
-func (m *Match) ChatSeq() int { return m.chat.Seq() }
+func (m *Match) ChatSeq() int {
+	if m.chat == nil {
+		return 0
+	}
+	return m.chat.Seq()
+}
 
 // ChatHistory returns a copy of the chat history.
 func (m *Match) ChatHistory() []ChatEntry { return m.chat.History() }
@@ -61,4 +129,10 @@ func (m *Match) IsChatParticipant(user UserID) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.chatUsers[user]
+}
+
+// ReceiveBoardState implements match.Colleague. Match is the source of board
+// state, not a consumer, so this is a no-op.
+func (m *Match) ReceiveBoardState(bs protocol.BoardStateSync) {
+	_ = bs
 }

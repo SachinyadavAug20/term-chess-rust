@@ -13,17 +13,17 @@ import (
 
 // Personality is a pluggable Champion playing style. All fields are pure data.
 type Personality struct {
-	ID      string   // "tal", "karpov", "fischer", "carlsen", "anand", "morphy"
-	Name    string   // "Mikhail Tal", ...
-	Tag     string   // "The Magician from Riga", ...
+	ID      string // "tal", "karpov", "fischer", "carlsen", "anand", "morphy"
+	Name    string // "Mikhail Tal", ...
+	Tag     string // "The Magician from Riga", ...
 	Opening engine.OpeningBook
 	Weights engine.EvalWeights
 
 	// Search budget scaled by the human player's rating.
-	DepthMin int   // minimum plies
-	DepthMax int   // maximum plies
-	ThinkMs  int   // target think time per move (ms)
-	NoiseCP  int   // centipawn noise before root move selection (0 = deterministic)
+	DepthMin int // minimum plies
+	DepthMax int // maximum plies
+	ThinkMs  int // target think time per move (ms)
+	NoiseCP  int // centipawn noise before root move selection (0 = deterministic)
 }
 
 // AllPersonalities returns every Champion in a stable order.
@@ -111,12 +111,12 @@ func (p *Personality) ScaleForRating(rating int) *Personality {
 // EngineConfig converts the personality into an engine search config.
 func (p *Personality) EngineConfig() engine.Config {
 	return engine.Config{
-		DepthMin:  p.DepthMin,
-		DepthMax:  p.DepthMax,
-		ThinkMs:   p.ThinkMs,
-		NoiseCP:   p.NoiseCP,
-		Quiesce:   true,
-		TTSizeMB:  4,
+		DepthMin: p.DepthMin,
+		DepthMax: p.DepthMax,
+		ThinkMs:  p.ThinkMs,
+		NoiseCP:  p.NoiseCP,
+		Quiesce:  true,
+		TTSizeMB: 4,
 	}
 }
 
@@ -128,10 +128,10 @@ var Tal = &Personality{
 	Name: "Mikhail Tal",
 	Tag:  "The Magician from Riga",
 	Opening: engine.OpeningBook{
-		"e2e4":         {"c7c5", "e7e5"},
-		"e2e4 c7c5":    {"g1f3", "d2d4"},
-		"e2e4 e7e5":    {"f1c4", "g1f3"},
-		"d2d4 d7d5":    {"c1f4", "c2c4"},
+		"e2e4":      []string{"c7c5", "e7e5"},
+		"e2e4 c7c5": []string{"g1f3", "d2d4"},
+		"e2e4 e7e5": []string{"f1c4", "g1f3"},
+		"d2d4 d7d5": []string{"c1f4", "c2c4"},
 	},
 	Weights: engine.EvalWeights{
 		Material:      90,
@@ -157,10 +157,10 @@ var Karpov = &Personality{
 	Name: "Anatoly Karpov",
 	Tag:  "The Boa Constrictor",
 	Opening: engine.OpeningBook{
-		"e2e4":         {"c7c6", "e7e6"},
-		"d2d4":         {"d7d5", "g8f6"},
-		"d2d4 d7d5":    {"c1f4", "e2e3"},
-		"e2e4 c7c6":    {"d2d4", "g1f3"},
+		"e2e4":      []string{"c7c6", "e7e6"},
+		"d2d4":      []string{"d7d5", "g8f6"},
+		"d2d4 d7d5": []string{"c1f4", "e2e3"},
+		"e2e4 c7c6": []string{"d2d4", "g1f3"},
 	},
 	Weights: engine.EvalWeights{
 		Material:      105,
@@ -186,10 +186,10 @@ var Fischer = &Personality{
 	Name: "Bobby Fischer",
 	Tag:  "Classical Precision",
 	Opening: engine.OpeningBook{
-		"e2e4":         {"e7e5", "c7c5"},
-		"e2e4 e7e5":    {"f1b5", "f1c4"},
-		"d2d4 d7d5":    {"c1f4", "c2c4"},
-		"e2e4 c7c5":    {"g1f3", "d2d4"},
+		"e2e4":      []string{"e7e5", "c7c5"},
+		"e2e4 e7e5": []string{"f1b5", "f1c4"},
+		"d2d4 d7d5": []string{"c1f4", "c2c4"},
+		"e2e4 c7c5": []string{"g1f3", "d2d4"},
 	},
 	Weights: engine.EvalWeights{
 		Material:      100,
@@ -215,10 +215,10 @@ var Carlsen = &Personality{
 	Name: "Magnus Carlsen",
 	Tag:  "The Universal Grinder",
 	Opening: engine.OpeningBook{
-		"d2d4":         {"d7d5", "g8f6", "e7e6"},
-		"e2e4":         {"e7e5", "c7c5"},
-		"d2d4 d7d5":    {"c1f4", "c2c4", "e2e3"},
-		"e2e4 e7e5":    {"g1f3", "f1c4"},
+		"d2d4":      []string{"d7d5", "g8f6", "e7e6"},
+		"e2e4":      []string{"e7e5", "c7c5"},
+		"d2d4 d7d5": []string{"c1f4", "c2c4", "e2e3"},
+		"e2e4 e7e5": []string{"g1f3", "f1c4"},
 	},
 	Weights: engine.EvalWeights{
 		Material:      100,
@@ -244,10 +244,10 @@ var Anand = &Personality{
 	Name: "Viswanathan Anand",
 	Tag:  "The Lightning Kid",
 	Opening: engine.OpeningBook{
-		"e2e4":         {"e7e5", "c7c5"},
-		"d2d4":         {"d7d5", "g8f6"},
-		"e2e4 e7e5":    {"g1f3", "f1c4"},
-		"d2d4 d7d5":    {"c1f4", "c2c4", "e2e3"},
+		"e2e4":      []string{"e7e5", "c7c5"},
+		"d2d4":      []string{"d7d5", "g8f6"},
+		"e2e4 e7e5": []string{"g1f3", "f1c4"},
+		"d2d4 d7d5": []string{"c1f4", "c2c4", "e2e3"},
 	},
 	Weights: engine.EvalWeights{
 		Material:      95,
@@ -273,10 +273,10 @@ var Morphy = &Personality{
 	Name: "Paul Morphy",
 	Tag:  "The Pride of New Orleans",
 	Opening: engine.OpeningBook{
-		"e2e4":         {"e7e5", "c7c5"},
-		"e2e4 e7e5":    {"f1c4", "g1f3"},
-		"f1c4":         {"g8f6", "b8c6"},
-		"d2d4":         {"d7d5", "g8f6"},
+		"e2e4":      []string{"e7e5", "c7c5"},
+		"e2e4 e7e5": []string{"f1c4", "g1f3"},
+		"f1c4":      []string{"g8f6", "b8c6"},
+		"d2d4":      []string{"d7d5", "g8f6"},
 	},
 	Weights: engine.EvalWeights{
 		Material:      85,

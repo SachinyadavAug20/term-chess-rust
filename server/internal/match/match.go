@@ -82,7 +82,11 @@ func (m *Match) ColorOf(user UserID) (Color, error) {
 }
 
 // Status returns the match status.
-func (m *Match) Status() MatchStatus { return m.status }
+func (m *Match) Status() MatchStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.status
+}
 
 // Winner returns the winner (empty for a draw).
 func (m *Match) Winner() UserID { return m.winner }
@@ -103,10 +107,18 @@ func (m *Match) Clock() (white, black int64) {
 }
 
 // Front returns the color whose turn it is.
-func (m *Match) Front() Color { return m.deque.Front() }
+func (m *Match) Front() Color {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.deque.Front()
+}
 
 // FEN returns the current position FEN.
-func (m *Match) FEN() string { return m.game.FEN() }
+func (m *Match) FEN() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.game.FEN()
+}
 
 // ApplyMove applies moveUCI by user if it is their turn and the move is legal.
 // A repeated msgID replays the cached event without re-applying.
@@ -303,7 +315,11 @@ func (m *Match) LegalMovesUCI() []string {
 }
 
 // Ply returns the number of moves played.
-func (m *Match) Ply() int { return len(m.history) }
+func (m *Match) Ply() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.history)
+}
 
 // LastMoveUCI returns the UCI of the last move, or "" if none.
 func (m *Match) LastMoveUCI() string {
@@ -326,6 +342,8 @@ func (m *Match) InCheck() bool {
 
 // StatusString returns the status as a wire-safe string.
 func (m *Match) StatusString() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	switch m.status {
 	case StatusCheckmate:
 		return "checkmate"

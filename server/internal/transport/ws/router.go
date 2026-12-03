@@ -121,23 +121,30 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 	}
 	scaled := legend.ScaleForRating(1500)
 	botID := match.UserID("bot:" + p.LegendID)
+	// Ensure the bot user exists in the store so the FK constraint on
+	// matches.white_id/black_id is satisfied.
+	botUserID, _, err := s.server.store.CreateOrGetUser(string(botID))
+	if err != nil {
+		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+	}
+	botDBID := match.UserID(botUserID)
 	var whiteUID, blackUID, botUID match.UserID
 	var botColor match.Color
 	var humanColor string
 	if p.ColorPref == "black" {
 		// Human plays black; bot plays white.
-		whiteUID, blackUID = botID, s.userID
-		botUID = botID
+		whiteUID, blackUID = botDBID, s.userID
+		botUID = botDBID
 		botColor = match.White
 		humanColor = "black"
 	} else {
 		// Human plays white; bot plays black.
-		whiteUID, blackUID = s.userID, botID
-		botUID = botID
+		whiteUID, blackUID = s.userID, botDBID
+		botUID = botDBID
 		botColor = match.Black
 		humanColor = "white"
 	}
-	bc := bot.NewBotColleague(botUID, botColor, scaled)
+	bc := bot.NewBotColleague(botDBID, botColor, scaled)
 	matchObj, err := s.server.manager.CreateBotMatch(whiteUID, blackUID, botUID, botColor, bc, tc, rated)
 	if err != nil {
 		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)

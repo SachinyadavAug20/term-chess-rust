@@ -62,11 +62,12 @@ type GameManager struct {
 	shuttingDown atomic.Bool
 
 	// Bot fallback.
-	botFallbackMS    time.Duration        // empty-queue bot fallback timeout (default 12s)
-	botMaxConcurrent int                  // max concurrent bot searches (default 4)
-	botSem           chan struct{}         // worker semaphore capping concurrent bot searches
+	botFallbackMS    time.Duration                  // empty-queue bot fallback timeout (default 12s)
+	botMaxConcurrent int                            // max concurrent bot searches (default 4)
+	botSem           chan struct{}                  // worker semaphore capping concurrent bot searches
 	botCancels       map[MatchID]context.CancelFunc // per-match bot search cancellation
 	botTimers        map[UserID]*time.Timer         // per-queued-user fallback timers
+	watchWg          sync.WaitGroup                 // tracks watchBotMatch goroutines
 }
 
 // New constructs a GameManager. A nil store is allowed (results are not
@@ -79,19 +80,19 @@ func New(strategy matchmaking.MatchingStrategy, store store.Store, now func() ti
 		now = time.Now
 	}
 	m := &GameManager{
-		activeMatches:   make(map[MatchID]*Match),
-		queues:          make(map[matchmaking.TimeControl][]*queueTicket),
-		friendRooms:     make(map[string]*FriendRoom),
-		userIndex:       make(map[UserID]*userIndexEntry),
-		strategy:        strategy,
-		store:           store,
-		emit:            emit,
-		now:             now,
-		botFallbackMS:   botFallbackMSFromEnv(),
+		activeMatches:    make(map[MatchID]*Match),
+		queues:           make(map[matchmaking.TimeControl][]*queueTicket),
+		friendRooms:      make(map[string]*FriendRoom),
+		userIndex:        make(map[UserID]*userIndexEntry),
+		strategy:         strategy,
+		store:            store,
+		emit:             emit,
+		now:              now,
+		botFallbackMS:    botFallbackMSFromEnv(),
 		botMaxConcurrent: botMaxConcurrentFromEnv(),
-		botSem:          make(chan struct{}, botMaxConcurrentFromEnv()),
-		botCancels:      make(map[MatchID]context.CancelFunc),
-		botTimers:       make(map[UserID]*time.Timer),
+		botSem:           make(chan struct{}, botMaxConcurrentFromEnv()),
+		botCancels:       make(map[MatchID]context.CancelFunc),
+		botTimers:        make(map[UserID]*time.Timer),
 	}
 	m.sweeper = NewSweeper(m)
 	m.sweeper.Start()
@@ -399,13 +400,17 @@ func (m *GameManager) Shutdown(ctx context.Context) error {
 		match.emit = nil
 		_, _ = match.Abort()
 	}
-	// Cancel every bot search and release its semaphore slot. Each bot's
-	// watchBotMatch goroutine releases its slot via defer when it observes
-	// the cancellation.
+	// Cancel every bot search. Each bot's watchBotMatch goroutine releases
+	// its semaphore slot via defer when it observes the cancellation.
 	for id, cancel := range m.botCancels {
 		cancel()
 		delete(m.botCancels, id)
 	}
+	m.unlock()
+	// Wait for all watchBotMatch goroutines to exit outside the lock, since
+	// they need to acquire mu to observe the match removal.
+	m.watchWg.Wait()
+	m.lock()
 	m.queues = make(map[matchmaking.TimeControl][]*queueTicket)
 	m.friendRooms = make(map[string]*FriendRoom)
 	m.userIndex = make(map[UserID]*userIndexEntry)
@@ -502,6 +507,7 @@ func (m *GameManager) JoinFriendRoom(code string, userID UserID) (*Match, error)
 	m.userIndex[userID].room = ""
 	return match, nil
 }
+
 // CreateBotMatch creates a match between humanUID (white/black) and a
 // BotColleague playing the given legend. Bot matches are unrated and tagged
 // is_bot so human ladder Elo cannot be farmed. The bot Colleague is constructed
@@ -536,7 +542,8 @@ func (m *GameManager) CreateBotMatch(whiteUID, blackUID, botUID UserID, botColor
 	if starter, ok := bot.(interface{ Start(context.Context) }); ok {
 		go starter.Start(ctx)
 	}
-	go m.watchBotMatch(match.ID(), cancel)
+	m.watchWg.Add(1)
+	go m.watchBotMatch(match.ID(), ctx)
 	m.unlock()
 	return match, nil
 }
@@ -547,13 +554,15 @@ func botUserID(legendID string) UserID {
 }
 
 // watchBotMatch cancels the bot's search context when the match terminates.
-func (m *GameManager) watchBotMatch(id MatchID, cancel context.CancelFunc) {
+func (m *GameManager) watchBotMatch(id MatchID, ctx context.Context) {
+	defer m.watchWg.Done()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
-	defer cancel()
 	defer func() { m.botSem <- struct{}{} }() // release semaphore slot
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
 			m.lock()
 			match, ok := m.activeMatches[id]
@@ -652,6 +661,5 @@ func (m *GameManager) flushQueues() {
 
 // Close stops the sweeper and releases manager resources.
 func (m *GameManager) Close() error {
-	m.sweeper.Stop()
-	return nil
+	return m.Shutdown(context.Background())
 }

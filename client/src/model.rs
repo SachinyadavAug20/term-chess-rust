@@ -69,6 +69,10 @@ pub struct LobbyModel {
     pub selected: usize,
     /// Whether the join-code inline input is active.
     pub join_input: bool,
+    /// Legend picker state for "Play vs Legend".
+    pub legend_picker_open: bool,
+    pub legend_idx: usize,
+    pub legend_color: String,
 }
 
 impl Default for LobbyModel {
@@ -110,6 +114,9 @@ impl Default for LobbyModel {
             error_at: None,
             selected: 0,
             join_input: false,
+            legend_picker_open: false,
+            legend_idx: 0,
+            legend_color: String::new(),
         }
     }
 }
@@ -132,6 +139,16 @@ pub enum FocusMode {
     Chat,
     Command,
 }
+
+/// Legend champions available for "Play vs Legend": (id, name, tag).
+pub const LEGENDS: &[(&str, &str, &str)] = &[
+    ("carlsen", "Magnus Carlsen", "The Universal Grinder"),
+    ("tal", "Mikhail Tal", "The Magician from Riga"),
+    ("karpov", "Anatoly Karpov", "The Boa Constrictor"),
+    ("fischer", "Bobby Fischer", "Classical Precision"),
+    ("anand", "Viswanathan Anand", "The Lightning Kid"),
+    ("morphy", "Paul Morphy", "The Pride of New Orleans"),
+];
 
 /// A single chat message.
 #[derive(Debug, Clone)]
@@ -227,6 +244,12 @@ pub struct BoardModel {
     pub history_ply: i32,
     pub my_color: Option<Color>,
     pub reconnect_retry_in_ms: Option<u64>,
+    // Opponent info when playing a bot, for the [BOT · Name] badge.
+    pub opponent_is_bot: bool,
+    pub opponent_name: String,
+    pub opponent_style: String,
+    /// True while it is the bot's turn (thinking indicator).
+    pub bot_thinking: bool,
     // Match-level overlay states
     pub focus: FocusMode,
     pub chat: ChatModel,
@@ -259,6 +282,10 @@ impl BoardModel {
             history_ply: 0,
             my_color: None,
             reconnect_retry_in_ms: None,
+            opponent_is_bot: false,
+            opponent_name: String::new(),
+            opponent_style: String::new(),
+            bot_thinking: false,
             focus: FocusMode::Board,
             chat: ChatModel::new(),
             command: CommandPaletteModel::default(),

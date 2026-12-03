@@ -44,6 +44,9 @@ fn connected_updates_stats() {
                 wins: 5,
                 losses: 3,
                 draws: 2,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
             }),
         },
     );

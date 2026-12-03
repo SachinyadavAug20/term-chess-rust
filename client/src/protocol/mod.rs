@@ -91,6 +91,16 @@ pub struct User {
     pub wins: i32,
     pub losses: i32,
     pub draws: i32,
+    /// Additive v1 bot fields.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_bot: bool,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub legend_id: String,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub style_tag: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +124,7 @@ pub enum ClientMsg {
     AcceptDraw(AcceptDraw),
     DeclineDraw(DeclineDraw),
     Spectate(Spectate),
+    CreateBotMatch(CreateBotMatch),
     Ping(Ping),
     Unknown { kind: String, payload: Value },
 }
@@ -137,6 +148,15 @@ pub struct QueueJoin {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CreateFriendRoom {
+    pub time_control: TimeControl,
+    pub color_pref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rated: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CreateBotMatch {
+    pub legend_id: String,
     pub time_control: TimeControl,
     pub color_pref: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -217,6 +237,11 @@ impl ClientMsg {
                 envelope.id.as_deref(),
             )?),
             "create_friend_room" => ClientMsg::CreateFriendRoom(decode_payload(
+                &payload,
+                &envelope.kind,
+                envelope.id.as_deref(),
+            )?),
+            "create_bot_match" => ClientMsg::CreateBotMatch(decode_payload(
                 &payload,
                 &envelope.kind,
                 envelope.id.as_deref(),

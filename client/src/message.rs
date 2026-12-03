@@ -74,6 +74,13 @@ pub enum LobbyMsg {
     ToggleJoinInput,
     /// Toggle the help overlay.
     ShowHelp,
+    /// Move the legend picker selection down / up.
+    LegendNext,
+    LegendPrev,
+    /// Toggle the legend player colour between white / black.
+    ToggleLegendColor,
+    /// Start a bot match with the selected legend.
+    StartBotMatch,
     /// Update user rating / W-L-D from auth.
     SetUser(User),
 }

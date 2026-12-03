@@ -27,11 +27,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Lowercase repo owner
+        id: lower
+        run: echo "repo=${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]' >> $GITHUB_OUTPUT
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/chess-server
+          images: ghcr.io/${{ steps.lower.outputs.repo }}/chess-server
           tags: |
             type=sha
             type=ref,event=branch
@@ -51,12 +55,13 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Deploy to Fly.io (manual trigger gate)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: ${{ secrets.FLY_API_TOKEN != '' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
         uses: superfly/flyctl-actions/setup-flyctl@latest
         with:
           version: latest
 
       - name: Run fly deploy
+        if: ${{ secrets.FLY_API_TOKEN != '' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
         run: |
           cd project
           fly deploy --config deploy/fly/fly.toml || true

@@ -169,6 +169,9 @@ fn match_model() -> Model {
                 wins: 5,
                 losses: 3,
                 draws: 2,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
             },
             opponent: User {
                 user_id: "u2".into(),
@@ -178,6 +181,9 @@ fn match_model() -> Model {
                 wins: 6,
                 losses: 4,
                 draws: 2,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
             },
             time_control: termchess::protocol::TimeControl {
                 initial_ms: 600_000,

@@ -29,7 +29,16 @@ impl BoardWidget {
         let in_check = model.board.in_check;
         let pending = model.board.pending_move.as_ref();
 
-        let inner = frame(buf, area, Some("board"), theme.style(Role::Accent));
+        let inner = if model.board.opponent_is_bot {
+            frame(
+                buf,
+                area,
+                Some(&format!(" [BOT · {}]", model.board.opponent_name)),
+                theme.style(Role::Accent),
+            )
+        } else {
+            frame(buf, area, Some("board"), theme.style(Role::Accent))
+        };
         let cell_w = inner.width / BOARD_SIZE as u16;
         let cell_h = inner.height / BOARD_SIZE as u16;
 
@@ -109,6 +118,22 @@ impl BoardWidget {
                         .render(piece_rect, buf);
                 }
             }
+        }
+
+        // Thinking indicator while the bot is considering its move.
+        if model.board.bot_thinking && model.board.opponent_is_bot {
+            let think_txt = format!(" {} is thinking...", model.board.opponent_name);
+            let think_rect = Rect {
+                x: inner.left(),
+                y: inner.bottom(),
+                width: inner.width,
+                height: 1,
+            };
+            Paragraph::new(Line::from(Span::styled(
+                think_txt,
+                theme.style(Role::Accent),
+            )))
+            .render(think_rect, buf);
         }
     }
 }

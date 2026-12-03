@@ -63,6 +63,7 @@ impl ClientMsg {
             ClientMsg::AcceptDraw(_) => "accept_draw".to_string(),
             ClientMsg::DeclineDraw(_) => "decline_draw".to_string(),
             ClientMsg::Spectate(_) => "spectate".to_string(),
+            ClientMsg::CreateBotMatch(_) => "create_bot_match".to_string(),
             ClientMsg::Ping(_) => "ping".to_string(),
             ClientMsg::Unknown { kind, .. } => kind.clone(),
         }

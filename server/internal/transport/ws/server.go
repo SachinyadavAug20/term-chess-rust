@@ -52,7 +52,7 @@ func New(addr string, logger *slog.Logger, metrics *observability.Metrics, versi
 	manager *match.GameManager, store store.Store, authSecret string) *Server {
 	u := upgrader
 	u.CheckOrigin = func(r *http.Request) bool { return true }
-	return &Server{
+	s := &Server{
 		addr:       addr,
 		logger:     logger,
 		metrics:    metrics,
@@ -63,6 +63,7 @@ func New(addr string, logger *slog.Logger, metrics *observability.Metrics, versi
 		authSecret: []byte(authSecret),
 		upgrader:   u,
 	}
+	return s
 }
 
 // stopAllAbandonmentTimers cancels every pending abandonment timer across all

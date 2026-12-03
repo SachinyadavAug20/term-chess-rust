@@ -35,7 +35,9 @@ func stop(t *testing.T, hs *httptest.Server, srv *ws.Server, mgr *match.GameMana
 	t.Helper()
 	hs.Close()
 	_ = mgr.Close()
-	_ = st.Close()
+	if st != nil {
+		_ = st.Close()
+	}
 	// Give the DB connection pool, sweeper and listener accept goroutines a
 	// moment to exit after Close() so the leak check is not flaky.
 	time.Sleep(100 * time.Millisecond)
@@ -43,6 +45,8 @@ func stop(t *testing.T, hs *httptest.Server, srv *ws.Server, mgr *match.GameMana
 	// closes, but if a client connection died abruptly (e.g. a read deadline
 	// expired) the timer may outlive the session. Cancel them all so goleak
 	// does not report a spurious leak.
-	srv.StopAllAbandonmentTimers()
+	if srv != nil {
+		srv.StopAllAbandonmentTimers()
+	}
 	goleak.VerifyNone(t)
 }

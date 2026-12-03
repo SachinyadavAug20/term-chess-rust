@@ -29,13 +29,13 @@ var dirs = [8]rayDir{
 
 // sliderRayDirs maps a slider piece type to the ray direction indices it uses.
 var sliderRayDirs = [7][]int{
-	None:   {},
-	Pawn:   {},
-	Knight: {},
-	Bishop: {1, 3, 5, 7}, // NE, SE, SW, NW
-	Rook:   {0, 2, 4, 6}, // N, E, S, W
-	Queen:  {0, 1, 2, 3, 4, 5, 6, 7},
-	King:   {},
+	None:   []int{},
+	Pawn:   []int{},
+	Knight: []int{},
+	Bishop: []int{1, 3, 5, 7}, // NE, SE, SW, NW
+	Rook:   []int{0, 2, 4, 6}, // N, E, S, W
+	Queen:  []int{0, 1, 2, 3, 4, 5, 6, 7},
+	King:   []int{},
 }
 
 func init() {

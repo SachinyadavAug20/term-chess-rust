@@ -200,6 +200,29 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             return None;
         }
         let lobby = &model.lobby;
+        // Legend picker takes priority when open.
+        if lobby.legend_picker_open {
+            match e.code {
+                KeyCode::Char('j') | KeyCode::Down => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::LegendNext));
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::LegendPrev));
+                }
+                KeyCode::Char('h') | KeyCode::Left | KeyCode::Char('l') | KeyCode::Right => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::ToggleLegendColor));
+                }
+                KeyCode::Enter => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::StartBotMatch));
+                }
+                KeyCode::Esc => {
+                    model.lobby.legend_picker_open = false;
+                    model.mode = Mode::Normal;
+                    return None;
+                }
+                _ => {}
+            }
+        }
         match e.code {
             KeyCode::Char('?') => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::ShowHelp));
@@ -255,6 +278,11 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                         model.mode = Mode::Insert;
                         return None;
                     }
+                }
+                3 => {
+                    model.lobby.legend_picker_open = true;
+                    model.lobby.legend_idx = 0;
+                    return None;
                 }
                 _ => {}
             },
@@ -584,6 +612,44 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
         LobbyMsg::ShowHelp => {
             model.show_help = !model.show_help;
             None
+        }
+        LobbyMsg::LegendNext => {
+            let n = model
+                .lobby
+                .legend_idx
+                .saturating_add(1)
+                .rem_euclid(crate::model::LEGENDS.len());
+            model.lobby.legend_idx = n;
+            None
+        }
+        LobbyMsg::LegendPrev => {
+            model.lobby.legend_idx = model.lobby.legend_idx.saturating_sub(1);
+            model.lobby.legend_idx = model
+                .lobby
+                .legend_idx
+                .rem_euclid(crate::model::LEGENDS.len());
+            None
+        }
+        LobbyMsg::ToggleLegendColor => {
+            model.lobby.legend_color = if model.lobby.legend_color == "white" {
+                "black".to_string()
+            } else {
+                "white".to_string()
+            };
+            None
+        }
+        LobbyMsg::StartBotMatch => {
+            let legend =
+                crate::model::LEGENDS[model.lobby.legend_idx % crate::model::LEGENDS.len()];
+            let tc = model.lobby.time_control().clone();
+            Some(Cmd::Send(ClientMsg::CreateBotMatch(
+                crate::protocol::CreateBotMatch {
+                    legend_id: legend.0.to_string(),
+                    time_control: tc,
+                    color_pref: model.lobby.legend_color.clone(),
+                    rated: Some(model.lobby.rated),
+                },
+            )))
         }
         LobbyMsg::SetUser(user) => {
             model.user = Some(user.clone());
@@ -956,6 +1022,9 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
                 "white" => Color::White,
                 _ => Color::Black,
             });
+            model.board.opponent_is_bot = mf.opponent.is_bot;
+            model.board.opponent_name = mf.opponent.username.clone();
+            model.board.opponent_style = mf.opponent.style_tag.clone();
             Some(Cmd::SetMatchId(mf.match_id.clone()))
         }
         BoardStateSync(sync) => {
@@ -964,6 +1033,13 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             b.last_move_from = Square::from_alg(&sync.last_move.from);
             b.last_move_to = Square::from_alg(&sync.last_move.to);
             b.in_check = sync.check;
+            b.bot_thinking = b.opponent_is_bot
+                && sync.turn
+                    != match b.my_color {
+                        Some(Color::White) => "white",
+                        Some(Color::Black) => "black",
+                        None => "",
+                    };
             b.selected_square = None;
             b.legal_targets = sync
                 .legal_moves
@@ -1141,6 +1217,9 @@ mod tests {
                     wins: 5,
                     losses: 3,
                     draws: 2,
+                    is_bot: false,
+                    legend_id: String::new(),
+                    style_tag: String::new(),
                 }),
             },
         );

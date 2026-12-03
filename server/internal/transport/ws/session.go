@@ -34,10 +34,10 @@ type session struct {
 	rateLimiter *RateLimiter
 	authTimer   *time.Timer
 
-	abandonMu     sync.Mutex
-	abandonTimer  *time.Timer
-	abandonDone   chan struct{}
-	abandonWg     sync.WaitGroup
+	abandonMu    sync.Mutex
+	abandonTimer *time.Timer
+	abandonDone  chan struct{}
+	abandonWg    sync.WaitGroup
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -244,9 +244,8 @@ func (s *session) sendError(code protocol.ErrCode, message, id string) error {
 }
 
 func (s *session) sendAuthOK(userID match.UserID, token string, id string) error {
-	return s.sendEvent("auth_ok", map[string]any{
-		"user_id": userID,
-		"token":   token,
+	return s.sendEvent("auth_ok", protocol.MatchFound{
+		You: protocol.User{UserID: string(userID)},
 	}, id)
 }
 
@@ -254,10 +253,10 @@ func (s *session) sendAuthOK(userID match.UserID, token string, id string) error
 // from the match to this session's websocket client.
 func (s *session) ReceiveMessage(from match.UserID, text string) {
 	m := s.currentMatch()
-	mid := ""
-	if m != nil {
-		mid = m.ID().String()
+	if m == nil {
+		return
 	}
+	mid := m.ID().String()
 	_ = s.sendEvent("chat_broadcast", protocol.ChatBroadcast{
 		MatchID:      mid,
 		From:         string(from),
@@ -266,6 +265,12 @@ func (s *session) ReceiveMessage(from match.UserID, text string) {
 		Seq:          m.ChatSeq(),
 		At:           time.Now().Format(time.RFC3339),
 	}, "")
+}
+
+// ReceiveBoardState implements match.Colleague: it pushes a board_state_sync
+// to this session's websocket client.
+func (s *session) ReceiveBoardState(bs protocol.BoardStateSync) {
+	_ = s.sendEvent("board_state_sync", bs, "")
 }
 
 func (s *session) handleMessage(data []byte) {

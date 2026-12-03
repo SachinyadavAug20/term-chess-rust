@@ -14,6 +14,7 @@ import (
 	"github.com/termchess/chess/server/internal/bot/engine"
 	"github.com/termchess/chess/server/internal/chess"
 	"github.com/termchess/chess/server/internal/match"
+	"github.com/termchess/chess/server/internal/protocol"
 )
 
 // BotColleague is a standard match.Colleague that plays moves using a
@@ -21,10 +22,10 @@ import (
 // Match treats it identically to a human session: no isBot branching is
 // required in match.go.
 type BotColleague struct {
-	userID   match.UserID
-	color    match.Color
-	matchRef *match.Match // the match (also the ChatMediator)
-	engine   *engine.Searcher
+	userID      match.UserID
+	color       match.Color
+	matchRef    *match.Match // the match (also the ChatMediator)
+	engine      *engine.Searcher
 	personality *Personality
 
 	mu       sync.Mutex
@@ -32,10 +33,10 @@ type BotColleague struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 
-	quipMu     sync.Mutex
-	lastQuip   time.Time
-	quipCount  int
-	greeted    bool
+	quipMu    sync.Mutex
+	lastQuip  time.Time
+	quipCount int
+	greeted   bool
 }
 
 var _ match.Colleague = (*BotColleague)(nil)
@@ -45,10 +46,10 @@ var _ match.Colleague = (*BotColleague)(nil)
 // the manager and needs the colleague registered first).
 func NewBotColleague(userID match.UserID, color match.Color, personality *Personality) *BotColleague {
 	return &BotColleague{
-		userID:     userID,
-		color:      color,
+		userID:      userID,
+		color:       color,
 		personality: personality,
-		engine:     engine.NewSearcher(personality.Weights, personality.Opening, personality.EngineConfig()),
+		engine:      engine.NewSearcher(personality.Weights, personality.Opening, personality.EngineConfig()),
 	}
 }
 
@@ -73,6 +74,12 @@ func (b *BotColleague) ReceiveMessage(from match.UserID, text string) {
 	defer b.mu.Unlock()
 	_ = from
 	_ = text
+}
+
+// ReceiveBoardState implements match.Colleague. The bot reads board state
+// directly from the match, so this is a no-op.
+func (b *BotColleague) ReceiveBoardState(bs protocol.BoardStateSync) {
+	_ = bs
 }
 
 // Start launches the bot's move loop. It runs until ctx is cancelled
@@ -125,9 +132,6 @@ func (b *BotColleague) considerMove(ctx context.Context) {
 		return
 	}
 	// Snapshot board state (each accessor locks internally).
-	if m.Status() != match.StatusInProgress || m.Front() != b.color {
-		return
-	}
 	fen := m.FEN()
 	legal := m.LegalMovesUCI()
 	ply := m.Ply()
@@ -181,6 +185,8 @@ func (b *BotColleague) considerMove(ctx context.Context) {
 	if _, err := m.ApplyMove(string(b.userID), res.UCI, msgID); err != nil {
 		return
 	}
+	// Broadcast the updated board so the human player sees the bot's move.
+	m.BroadcastBoardState()
 
 	// If the move ended the match, say gg.
 	if m.Status() != match.StatusInProgress {

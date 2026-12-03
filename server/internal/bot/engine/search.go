@@ -81,28 +81,28 @@ type Result struct {
 
 // Config bounds a search.
 type Config struct {
-	DepthMin  int // minimum plies
-	DepthMax  int // maximum plies
-	ThinkMs   int // target wall-time budget (ms)
-	NoiseCP   int // centipawn noise added before root selection (0 = deterministic)
-	Quiesce   bool // enable quiescence search
-	TTSizeMB  int // transposition table size in MB (0 = default)
+	DepthMin int  // minimum plies
+	DepthMax int  // maximum plies
+	ThinkMs  int  // target wall-time budget (ms)
+	NoiseCP  int  // centipawn noise added before root selection (0 = deterministic)
+	Quiesce  bool // enable quiescence search
+	TTSizeMB int  // transposition table size in MB (0 = default)
 }
 
 // Searcher is a pure Negamax searcher. It is safe to reuse across searches;
 // the transposition table persists.
 type Searcher struct {
-	weights EvalWeights
-	book    OpeningBook
-	cfg     Config
-	tt      *TT
-	zob     *chess.Zobrist
-	history [64][64]int32      // history heuristic for move ordering
-	killer  [2][64]chess.Move // killer moves per ply
-	now     func() time.Time
-	mu      sync.Mutex // protects mutable search state (nodes, tt)
-	nodes   uint64
-	start   time.Time
+	weights  EvalWeights
+	book     OpeningBook
+	cfg      Config
+	tt       *TT
+	zob      *chess.Zobrist
+	history  [64][64]int32     // history heuristic for move ordering
+	killer   [2][64]chess.Move // killer moves per ply
+	now      func() time.Time
+	mu       sync.Mutex // protects mutable search state (nodes, tt)
+	nodes    uint64
+	start    time.Time
 	deadline time.Time
 }
 
@@ -535,7 +535,7 @@ func (s *Searcher) passedPawn(pos *chess.Board, sq chess.Square, color chess.Col
 // orderMoves orders legal moves for better alpha-beta cutoffs.
 func (s *Searcher) orderMoves(pos *chess.Board, legal []chess.Move, ply int, ttMove *chess.Move) []chess.Move {
 	type moveScore struct {
-		mv   chess.Move
+		mv    chess.Move
 		score int
 	}
 	items := make([]moveScore, 0, len(legal))
@@ -612,6 +612,6 @@ func abs(x int) int {
 }
 
 const (
-	infinity   = 1_000_000
-	mateScore  = 900_000
+	infinity  = 1_000_000
+	mateScore = 900_000
 )

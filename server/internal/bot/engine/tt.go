@@ -11,11 +11,11 @@ import (
 
 // ttEntry is a cached search result for a position at a given depth.
 type ttEntry struct {
-	hash   uint64
-	depth  int
-	score  int
-	flag   int // 1=upper, 2=lower, 3=exact
-	move   chess.Move // best move (not strictly used here)
+	hash  uint64
+	depth int
+	score int
+	flag  int        // 1=upper, 2=lower, 3=exact
+	move  chess.Move // best move (not strictly used here)
 }
 
 // TT is a fixed-size, hash-replacement transposition table.

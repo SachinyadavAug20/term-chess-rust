@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/termchess/chess/server/internal/protocol"
 )
 
 type captureColleague struct {
@@ -22,6 +24,10 @@ func (c *captureColleague) ReceiveMessage(from UserID, text string) {
 		from UserID
 		text string
 	}{from, text})
+}
+
+func (c *captureColleague) ReceiveBoardState(bs protocol.BoardStateSync) {
+	_ = bs
 }
 
 func (c *captureColleague) received() []struct {

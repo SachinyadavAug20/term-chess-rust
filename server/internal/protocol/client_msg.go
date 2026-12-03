@@ -21,9 +21,9 @@ type User struct {
 	Losses      int    `json:"losses"`
 	Draws       int    `json:"draws"`
 	// Additive v1 bot fields.
-	IsBot     bool   `json:"is_bot,omitempty"`
-	LegendID  string `json:"legend_id,omitempty"`
-	StyleTag  string `json:"style_tag,omitempty"`
+	IsBot    bool   `json:"is_bot,omitempty"`
+	LegendID string `json:"legend_id,omitempty"`
+	StyleTag string `json:"style_tag,omitempty"`
 }
 
 // ClientMsg is a decoded, type-dispatched client message.
@@ -42,9 +42,9 @@ type Auth struct {
 }
 
 type QueueJoin struct {
-	TimeControl     TimeControl `json:"time_control"`
-	Rated           *bool       `json:"rated,omitempty"`
-	AllowBotFallback *bool      `json:"allow_bot_fallback,omitempty"`
+	TimeControl      TimeControl `json:"time_control"`
+	Rated            *bool       `json:"rated,omitempty"`
+	AllowBotFallback *bool       `json:"allow_bot_fallback,omitempty"`
 }
 
 type CreateFriendRoom struct {
