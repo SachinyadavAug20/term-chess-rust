@@ -345,6 +345,7 @@ pub enum ServerEvent {
     DrawOffer(DrawOffer),
     ServerNotice(ServerNotice),
     Pong(Pong),
+    AuthOk(AuthOk),
     Unknown { kind: String, payload: Value },
 }
 
@@ -497,6 +498,13 @@ pub struct Pong {
     pub echo_ts: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AuthOk {
+    pub user: User,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
 impl ServerEvent {
     pub fn decode(envelope: &Envelope) -> Result<Self, ProtocolError> {
         if envelope.v != VERSION {
@@ -565,6 +573,11 @@ impl ServerEvent {
                 envelope.id.as_deref(),
             )?),
             "pong" => ServerEvent::Pong(decode_payload(
+                &payload,
+                &envelope.kind,
+                envelope.id.as_deref(),
+            )?),
+            "auth_ok" => ServerEvent::AuthOk(decode_payload(
                 &payload,
                 &envelope.kind,
                 envelope.id.as_deref(),

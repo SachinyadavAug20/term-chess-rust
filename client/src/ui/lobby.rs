@@ -59,19 +59,21 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     ];
     Paragraph::new(header).render(chunks[0], buf);
 
-    // Menu rows.
+    // Menu rows — each item is its own Line inside ONE Paragraph so they
+    // never overlap.
     if lobby.legend_picker_open {
         // Legend picker: list champions with j/k selection, h/l colour, Enter start.
+        let mut lines: Vec<Line> = Vec::with_capacity(crate::model::LEGENDS.len());
         for (i, (_id, name, tag)) in crate::model::LEGENDS.iter().enumerate() {
             let selected = lobby.legend_idx == i;
             let prefix = if selected { "▸ " } else { "  " };
             let body = format!("{} {}  {}", prefix, name, tag);
-            Paragraph::new(Line::from(Span::styled(
+            lines.push(Line::from(Span::styled(
                 body,
                 theme.style(if selected { Role::Highlight } else { Role::Fg }),
-            )))
-            .render(chunks[1], buf);
+            )));
         }
+        Paragraph::new(lines).render(chunks[1], buf);
         let hint = Line::from(Span::styled(
             " j/k pick · h/l colour · Enter start · Esc close",
             theme.style(Role::Muted),
@@ -81,14 +83,16 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
         let tc = lobby.time_control();
         let mins = tc.initial_ms / 60_000;
         let inc = tc.increment_ms / 1000;
+        let mut lines: Vec<Line> = Vec::with_capacity(LOBBY_ROWS.len());
         for (i, row) in LOBBY_ROWS.iter().enumerate() {
             let selected = lobby.selected == i;
             let prefix = if selected { "▸ " } else { "  " };
             let body = match i {
                 0 => {
                     let mut s = format!(
-                        "{} {mins}m+{inc}s  rated: {}",
+                        "{} {} {mins}m+{inc}s  rated: {}",
                         prefix,
+                        row,
                         if lobby.rated { "on" } else { "off" }
                     );
                     if lobby.queued {
@@ -121,12 +125,12 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
                 3 => format!("{} {}", prefix, row),
                 _ => row.to_string(),
             };
-            Paragraph::new(Line::from(Span::styled(
+            lines.push(Line::from(Span::styled(
                 body,
                 theme.style(if selected { Role::Highlight } else { Role::Fg }),
-            )))
-            .render(chunks[1], buf);
+            )));
         }
+        Paragraph::new(lines).render(chunks[1], buf);
     }
 
     // Bottom: disconnected banner + join hint.
@@ -167,4 +171,128 @@ fn render_confirm(buf: &mut Buffer, area: Rect, theme: &Theme, title: &str, hint
         Line::from(""),
     ];
     Paragraph::new(text).render(inner, buf);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ColorChoice, Config};
+    use crate::model::{Model, Screen};
+    use crate::ui::theme::Theme;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    fn test_model() -> Model {
+        let mut model = Model::new(Config {
+            server_url: "ws://127.0.0.1:8080/ws".into(),
+            username: "alice".into(),
+            url_source: crate::config::UrlSource::Default,
+            ascii: false,
+            color: ColorChoice::Never,
+            version: "0.1.0".into(),
+            manual_connect: false,
+        });
+        model.screen = Screen::Lobby;
+        model.lobby.rating = 1200;
+        model.user = Some(crate::protocol::User {
+            user_id: "u1".into(),
+            username: "alice".into(),
+            rating: 1200,
+            games_played: 10,
+            wins: 5,
+            losses: 3,
+            draws: 2,
+            is_bot: false,
+            legend_id: String::new(),
+            style_tag: String::new(),
+        });
+        model
+    }
+
+    #[test]
+    fn lobby_menu_items_on_distinct_rows() {
+        let model = test_model();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let theme = Theme::mono();
+        render(&mut buf, area, &model, &theme, 0);
+
+        // Find the row (y) of each menu item by reconstructing line text.
+        let line_at = |y: u16| -> String {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect()
+        };
+        let row_of = |label: &str| -> Option<u16> {
+            (0..area.height).find(|&y| line_at(y).contains(label))
+        };
+
+        let qm = row_of("Quick Match");
+        let create = row_of("Create Friend Room");
+        let join = row_of("Join Friend Room");
+        let legend = row_of("Play vs Legend");
+
+        assert!(qm.is_some(), "Quick Match not found in buffer");
+        assert!(create.is_some(), "Create Friend Room not found in buffer");
+        assert!(join.is_some(), "Join Friend Room not found in buffer");
+        assert!(legend.is_some(), "Play vs Legend not found in buffer");
+
+        // LOBBY_ROWS order: Quick Match, Create Friend Room, Join Friend Room,
+        // Play vs Legend. They must render on strictly increasing rows.
+        let rows = [qm.unwrap(), create.unwrap(), join.unwrap(), legend.unwrap()];
+        for w in rows.windows(2) {
+            assert!(
+                w[0] < w[1],
+                "menu items overlap: row {} vs row {}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+
+    #[test]
+    fn lobby_buffer_has_no_garbled_overlap() {
+        let model = test_model();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let theme = Theme::mono();
+        render(&mut buf, area, &model, &theme, 0);
+
+        let buf_clone = buf.clone();
+        let full: String = (0..area.height)
+            .flat_map(|y| {
+                let bc = buf_clone.clone();
+                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
+            })
+            .collect();
+        assert!(
+            !full.contains("Legendomom"),
+            "buffer contains garbled overlap text: {full}"
+        );
+    }
+
+    #[test]
+    fn lobby_header_shows_authenticated_user() {
+        let model = test_model();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let theme = Theme::mono();
+        render(&mut buf, area, &model, &theme, 0);
+
+        let buf_clone = buf.clone();
+        let full: String = (0..area.height)
+            .flat_map(|y| {
+                let bc = buf_clone.clone();
+                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
+            })
+            .collect();
+        assert!(
+            full.contains("alice"),
+            "header should show username 'alice', got: {full}"
+        );
+        assert!(
+            full.contains("1200"),
+            "header should show rating '1200', got: {full}"
+        );
+    }
 }

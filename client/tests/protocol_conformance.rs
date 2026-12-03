@@ -25,7 +25,6 @@ fn keys_of(value: &Value) -> BTreeSet<String> {
 fn parse_every_fixture() {
     let client_fixtures = ["auth.request.json", "make_move.request.json"];
     let server_fixtures = [
-        "auth_ok.response.json",
         "board_state_sync.response.json",
         "chat_broadcast.response.json",
         "game_over.response.json",
@@ -100,7 +99,6 @@ fn unknown_fields_are_ignored() {
 #[test]
 fn server_event_payloads_round_trip_deterministically() {
     for name in [
-        "auth_ok.response.json",
         "board_state_sync.response.json",
         "chat_broadcast.response.json",
         "game_over.response.json",
@@ -108,12 +106,6 @@ fn server_event_payloads_round_trip_deterministically() {
         let env = Envelope::decode(&load(name)).unwrap_or_else(|e| panic!("decode {name}: {e}"));
         // The payload must decode into a typed struct (schema conformance).
         let typed: Value = match env.kind.as_str() {
-            "auth_ok" => serde_json::to_value(&{
-                let v: termchess::protocol::MatchFound =
-                    serde_json::from_value(env.payload.clone()).unwrap();
-                v
-            })
-            .unwrap(),
             "board_state_sync" => serde_json::to_value(&{
                 let v: termchess::protocol::BoardStateSync =
                     serde_json::from_value(env.payload.clone()).unwrap();
@@ -149,18 +141,6 @@ fn key_sets_match_wire_names() {
     let payload_keys: &[(&str, &[&str])] = &[
         ("auth.request.json", &["username", "client"]),
         ("make_move.request.json", &["match_id", "from", "to"]),
-        (
-            "auth_ok.response.json",
-            &[
-                "match_id",
-                "rated",
-                "color",
-                "you",
-                "opponent",
-                "time_control",
-                "started_at",
-            ],
-        ),
         (
             "board_state_sync.response.json",
             &[

@@ -1146,6 +1146,15 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             None
         }
         Pong(_) => None,
+        AuthOk(auth_ok) => {
+            model.user = Some(auth_ok.user.clone());
+            model.lobby.rating = auth_ok.user.rating;
+            model.lobby.wins = auth_ok.user.wins;
+            model.lobby.losses = auth_ok.user.losses;
+            model.lobby.draws = auth_ok.user.draws;
+            model.lobby.disconnected = false;
+            None
+        }
         Unknown { kind, .. } => {
             model.error = Some(format!("unknown server event: {kind}"));
             model.error_at = Some(Instant::now());
@@ -1178,8 +1187,9 @@ pub mod util {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::Cmd;
     use crate::config::{ColorChoice, Config, UrlSource};
-    use crate::protocol::User;
+    use crate::protocol::{Auth, ClientMsg, User};
 
     fn base_model() -> Model {
         Model::new(Config {
@@ -1333,5 +1343,58 @@ mod tests {
         assert!(model.board.orientation_white_bottom);
         let _ = update(&mut model, Msg::Board(BoardMsg::Flip));
         assert!(!model.board.orientation_white_bottom);
+    }
+
+    #[test]
+    fn connected_on_lobby_sends_auth_with_username() {
+        let mut model = base_model();
+        // Override username to simulate --username alice.
+        model.config.username = "alice".into();
+        model.screen = Screen::Lobby;
+        model.conn = crate::model::ConnState::Connecting;
+
+        let cmd = update(&mut model, Msg::Connected { user: None });
+
+        match cmd {
+            Some(Cmd::Send(ClientMsg::Auth(Auth { username, .. }))) => {
+                assert_eq!(username, "alice");
+            }
+            other => panic!("expected Cmd::Send(Auth), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn auth_ok_updates_model_user() {
+        let mut model = base_model();
+        model.screen = Screen::Lobby;
+        model.conn = crate::model::ConnState::Connected;
+        assert!(model.user.is_none());
+        assert_eq!(model.lobby.rating, 0);
+
+        let _ = update(
+            &mut model,
+            Msg::ServerEvent(crate::protocol::ServerEvent::AuthOk(
+                crate::protocol::AuthOk {
+                    user: User {
+                        user_id: "u1".into(),
+                        username: "alice".into(),
+                        rating: 1200,
+                        games_played: 10,
+                        wins: 5,
+                        losses: 3,
+                        draws: 2,
+                        is_bot: false,
+                        legend_id: String::new(),
+                        style_tag: String::new(),
+                    },
+                    token: None,
+                },
+            )),
+        );
+
+        assert!(model.user.is_some());
+        assert_eq!(model.user.as_ref().unwrap().username, "alice");
+        assert_eq!(model.lobby.rating, 1200);
+        assert_eq!(model.lobby.wld(), "5W 3L 2D");
     }
 }
