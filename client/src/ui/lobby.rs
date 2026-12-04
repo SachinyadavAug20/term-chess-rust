@@ -223,9 +223,8 @@ mod tests {
                 .map(|x| buf[(x, y)].symbol().to_string())
                 .collect()
         };
-        let row_of = |label: &str| -> Option<u16> {
-            (0..area.height).find(|&y| line_at(y).contains(label))
-        };
+        let row_of =
+            |label: &str| -> Option<u16> { (0..area.height).find(|&y| line_at(y).contains(label)) };
 
         let qm = row_of("Quick Match");
         let create = row_of("Create Friend Room");
