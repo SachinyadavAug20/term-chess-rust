@@ -203,6 +203,36 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         let selected = model.lobby.selected;
         let queued = model.lobby.queued;
         let join_input = model.lobby.join_input;
+
+        // Join-code text input takes absolute priority over shortcuts so that
+        // typing any alphanumeric character never triggers a lobby shortcut.
+        if join_input {
+            match e.code {
+                KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
+                    if model.lobby.join_code.len() < 6 {
+                        model.lobby.join_code.push(c.to_ascii_uppercase());
+                    }
+                    return None;
+                }
+                KeyCode::Backspace => {
+                    model.lobby.join_code.pop();
+                    return None;
+                }
+                KeyCode::Enter => {
+                    let code = model.lobby.join_code.clone();
+                    return Some(Cmd::Send(crate::protocol::ClientMsg::JoinFriendRoom(
+                        crate::protocol::JoinFriendRoom { code },
+                    )));
+                }
+                KeyCode::Esc => {
+                    model.lobby.join_input = false;
+                    model.mode = Mode::Normal;
+                    return None;
+                }
+                _ => return None,
+            }
+        }
+
         // Legend picker takes priority when open.
         if legend_picker_open {
             match e.code {
@@ -303,18 +333,20 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             _ => {}
         }
     }
-    // Text input while in join-code mode.
+    // Text input while in join-code mode (fallback for non-key events).
     if model.lobby.join_input {
         if let Event::Key(e) = event {
             if e.kind == KeyEventKind::Press && e.modifiers.is_empty() {
                 if let KeyCode::Char(c) = e.code {
-                    model.lobby.join_code.push(c);
+                    if c.is_ascii_alphanumeric() && model.lobby.join_code.len() < 6 {
+                        model.lobby.join_code.push(c.to_ascii_uppercase());
+                    }
                     return None;
                 }
-            }
-            if let KeyCode::Backspace = e.code {
-                model.lobby.join_code.pop();
-                return None;
+                if let KeyCode::Backspace = e.code {
+                    model.lobby.join_code.pop();
+                    return None;
+                }
             }
         }
     }
@@ -1413,6 +1445,53 @@ mod tests {
         let _ = update(&mut model, Msg::Input(event));
         assert!(model.lobby.join_input);
         assert_eq!(model.mode, Mode::Insert);
+    }
+
+    #[test]
+    fn lobby_join_code_accepts_alphanumeric_and_submits() {
+        use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+
+        let mut model = base_model();
+        model.screen = Screen::Lobby;
+        model.conn = crate::model::ConnState::Connected;
+        model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
+
+        // Open join-code input mode.
+        let open = crossterm::event::Event::Key(crossterm::event::KeyEvent {
+            code: KeyCode::Enter,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: crossterm::event::KeyEventState::NONE,
+        });
+        let _ = update(&mut model, Msg::Input(open));
+        assert!(model.lobby.join_input);
+
+        // Type "328g7m" — should be uppercased and capped at 6 chars.
+        for c in "328g7m".chars() {
+            let ev = crossterm::event::Event::Key(crossterm::event::KeyEvent {
+                code: KeyCode::Char(c),
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: crossterm::event::KeyEventState::NONE,
+            });
+            let _ = update(&mut model, Msg::Input(ev));
+        }
+        assert_eq!(model.lobby.join_code, "328G7M");
+
+        // Enter submits the join command.
+        let submit = crossterm::event::Event::Key(crossterm::event::KeyEvent {
+            code: KeyCode::Enter,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: crossterm::event::KeyEventState::NONE,
+        });
+        let cmd = update(&mut model, Msg::Input(submit));
+        match cmd {
+            Some(crate::command::Cmd::Send(crate::protocol::ClientMsg::JoinFriendRoom(
+                crate::protocol::JoinFriendRoom { code },
+            ))) => assert_eq!(code, "328G7M"),
+            other => panic!("expected JoinFriendRoom command, got {other:?}"),
+        }
     }
 
     #[test]
