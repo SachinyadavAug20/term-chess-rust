@@ -39,7 +39,7 @@ impl Outbound {
             v: crate::protocol::VERSION,
             id: Some(id),
             kind: msg.kind().to_string(),
-            payload: serde_json::to_value(&msg)?,
+            payload: msg.payload_value()?,
             ts: None,
         };
         Ok(Self { envelope })
@@ -66,6 +66,29 @@ impl ClientMsg {
             ClientMsg::CreateBotMatch(_) => "create_bot_match".to_string(),
             ClientMsg::Ping(_) => "ping".to_string(),
             ClientMsg::Unknown { kind, .. } => kind.clone(),
+        }
+    }
+
+    /// Serialize only the inner variant payload as a flat JSON `Value`, matching
+    /// the wire format the Go server expects (no external enum tag).
+    pub fn payload_value(&self) -> Result<serde_json::Value, serde_json::Error> {
+        match self {
+            ClientMsg::Auth(m) => serde_json::to_value(m),
+            ClientMsg::QueueJoin(m) => serde_json::to_value(m),
+            ClientMsg::CreateFriendRoom(m) => serde_json::to_value(m),
+            ClientMsg::JoinFriendRoom(m) => serde_json::to_value(m),
+            ClientMsg::MakeMove(m) => serde_json::to_value(m),
+            ClientMsg::SendChat(m) => serde_json::to_value(m),
+            ClientMsg::Resign(m) => serde_json::to_value(m),
+            ClientMsg::QueueLeave(m) => serde_json::to_value(m),
+            ClientMsg::ResumeMatch(m) => serde_json::to_value(m),
+            ClientMsg::RequestDraw(m) => serde_json::to_value(m),
+            ClientMsg::AcceptDraw(m) => serde_json::to_value(m),
+            ClientMsg::DeclineDraw(m) => serde_json::to_value(m),
+            ClientMsg::Spectate(m) => serde_json::to_value(m),
+            ClientMsg::CreateBotMatch(m) => serde_json::to_value(m),
+            ClientMsg::Ping(m) => serde_json::to_value(m),
+            ClientMsg::Unknown { kind: _, payload } => Ok(payload.clone()),
         }
     }
 }

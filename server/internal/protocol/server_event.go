@@ -143,6 +143,11 @@ type Pong struct {
 	EchoTS int64 `json:"echo_ts"`
 }
 
+type AuthOk struct {
+	User  User   `json:"user"`
+	Token string `json:"token,omitempty"`
+}
+
 // DecodeServerEvent parses a server frame, validates the protocol version, dispatches on
 // the type discriminator, and decodes the payload into the matching Go struct.
 func DecodeServerEvent(data []byte) (*ServerEvent, error) {
@@ -156,7 +161,7 @@ func DecodeServerEvent(data []byte) (*ServerEvent, error) {
 	ev := &ServerEvent{Envelope: env}
 	switch env.Type {
 	case "auth_ok":
-		var p MatchFound
+		var p AuthOk
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("auth_ok payload: %s", err), MsgID: env.ID}
 		}

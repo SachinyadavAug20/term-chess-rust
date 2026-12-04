@@ -101,9 +101,9 @@ func (c *E2EClient) auth(username string) {
 	if ev.Envelope.Type != "auth_ok" {
 		c.t.Fatalf("expected auth_ok, got %s: %+v", ev.Envelope.Type, ev)
 	}
-	// auth_ok is decoded into MatchFound; You.UserID is the server-assigned id.
-	if p, ok := ev.Payload.(protocol.MatchFound); ok && p.You.UserID != "" {
-		c.userID = p.You.UserID
+	// auth_ok payload is AuthOk; User.UserID is the server-assigned id.
+	if p, ok := ev.Payload.(protocol.AuthOk); ok && p.User.UserID != "" {
+		c.userID = p.User.UserID
 	} else {
 		c.userID = username
 	}

@@ -349,7 +349,9 @@ impl WsClient {
 
         let _ = inbound_tx.send(Inbound::Connected);
 
-        // Send auth once connected.
+        // Send auth once connected — always, whether or not a persisted token
+        // exists. When no token is available we authenticate with the configured
+        // username so the session is authenticated before the user acts.
         if let Some(token) = load_token() {
             let auth = crate::protocol::ClientMsg::Auth(crate::protocol::Auth {
                 username: String::new(),

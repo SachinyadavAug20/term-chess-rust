@@ -244,8 +244,12 @@ func (s *session) sendError(code protocol.ErrCode, message, id string) error {
 }
 
 func (s *session) sendAuthOK(userID match.UserID, token string, id string) error {
-	return s.sendEvent("auth_ok", protocol.MatchFound{
-		You: protocol.User{UserID: string(userID)},
+	return s.sendEvent("auth_ok", protocol.AuthOk{
+		User: protocol.User{
+			UserID:   string(userID),
+			Username: s.username,
+		},
+		Token: token,
 	}, id)
 }
 
