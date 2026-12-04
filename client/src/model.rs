@@ -243,6 +243,7 @@ pub struct BoardModel {
     pub captured_black: Vec<PieceKind>,
     pub history_ply: i32,
     pub my_color: Option<Color>,
+    pub side_to_move: Color,
     pub reconnect_retry_in_ms: Option<u64>,
     // Opponent info when playing a bot, for the [BOT · Name] badge.
     pub opponent_is_bot: bool,
@@ -281,6 +282,7 @@ impl BoardModel {
             captured_black: Vec::new(),
             history_ply: 0,
             my_color: None,
+            side_to_move: Color::White,
             reconnect_retry_in_ms: None,
             opponent_is_bot: false,
             opponent_name: String::new(),

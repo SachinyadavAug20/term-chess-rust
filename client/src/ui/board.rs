@@ -1,19 +1,25 @@
-//! Board widget: renders an 8x8 chess board with orientation, highlights,
-//! glyph sets, and cursor. Render-only: never mutates `Model`.
+//! Board widget: high-contrast chessboard with coordinates, legal-move dots,
+//! check highlight, last-move tint.
+//! Render-only: never mutates `Model`.
 
-use crate::chess::board::{Color, Piece, PieceKind, Square};
+use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
 use crate::model::Model;
-use crate::ui::theme::{Role, Theme};
-use crate::ui::widgets::{frame, GlyphSet};
+use crate::ui::theme::{
+    Role, Theme, BOARD_CHECK, BOARD_CURSOR, BOARD_DARK, BOARD_LAST_MOVE_DARK,
+    BOARD_LAST_MOVE_LIGHT, BOARD_LEGAL_CAPTURE, BOARD_LEGAL_EMPTY, BOARD_LIGHT, BOARD_SELECTED,
+};
+use crate::ui::widgets::GlyphSet;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::prelude::Stylize;
+use ratatui::style::Color as RtColor;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
 const BOARD_SIZE: u8 = 8;
+const CELL_W: u16 = 3;
+const CELL_H: u16 = 2;
 
-/// The board widget renders an 8x8 grid with pieces and highlights.
+/// The board widget renders an 8x8 grid with pieces, coordinates, and highlights.
 pub struct BoardWidget;
 
 impl BoardWidget {
@@ -27,106 +33,216 @@ impl BoardWidget {
         let last_move_from = model.board.last_move_from;
         let last_move_to = model.board.last_move_to;
         let in_check = model.board.in_check;
-        let pending = model.board.pending_move.as_ref();
 
-        let inner = if model.board.opponent_is_bot {
-            frame(
-                buf,
-                area,
-                Some(&format!(" [BOT · {}]", model.board.opponent_name)),
-                theme.style(Role::Accent),
-            )
+        let title = if model.board.opponent_is_bot {
+            format!(" [BOT · {}]", model.board.opponent_name)
         } else {
-            frame(buf, area, Some("board"), theme.style(Role::Accent))
+            " board ".to_string()
         };
-        let cell_w = inner.width / BOARD_SIZE as u16;
-        let cell_h = inner.height / BOARD_SIZE as u16;
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(theme.style(Role::Border))
+            .title(Span::styled(title, theme.style(Role::Accent)))
+            .title_style(theme.style(Role::Accent));
+        let inner_area = block.inner(area);
+        block.render(area, buf);
 
+        let board_w = BOARD_SIZE as u16 * CELL_W;
+        let board_h = BOARD_SIZE as u16 * CELL_H;
+        let board_x = inner_area.left() + (inner_area.width.saturating_sub(board_w + 4)) / 2;
+        let board_y = inner_area.top() + (inner_area.height.saturating_sub(board_h + 2)) / 2;
+
+        // Top file coordinates.
+        let mut top = String::from("   ");
+        for file in 0..8u8 {
+            let display_file = if flipped { 7 - file } else { file };
+            top.push_str(&format!(" {} ", (b'a' + display_file) as char));
+        }
+        let top_rect = Rect {
+            x: board_x + 2,
+            y: board_y.saturating_sub(1),
+            width: board_w,
+            height: 1,
+        };
+        Paragraph::new(Line::from(Span::styled(top, theme.style(Role::Muted))))
+            .render(top_rect, buf);
+
+        // Render each rank.
         for rank in 0..8u8 {
+            let display_rank = if flipped { rank } else { 7 - rank };
+            let rank_label = (b'1' + display_rank) as char;
+
+            // Left rank coordinate.
+            let left_rect = Rect {
+                x: board_x.saturating_sub(2),
+                y: board_y + (rank as u16) * CELL_H,
+                width: 2,
+                height: 1,
+            };
+            Paragraph::new(Line::from(Span::styled(
+                format!("{rank_label} "),
+                theme.style(Role::Muted),
+            )))
+            .render(left_rect, buf);
+
             for file in 0..8u8 {
-                let sq_idx = if flipped {
-                    ((7 - rank) * 8 + (7 - file)) as usize
-                } else {
-                    (rank * 8 + file) as usize
-                };
+                let display_file = if flipped { 7 - file } else { file };
+                let sq_idx = (display_rank * 8 + display_file) as usize;
                 let square = Square(sq_idx as u8);
 
-                let x = inner.left() + (file as u16) * cell_w;
-                let y = inner.top() + (rank as u16) * cell_h;
-                let cell_rect = Rect {
-                    x,
-                    y,
-                    width: cell_w,
-                    height: cell_h,
-                };
+                let x = board_x + (file as u16) * CELL_W;
+                let y = board_y + (rank as u16) * CELL_H;
 
-                let is_light = (rank + file) % 2 == 0;
-                let mut style = if is_light {
-                    theme.style(Role::Bg)
-                } else {
-                    theme.style(Role::Muted)
-                };
+                let is_light = (display_rank + display_file) % 2 == 0;
+                let base_color = if is_light { BOARD_LIGHT } else { BOARD_DARK };
+                let mut bg = RtColor::Rgb(base_color.0, base_color.1, base_color.2);
 
-                if Some(square) == Some(cursor) {
-                    style = style.reversed();
-                }
-                if let Some(sel) = selection {
-                    if sel == square {
-                        style = theme.style(Role::Highlight);
-                    }
-                }
-                if legal_targets.contains(&square) {
-                    style = theme.style(Role::Success);
-                }
+                // Last move tint.
                 if let Some(from) = last_move_from {
                     if from == square {
-                        style = theme.style(Role::Warn);
+                        let lm_color = if is_light {
+                            BOARD_LAST_MOVE_LIGHT
+                        } else {
+                            BOARD_LAST_MOVE_DARK
+                        };
+                        bg = RtColor::Rgb(lm_color.0, lm_color.1, lm_color.2);
                     }
                 }
                 if let Some(to) = last_move_to {
                     if to == square {
-                        style = theme.style(Role::Warn);
+                        let lm_color = if is_light {
+                            BOARD_LAST_MOVE_LIGHT
+                        } else {
+                            BOARD_LAST_MOVE_DARK
+                        };
+                        bg = RtColor::Rgb(lm_color.0, lm_color.1, lm_color.2);
                     }
                 }
+
+                // Check highlight.
                 if in_check {
                     if let Some(king_sq) = find_king_square(model, square) {
                         if king_sq == square {
-                            style = theme.style(Role::Error);
+                            bg = RtColor::Rgb(BOARD_CHECK.0, BOARD_CHECK.1, BOARD_CHECK.2);
                         }
                     }
                 }
-                if let Some(pm) = pending {
-                    if pm.from == square || pm.to == square {
-                        style = theme.style(Role::Warn);
+
+                // Selection highlight.
+                if let Some(sel) = selection {
+                    if sel == square {
+                        bg = RtColor::Rgb(BOARD_SELECTED.0, BOARD_SELECTED.1, BOARD_SELECTED.2);
                     }
                 }
 
-                let bg_line = Line::from(Span::styled(" ".repeat(cell_w as usize), style));
-                bg_line.render(cell_rect, buf);
+                // Cursor highlight.
+                if Some(square) == Some(cursor) {
+                    bg = RtColor::Rgb(BOARD_CURSOR.0, BOARD_CURSOR.1, BOARD_CURSOR.2);
+                }
 
-                if let Some(piece) = board_piece_at(model, square) {
-                    let piece_str = piece_unicode(piece, glyphs == GlyphSet::Unicode);
-                    let x_offset = (cell_w.saturating_sub(piece_str.len() as u16)) / 2;
-                    let y_offset = cell_h / 2;
-                    let piece_rect = Rect {
-                        x: cell_rect.left() + x_offset,
-                        y: cell_rect.top() + y_offset,
-                        width: cell_w,
+                // Fill cell background.
+                let bg_style = theme.style(Role::Bg).bg(bg);
+                for dy in 0..CELL_H {
+                    let row_rect = Rect {
+                        x,
+                        y: y + dy,
+                        width: CELL_W,
                         height: 1,
                     };
-                    Paragraph::new(Span::styled(piece_str, theme.style(Role::Fg)))
-                        .render(piece_rect, buf);
+                    Line::from(Span::styled(" ".repeat(CELL_W as usize), bg_style))
+                        .render(row_rect, buf);
+                }
+
+                // Render piece.
+                if let Some(piece) = board_piece_at(model, square) {
+                    let piece_str = piece_unicode(piece, glyphs == GlyphSet::Unicode);
+                    let px = x + 1;
+                    let py = y;
+                    let piece_rect = Rect {
+                        x: px,
+                        y: py,
+                        width: 1,
+                        height: 1,
+                    };
+                    let piece_color = if piece.color == ChessColor::White {
+                        RtColor::Rgb(0xFF, 0xFF, 0xFF)
+                    } else {
+                        RtColor::Rgb(0x11, 0x11, 0x11)
+                    };
+                    Paragraph::new(Span::styled(
+                        piece_str,
+                        theme.style(Role::Fg).fg(piece_color).bg(bg),
+                    ))
+                    .render(piece_rect, buf);
+                }
+
+                // Render legal move target dot.
+                if legal_targets.contains(&square) {
+                    let has_piece = board_piece_at(model, square).is_some();
+                    let dot_color = if has_piece {
+                        RtColor::Rgb(
+                            BOARD_LEGAL_CAPTURE.0,
+                            BOARD_LEGAL_CAPTURE.1,
+                            BOARD_LEGAL_CAPTURE.2,
+                        )
+                    } else {
+                        RtColor::Rgb(
+                            BOARD_LEGAL_EMPTY.0,
+                            BOARD_LEGAL_EMPTY.1,
+                            BOARD_LEGAL_EMPTY.2,
+                        )
+                    };
+                    let dot = if has_piece { "⬤" } else { "●" };
+                    let dot_rect = Rect {
+                        x: x + 1,
+                        y: y + 1,
+                        width: 1,
+                        height: 1,
+                    };
+                    Paragraph::new(Span::styled(
+                        dot,
+                        theme.style(Role::Fg).fg(dot_color).bg(bg),
+                    ))
+                    .render(dot_rect, buf);
                 }
             }
+
+            // Right rank coordinate.
+            let right_rect = Rect {
+                x: board_x + board_w,
+                y: board_y + (rank as u16) * CELL_H,
+                width: 2,
+                height: 1,
+            };
+            Paragraph::new(Line::from(Span::styled(
+                format!(" {rank_label}"),
+                theme.style(Role::Muted),
+            )))
+            .render(right_rect, buf);
         }
 
-        // Thinking indicator while the bot is considering its move.
+        // Bottom file coordinates.
+        let mut bottom = String::from("   ");
+        for file in 0..8u8 {
+            let display_file = if flipped { 7 - file } else { file };
+            bottom.push_str(&format!(" {} ", (b'a' + display_file) as char));
+        }
+        let bottom_rect = Rect {
+            x: board_x + 2,
+            y: board_y + board_h,
+            width: board_w,
+            height: 1,
+        };
+        Paragraph::new(Line::from(Span::styled(bottom, theme.style(Role::Muted))))
+            .render(bottom_rect, buf);
+
+        // Thinking indicator.
         if model.board.bot_thinking && model.board.opponent_is_bot {
             let think_txt = format!(" {} is thinking...", model.board.opponent_name);
             let think_rect = Rect {
-                x: inner.left(),
-                y: inner.bottom(),
-                width: inner.width,
+                x: board_x,
+                y: board_y + board_h + 1,
+                width: inner_area.width,
                 height: 1,
             };
             Paragraph::new(Line::from(Span::styled(
@@ -134,6 +250,42 @@ impl BoardWidget {
                 theme.style(Role::Accent),
             )))
             .render(think_rect, buf);
+        }
+
+        // Turn indicator.
+        let turn_txt = if model.board.my_color == Some(model.board.side_to_move) {
+            " Your turn "
+        } else {
+            " Opponent's turn "
+        };
+        let turn_role = if model.board.my_color == Some(model.board.side_to_move) {
+            Role::Success
+        } else {
+            Role::Muted
+        };
+        let turn_rect = Rect {
+            x: board_x,
+            y: board_y + board_h + 2,
+            width: inner_area.width,
+            height: 1,
+        };
+        Paragraph::new(Line::from(Span::styled(turn_txt, theme.style(turn_role))))
+            .render(turn_rect, buf);
+
+        // Promotion picker hint.
+        if model.board.promotion_overlay {
+            let promo_txt = " [Q] Queen   [R] Rook   [B] Bishop   [N] Knight ";
+            let promo_rect = Rect {
+                x: board_x,
+                y: board_y + board_h + 3,
+                width: inner_area.width,
+                height: 1,
+            };
+            Paragraph::new(Line::from(Span::styled(
+                promo_txt,
+                theme.style(Role::Accent),
+            )))
+            .render(promo_rect, buf);
         }
     }
 }
@@ -144,7 +296,7 @@ fn board_piece_at(model: &Model, square: Square) -> Option<Piece> {
     board.piece_at(square)
 }
 
-/// Find the king square for the side to move (simplified: just check if this square has a king).
+/// Find a king on the given square (for check highlighting).
 fn find_king_square(model: &Model, square: Square) -> Option<Square> {
     let board = crate::chess::board::parse_fen(&model.board.fen).ok()?;
     if let Some(piece) = board.piece_at(square) {
@@ -158,18 +310,18 @@ fn find_king_square(model: &Model, square: Square) -> Option<Square> {
 fn piece_unicode(piece: Piece, unicode: bool) -> String {
     if unicode {
         match (piece.kind, piece.color) {
-            (PieceKind::King, Color::White) => "♔".to_string(),
-            (PieceKind::Queen, Color::White) => "♕".to_string(),
-            (PieceKind::Rook, Color::White) => "♖".to_string(),
-            (PieceKind::Bishop, Color::White) => "♗".to_string(),
-            (PieceKind::Knight, Color::White) => "♘".to_string(),
-            (PieceKind::Pawn, Color::White) => "♙".to_string(),
-            (PieceKind::King, Color::Black) => "♚".to_string(),
-            (PieceKind::Queen, Color::Black) => "♛".to_string(),
-            (PieceKind::Rook, Color::Black) => "♜".to_string(),
-            (PieceKind::Bishop, Color::Black) => "♝".to_string(),
-            (PieceKind::Knight, Color::Black) => "♞".to_string(),
-            (PieceKind::Pawn, Color::Black) => "♟".to_string(),
+            (PieceKind::King, ChessColor::White) => "♔".to_string(),
+            (PieceKind::Queen, ChessColor::White) => "♕".to_string(),
+            (PieceKind::Rook, ChessColor::White) => "♖".to_string(),
+            (PieceKind::Bishop, ChessColor::White) => "♗".to_string(),
+            (PieceKind::Knight, ChessColor::White) => "♘".to_string(),
+            (PieceKind::Pawn, ChessColor::White) => "♙".to_string(),
+            (PieceKind::King, ChessColor::Black) => "♚".to_string(),
+            (PieceKind::Queen, ChessColor::Black) => "♛".to_string(),
+            (PieceKind::Rook, ChessColor::Black) => "♜".to_string(),
+            (PieceKind::Bishop, ChessColor::Black) => "♝".to_string(),
+            (PieceKind::Knight, ChessColor::Black) => "♞".to_string(),
+            (PieceKind::Pawn, ChessColor::Black) => "♟".to_string(),
         }
     } else {
         piece.symbol().to_string()

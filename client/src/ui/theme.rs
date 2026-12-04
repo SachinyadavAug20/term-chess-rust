@@ -1,54 +1,83 @@
-//! Colour palette. Honours `NO_COLOR` / `TERMCHESS_COLOR` via
-//! `config::ColorChoice`. UI modules never mutate the model.
+//! Centralized 24-bit TrueColor theme palette.
+//! Respects `NO_COLOR` / `TERMCHESS_COLOR` via `config::ColorChoice`.
+//! Falls back to monochrome/default terminal colors when color is disabled.
 
 use crate::config::ColorChoice;
 use ratatui::style::{Color, Style};
 
-/// A theme maps semantic roles to `ratatui` styles.
+/// Semantic styling roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Bg,
+    Surface,
+    Border,
+    BorderFocus,
+    Fg,
+    Muted,
+    Accent,
+    Success,
+    Warn,
+    Error,
+    Highlight,
+    Cursor,
+}
+
+/// A theme maps semantic roles to TrueColor `ratatui` styles.
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub bg: Color,
+    pub surface: Color,
+    pub border: Color,
+    pub border_focus: Color,
     pub fg: Color,
+    pub muted: Color,
     pub accent: Color,
     pub success: Color,
     pub warn: Color,
     pub error: Color,
-    pub muted: Color,
     pub highlight: Color,
     pub cursor: Color,
 }
 
 impl Theme {
+    /// Monochrome fallback — respects NO_COLOR / disabled color.
     pub fn mono() -> Self {
         Self {
             bg: Color::Reset,
+            surface: Color::Reset,
+            border: Color::Reset,
+            border_focus: Color::Reset,
             fg: Color::White,
+            muted: Color::DarkGray,
             accent: Color::White,
             success: Color::White,
             warn: Color::White,
             error: Color::White,
-            muted: Color::DarkGray,
             highlight: Color::White,
             cursor: Color::White,
         }
     }
 
+    /// 24-bit TrueColor palette.
     pub fn color() -> Self {
         Self {
-            bg: Color::Reset,
-            fg: Color::White,
-            accent: Color::Cyan,
-            success: Color::Green,
-            warn: Color::Yellow,
-            error: Color::Red,
-            muted: Color::Gray,
-            highlight: Color::Magenta,
-            cursor: Color::Black,
+            bg: Color::Rgb(0x18, 0x18, 0x1B),           // deep charcoal canvas
+            surface: Color::Rgb(0x22, 0x22, 0x28),      // elevated panel surface
+            border: Color::Rgb(0x3F, 0x3F, 0x46),       // crisp muted border
+            border_focus: Color::Rgb(0xF5, 0x9E, 0x0B), // warm amber focus border
+            fg: Color::Rgb(0xFA, 0xFA, 0xFA),           // primary text
+            muted: Color::Rgb(0xA1, 0xA1, 0xAA),        // secondary hints
+            accent: Color::Rgb(0xF5, 0x9E, 0x0B),       // warm amber accent
+            success: Color::Rgb(0x22, 0xC5, 0x5E),      // green / online / your turn
+            warn: Color::Rgb(0xF5, 0x9E, 0x0B),         // amber / searching
+            error: Color::Rgb(0xEF, 0x44, 0x44),        // crimson / check / error
+            highlight: Color::Rgb(0xFA, 0xCC, 0x15),    // bright gold cursor
+            cursor: Color::Rgb(0xFA, 0xCC, 0x15),       // bright gold cursor
         }
     }
 
     pub fn from_config(color: ColorChoice, ascii: bool) -> Self {
-        let _ = ascii; // glyph choice lives in widgets; theme is colour only.
+        let _ = ascii;
         if color == ColorChoice::Never {
             Self::mono()
         } else {
@@ -59,12 +88,15 @@ impl Theme {
     pub fn style(&self, role: Role) -> Style {
         let (fg, bg) = match role {
             Role::Bg => (self.fg, self.bg),
+            Role::Surface => (self.fg, self.surface),
+            Role::Border => (self.border, self.bg),
+            Role::BorderFocus => (self.border_focus, self.bg),
             Role::Fg => (self.fg, self.bg),
+            Role::Muted => (self.muted, self.bg),
             Role::Accent => (self.accent, self.bg),
             Role::Success => (self.success, self.bg),
             Role::Warn => (self.warn, self.bg),
             Role::Error => (self.error, self.bg),
-            Role::Muted => (self.muted, self.bg),
             Role::Highlight => (self.highlight, self.bg),
             Role::Cursor => (self.cursor, self.bg),
         };
@@ -72,16 +104,25 @@ impl Theme {
     }
 }
 
-/// Semantic styling roles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    Bg,
-    Fg,
-    Accent,
-    Success,
-    Warn,
-    Error,
-    Muted,
-    Highlight,
-    Cursor,
-}
+/// Legend badge colors for the six champions.
+pub const LEGEND_COLORS: &[(u8, u8, u8)] = &[
+    (0xEF, 0x44, 0x44), // Tal    — crimson
+    (0x14, 0xB8, 0xA6), // Karpov — slate-teal
+    (0xEA, 0xB3, 0x08), // Fischer — gold
+    (0x22, 0xC5, 0x5E), // Carlsen — emerald
+    (0xF9, 0x73, 0x16), // Anand — orange
+    (0xA8, 0x55, 0xF7), // Morphy — violet
+];
+
+/// Chessboard square colors (classic tournament contrast).
+pub const BOARD_LIGHT: (u8, u8, u8) = (0xEA, 0xDA, 0xB8); // warm cream
+pub const BOARD_DARK: (u8, u8, u8) = (0x5C, 0x7C, 0x54); // forest green
+
+/// Board highlight colors.
+pub const BOARD_CURSOR: (u8, u8, u8) = (0xFA, 0xCC, 0x15); // bright gold
+pub const BOARD_SELECTED: (u8, u8, u8) = (0xF5, 0x9E, 0x0B); // warm amber
+pub const BOARD_LEGAL_EMPTY: (u8, u8, u8) = (0x10, 0xB9, 0x81); // emerald dot
+pub const BOARD_LEGAL_CAPTURE: (u8, u8, u8) = (0xDC, 0x26, 0x26); // crimson ring
+pub const BOARD_LAST_MOVE_LIGHT: (u8, u8, u8) = (0xC8, 0xB9, 0x68); // warm olive
+pub const BOARD_LAST_MOVE_DARK: (u8, u8, u8) = (0x7E, 0x8F, 0x4E); // ochre
+pub const BOARD_CHECK: (u8, u8, u8) = (0xDC, 0x26, 0x26); // solid crimson

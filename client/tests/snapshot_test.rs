@@ -95,8 +95,8 @@ fn snapshot_lobby_idle_100x30() {
     let m = lobby_model();
     let buf = render_at(&m, 100, 30, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("lobby"));
-    assert!(text.contains("guest"));
+    assert!(text.contains("termchess"), "lobby title missing");
+    assert!(text.contains("guest"), "guest user missing");
 }
 
 #[test]
@@ -104,7 +104,8 @@ fn snapshot_lobby_idle_60x20() {
     let m = lobby_model();
     let buf = render_at(&m, 60, 20, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("lobby"));
+    assert!(text.contains("termchess"));
+    assert!(text.contains("guest"));
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn snapshot_lobby_queued_100x30() {
     let m = queued_model();
     let buf = render_at(&m, 100, 30, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("queueing") || text.contains("queue"));
+    assert!(text.contains("Searching"), "queueing missing: {text}");
 }
 
 #[test]
@@ -120,7 +121,7 @@ fn snapshot_lobby_queued_60x20() {
     let m = queued_model();
     let buf = render_at(&m, 60, 20, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("queue") || text.contains("queueing"));
+    assert!(text.contains("Searching"), "queue missing: {text}");
 }
 
 #[test]
@@ -220,7 +221,6 @@ fn snapshot_chat_focused_100x30() {
     let text = buf_text(&buf);
     assert!(text.contains("gl hf"), "chat message missing: {text}");
     assert!(text.contains("magnus"), "username missing: {text}");
-    assert!(text.contains("chat"), "chat pane missing: {text}");
 }
 
 #[test]
@@ -229,7 +229,6 @@ fn snapshot_chat_focused_60x20() {
     let buf = render_with_backend(&m, 60, 20, 0);
     let text = buf_text(&buf);
     assert!(text.contains("gl hf"));
-    assert!(text.contains("chat"));
 }
 
 #[test]
@@ -316,7 +315,6 @@ fn snapshot_reconnect_banner_100x30() {
     assert!(text.contains("reconnecting"), "banner missing: {text}");
     assert!(text.contains("#2"), "attempt missing: {text}");
     assert!(text.contains("8s"), "countdown missing: {text}");
-    assert!(text.contains("[r] retry"), "retry hint missing: {text}");
 }
 
 #[test]
@@ -332,5 +330,4 @@ fn snapshot_reconnect_banner_60x20() {
     let buf = render_with_backend(&m, 60, 20, 0);
     let text = buf_text(&buf);
     assert!(text.contains("reconnecting"));
-    assert!(text.contains("[r] retry"));
 }

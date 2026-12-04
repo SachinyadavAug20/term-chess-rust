@@ -33,12 +33,17 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
             board::BoardWidget::render(buf, bchunks[0], model, &theme);
             let right_chunks = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .constraints([
+                    Constraint::Length(3),
+                    Constraint::Min(0),
+                    Constraint::Length(8),
+                ])
                 .split(bchunks[1]);
-            history::HistoryWidget::render(buf, right_chunks[0], model, &theme);
+            render_match_header(buf, right_chunks[0], model, &theme);
+            history::HistoryWidget::render(buf, right_chunks[1], model, &theme);
             chat::ChatWidget::render(
                 buf,
-                right_chunks[1],
+                right_chunks[2],
                 model,
                 &theme,
                 matches!(model.board.focus, crate::model::FocusMode::Chat),
@@ -64,6 +69,36 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
     if model.error.is_some() {
         render_error(buf, area, model, &theme);
     }
+}
+
+fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    let b = &model.board;
+    let opp = if b.opponent_is_bot {
+        format!(" [BOT · {}]", b.opponent_name)
+    } else {
+        format!(" {}", b.opponent_name)
+    };
+    let w_min = b.clocks_white_ms / 60_000;
+    let w_sec = (b.clocks_white_ms % 60_000) / 1000;
+    let b_min = b.clocks_black_ms / 60_000;
+    let b_sec = (b.clocks_black_ms % 60_000) / 1000;
+    let me = model
+        .user
+        .as_ref()
+        .map(|u| u.username.as_str())
+        .unwrap_or("you");
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(opp, theme.style(Role::Fg)),
+            Span::styled(format!("  {w_min}:{w_sec:02}"), theme.style(Role::Accent)),
+        ]),
+        Line::from(vec![
+            Span::styled(format!(" {me}  "), theme.style(Role::Fg)),
+            Span::styled(format!("{b_min}:{b_sec:02}"), theme.style(Role::Accent)),
+        ]),
+    ];
+    let text: ratatui::text::Text = lines.into_iter().collect();
+    Paragraph::new(text).render(area, buf);
 }
 
 fn render_connect(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {

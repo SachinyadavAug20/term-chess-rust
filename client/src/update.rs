@@ -1056,6 +1056,10 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             b.clocks_white_ms = 0;
             b.clocks_black_ms = 0;
             b.clocks_active = Color::White;
+            b.side_to_move = match sync.turn.as_str() {
+                "black" => Color::Black,
+                _ => Color::White,
+            };
             // Captured pieces
             b.captured_white.clear();
             b.captured_black.clear();
