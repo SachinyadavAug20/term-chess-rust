@@ -165,9 +165,23 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
+    let username = cli.username.unwrap_or_else(|| {
+        std::env::var("USER")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let rand = (std::time::SystemTime::now()
+                    .elapsed()
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+                    % 0x10000) as u16;
+                format!("player_{rand:04x}")
+            })
+    });
+
     Ok(Config {
         server_url,
-        username: cli.username.unwrap_or_default(),
+        username,
         url_source,
         ascii: cli.ascii,
         color,

@@ -1,21 +1,14 @@
 //! Lobby screen widget: centered card layout, minimal header, 4-item menu.
 //! Render-only: never mutates `Model`.
 
-use crate::model::Model;
+use crate::model::{LobbyItem, Model};
 use crate::ui::theme::{Role, Theme, LEGEND_COLORS};
 use crate::ui::widgets::GlyphSet;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Widget};
-
-const LOBBY_ROWS: &[&str] = &[
-    "Quick Match",
-    "Play vs Legend",
-    "Create Friend Room",
-    "Join Friend Room",
-];
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
 
 /// Render the lobby screen as a centered card.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: u64) {
@@ -23,7 +16,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     let menu_height = if lobby.legend_picker_open {
         crate::model::LEGENDS.len() as u16
     } else {
-        LOBBY_ROWS.len() as u16
+        4
     };
 
     // Card dimensions: centered, ~52 chars wide.
@@ -71,8 +64,33 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     ]);
     Paragraph::new(header).render(chunks[0], buf);
 
+    // Error banner inside card (rendered above menu when present).
+    if let Some(err) = &lobby.error {
+        let err_rect = Rect {
+            x: chunks[1].left(),
+            y: chunks[1].top(),
+            width: chunks[1].width,
+            height: 1,
+        };
+        let err_line = Line::from(Span::styled(
+            format!(" error: {err} "),
+            theme.style(Role::Error),
+        ));
+        let _clear = Clear;
+        err_line.render(err_rect, buf);
+    }
+
     // Menu rows.
-    let menu_area = chunks[1];
+    let menu_area = if lobby.error.is_some() {
+        Rect {
+            x: chunks[1].left(),
+            y: chunks[1].top() + 1,
+            width: chunks[1].width,
+            height: chunks[1].height.saturating_sub(1),
+        }
+    } else {
+        chunks[1]
+    };
     if lobby.legend_picker_open {
         let mut lines: Vec<Line> = Vec::with_capacity(crate::model::LEGENDS.len());
         for (i, (_id, name, tag)) in crate::model::LEGENDS.iter().enumerate() {
@@ -98,13 +116,13 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
         let tc = lobby.time_control();
         let mins = tc.initial_ms / 60_000;
         let inc = tc.increment_ms / 1000;
-        let mut lines: Vec<Line> = Vec::with_capacity(LOBBY_ROWS.len());
-        for (i, row) in LOBBY_ROWS.iter().enumerate() {
-            let selected = lobby.selected == i;
+        let mut lines: Vec<Line> = Vec::with_capacity(4);
+        for item in LobbyItem::ALL {
+            let selected = lobby.selected == item;
             let prefix = if selected { "▸ " } else { "  " };
-            let body = match i {
-                0 => {
-                    let mut s = format!("{} {} {mins}m+{inc}s  rated", prefix, row);
+            let body = match item {
+                LobbyItem::QuickMatch => {
+                    let mut s = format!("{} {} {mins}m+{inc}s  rated", prefix, item.label());
                     if !lobby.rated {
                         s.push_str(" · unrated");
                     }
@@ -118,24 +136,23 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
                     }
                     s
                 }
-                1 => {
+                LobbyItem::PlayVsLegend => {
+                    format!("{} {}", prefix, item.label())
+                }
+                LobbyItem::CreateFriendRoom => {
                     if let Some(room) = &lobby.friend_room {
-                        format!("{} {}  code: {}", prefix, row, room.code)
+                        format!("{} {}  (room: {})", prefix, item.label(), room.code)
                     } else {
-                        format!("{} {}", prefix, row)
+                        format!("{} {}", prefix, item.label())
                     }
                 }
-                2 => {
+                LobbyItem::JoinFriendRoom => {
                     if lobby.join_input {
-                        format!("{} {} >{}", prefix, row, lobby.join_code)
-                    } else if let Some(room) = &lobby.friend_room {
-                        format!("{} {}  (your room: {})", prefix, row, room.code)
+                        format!("{} {} >{}", prefix, item.label(), lobby.join_code)
                     } else {
-                        format!("{} {}", prefix, row)
+                        format!("{} {}", prefix, item.label())
                     }
                 }
-                3 => format!("{} {}", prefix, row),
-                _ => row.to_string(),
             };
             let style = if selected {
                 theme
@@ -160,6 +177,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     let hint_line = Line::from(Span::styled(hint, theme.style(Role::Muted)));
     Paragraph::new(hint_line).render(chunks[2], buf);
 
+    // Clear error on next user action is handled in update.rs via ClearError.
     // Quit confirm overlay.
     if model.screen == crate::model::Screen::Lobby && lobby.show_quit_confirm {
         render_confirm(buf, area, theme, "quit?", "y = yes  n = no");
@@ -306,6 +324,28 @@ mod tests {
         assert!(
             full.contains("1200"),
             "header should show rating '1200', got: {full}"
+        );
+    }
+
+    #[test]
+    fn lobby_play_vs_legend_has_no_room_code() {
+        let model = test_model();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let theme = Theme::mono();
+        render(&mut buf, area, &model, &theme, 0);
+
+        let buf_clone = buf.clone();
+        let full: String = (0..area.height)
+            .flat_map(|y| {
+                let bc = buf_clone.clone();
+                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
+            })
+            .collect();
+        // "code:" should not appear next to Play vs Legend.
+        assert!(
+            !full.contains("code:"),
+            "Play vs Legend should not show room code, got: {full}"
         );
     }
 }

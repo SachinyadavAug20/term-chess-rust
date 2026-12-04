@@ -6,7 +6,7 @@ use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
 use crate::model::{
-    ChatMessage, ConnState, FocusMode, FriendRoom, GameOverModel, Mode, Model, Screen,
+    ChatMessage, ConnState, FocusMode, FriendRoom, GameOverModel, LobbyItem, Mode, Model, Screen,
 };
 use crate::protocol::{ClientMsg, QueueLeave};
 use crossterm::event::Event;
@@ -92,9 +92,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             }
             model.lobby.disconnected = false;
             model.lobby.retry_countdown_ms = None;
-            // Auto-auth when a username was supplied on the CLI and no user
-            // was included in the connected notification.
-            if model.user.is_none() && !model.config.username.is_empty() {
+            // Always auto-auth on connect when no user was supplied by the
+            // server, so the session is authenticated before the user acts.
+            if model.user.is_none() {
                 return Some(Cmd::Send(ClientMsg::Auth(crate::protocol::Auth {
                     username: model.config.username.clone(),
                     password: None,
@@ -199,9 +199,12 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         if e.modifiers.contains(KeyModifiers::CONTROL) {
             return None;
         }
-        let lobby = &model.lobby;
+        let legend_picker_open = model.lobby.legend_picker_open;
+        let selected = model.lobby.selected;
+        let queued = model.lobby.queued;
+        let join_input = model.lobby.join_input;
         // Legend picker takes priority when open.
-        if lobby.legend_picker_open {
+        if legend_picker_open {
             match e.code {
                 KeyCode::Char('j') | KeyCode::Down => {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::LegendNext));
@@ -238,12 +241,12 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::SelectPrev));
             }
             KeyCode::Char('h') | KeyCode::Left => {
-                if lobby.selected == 0 {
+                if selected == LobbyItem::QuickMatch {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleTCPrev));
                 }
             }
             KeyCode::Char('l') | KeyCode::Right => {
-                if lobby.selected == 0 {
+                if selected == LobbyItem::QuickMatch {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleTCNext));
                 }
             }
@@ -254,24 +257,30 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::CreateFriendRoom));
             }
             KeyCode::Char('/') => {
-                model.lobby.selected = 2;
-                model.lobby.join_input = true;
-                model.mode = Mode::Insert;
+                if selected == LobbyItem::JoinFriendRoom {
+                    model.lobby.join_input = true;
+                    model.mode = Mode::Insert;
+                }
                 return None;
             }
-            KeyCode::Enter => match lobby.selected {
-                0 => {
-                    if lobby.queued {
+            KeyCode::Enter => match selected {
+                LobbyItem::QuickMatch => {
+                    if queued {
                         return crate::update::update(model, Msg::Lobby(LobbyMsg::QueueLeave));
                     } else {
                         return crate::update::update(model, Msg::Lobby(LobbyMsg::QueueJoin));
                     }
                 }
-                1 => {
+                LobbyItem::PlayVsLegend => {
+                    model.lobby.legend_picker_open = true;
+                    model.lobby.legend_idx = 0;
+                    return None;
+                }
+                LobbyItem::CreateFriendRoom => {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::CreateFriendRoom));
                 }
-                2 => {
-                    if lobby.join_input {
+                LobbyItem::JoinFriendRoom => {
+                    if join_input {
                         return crate::update::update(model, Msg::Lobby(LobbyMsg::JoinFriendRoom));
                     } else {
                         model.lobby.join_input = true;
@@ -279,19 +288,15 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                         return None;
                     }
                 }
-                3 => {
-                    model.lobby.legend_picker_open = true;
-                    model.lobby.legend_idx = 0;
-                    return None;
-                }
-                _ => {}
             },
             KeyCode::Esc => {
-                if lobby.join_input {
+                model.lobby.error = None;
+                model.lobby.error_at = None;
+                if join_input {
                     model.lobby.join_input = false;
                     model.mode = Mode::Normal;
                 } else {
-                    model.lobby.selected = 0;
+                    model.lobby.selected = LobbyItem::QuickMatch;
                 }
                 return None;
             }
@@ -583,12 +588,11 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             None
         }
         LobbyMsg::SelectNext => {
-            let n = model.lobby.selected.saturating_add(1).clamp(0, 2);
-            model.lobby.selected = n;
+            model.lobby.selected = model.lobby.selected.next();
             None
         }
         LobbyMsg::SelectPrev => {
-            model.lobby.selected = model.lobby.selected.saturating_sub(1);
+            model.lobby.selected = model.lobby.selected.prev();
             None
         }
         LobbyMsg::CycleTCNext => {
@@ -1365,6 +1369,50 @@ mod tests {
             }
             other => panic!("expected Cmd::Send(Auth), got {other:?}"),
         }
+    }
+
+    #[test]
+    fn lobby_cycles_through_all_four_items() {
+        let mut model = base_model();
+        model.screen = Screen::Lobby;
+        model.conn = crate::model::ConnState::Connected;
+        assert_eq!(model.lobby.selected, crate::model::LobbyItem::QuickMatch);
+
+        let _ = update(&mut model, Msg::Lobby(crate::message::LobbyMsg::SelectNext));
+        assert_eq!(model.lobby.selected, crate::model::LobbyItem::PlayVsLegend);
+        let _ = update(&mut model, Msg::Lobby(crate::message::LobbyMsg::SelectNext));
+        assert_eq!(
+            model.lobby.selected,
+            crate::model::LobbyItem::CreateFriendRoom
+        );
+        let _ = update(&mut model, Msg::Lobby(crate::message::LobbyMsg::SelectNext));
+        assert_eq!(
+            model.lobby.selected,
+            crate::model::LobbyItem::JoinFriendRoom
+        );
+        // Wrap around.
+        let _ = update(&mut model, Msg::Lobby(crate::message::LobbyMsg::SelectNext));
+        assert_eq!(model.lobby.selected, crate::model::LobbyItem::QuickMatch);
+    }
+
+    #[test]
+    fn lobby_enter_on_join_friend_room_opens_input() {
+        use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+
+        let mut model = base_model();
+        model.screen = Screen::Lobby;
+        model.conn = crate::model::ConnState::Connected;
+        model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
+
+        let event = crossterm::event::Event::Key(crossterm::event::KeyEvent {
+            code: KeyCode::Enter,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: crossterm::event::KeyEventState::NONE,
+        });
+        let _ = update(&mut model, Msg::Input(event));
+        assert!(model.lobby.join_input);
+        assert_eq!(model.mode, Mode::Insert);
     }
 
     #[test]

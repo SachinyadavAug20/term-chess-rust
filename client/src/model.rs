@@ -65,14 +65,61 @@ pub struct LobbyModel {
     pub retry_countdown_ms: Option<u64>,
     pub error: Option<String>,
     pub error_at: Option<Instant>,
-    /// Currently selected lobby row (0 = quick match, 1 = create room, 2 = join room).
-    pub selected: usize,
+    /// Currently selected lobby item.
+    pub selected: LobbyItem,
     /// Whether the join-code inline input is active.
     pub join_input: bool,
     /// Legend picker state for "Play vs Legend".
     pub legend_picker_open: bool,
     pub legend_idx: usize,
     pub legend_color: String,
+}
+
+/// A single lobby menu item, shared between `update.rs` and `ui/lobby.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LobbyItem {
+    #[default]
+    QuickMatch,
+    PlayVsLegend,
+    CreateFriendRoom,
+    JoinFriendRoom,
+}
+
+impl LobbyItem {
+    /// All four lobby items in menu order.
+    pub const ALL: [LobbyItem; 4] = [
+        LobbyItem::QuickMatch,
+        LobbyItem::PlayVsLegend,
+        LobbyItem::CreateFriendRoom,
+        LobbyItem::JoinFriendRoom,
+    ];
+
+    /// Display label for the item.
+    pub fn label(&self) -> &'static str {
+        match self {
+            LobbyItem::QuickMatch => "Quick Match",
+            LobbyItem::PlayVsLegend => "Play vs Legend",
+            LobbyItem::CreateFriendRoom => "Create Friend Room",
+            LobbyItem::JoinFriendRoom => "Join Friend Room",
+        }
+    }
+
+    /// Move to the next item, wrapping around.
+    pub fn next(&self) -> Self {
+        let idx = *self as usize;
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    /// Move to the previous item, wrapping around.
+    pub fn prev(&self) -> Self {
+        let idx = *self as usize;
+        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+
+    /// The index of this item (0-based).
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 impl Default for LobbyModel {
@@ -112,7 +159,7 @@ impl Default for LobbyModel {
             retry_countdown_ms: None,
             error: None,
             error_at: None,
-            selected: 0,
+            selected: LobbyItem::default(),
             join_input: false,
             legend_picker_open: false,
             legend_idx: 0,
