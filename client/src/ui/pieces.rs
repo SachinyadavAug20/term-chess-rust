@@ -46,100 +46,100 @@ fn piece_color(color: ChessColor) -> RtColor {
 /// pixels of padding on all four sides).
 /// '.' = transparent, 'X' = filled
 const PIECE_SILHOUETTES: [[&str; 12]; 6] = [
-    // Pawn — small round head, narrow collar, curved tapered stem,
-    // wide flared base; visibly smaller and shorter than the majors.
+    // Pawn — small round head, narrow collar, tapered stem, wide flared base;
+    // visibly smaller and shorter than the major pieces. Rows 3-10 only.
     [
         "............",
-        "....XXXX....",
-        "...XXXXXX...",
-        "...XXXXXX...",
-        "....XXXX....",
-        ".....XX.....",
-        "....XXXX....",
-        "...XXXXXX...",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
         "............",
+        "............",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "....XXXX....",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
         "............",
     ],
-    // Knight — curved horse neck, pointed ear, distinct snout/jaw,
-    // mane curve, wide base.
+    // Knight — curved horse neck, pointed ear, distinct snout/jaw, mane curve,
+    // wide base. Full height (tall).
     [
         "............",
-        ".....XX.....",
-        "....XXXX....",
-        "...XXXXXX...",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXX....",
-        "..XXXXXX....",
-        "..XXXXXX....",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
         "..XXXXXXXX..",
-        "............",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
         "............",
     ],
     // Bishop — pointed miter with tiny top orb and diagonal notch,
-    // narrow waist, flared base.
+    // narrow waist, flared base. Full height (tall).
     [
         "............",
-        "....XX......",
-        "...XXXX.....",
-        "..XXXXXX....",
-        "..XXXXXX....",
-        "...X.X......",
-        "....XX......",
-        "....XX......",
-        "...XXXX.....",
+        "....XXXX....",
+        "....XXXX....",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "....XXXX....",
+        "....XXXX....",
         "..XXXXXXXX..",
-        "............",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
         "............",
     ],
     // Rook — 3-tooth battlements with clear gaps, straight tower,
-    // flared base.
+    // flared base. Full height (tall).
     [
         "............",
         "...X.X.X....",
-        "...XXXXXX...",
-        "...XXXXXX...",
-        "...XXXXXX...",
-        "...XXXXXX...",
-        "...XXXXXX...",
-        "...XXXXXX...",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "............",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
         "............",
     ],
     // Queen — 3-point coronet with tiny orbs, graceful tapered waist,
-    // wide base.
+    // wide base. Full height (tall).
     [
         "............",
         "...X.X.X....",
-        "..XXXXXX....",
-        "..XXXXXX....",
-        "...XXXX.....",
-        "...XXXX.....",
-        "..XXXXXX....",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "............",
-        "............",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "..XXXXXXXX..",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
+        ".XXXXXXXXXX.",
         "............",
     ],
     // King — clear + cross on top, rounded crown, collar, wide base
-    // (tallest piece).
+    // (tallest piece). Full height (tall).
     [
         "............",
-        ".....X......",
-        "...XXX......",
-        ".....X......",
+        "......X.....",
+        "....XXX.....",
+        "......X.....",
+        "..XXXXXX....",
+        "..XXXXXX....",
+        "..XXXXXX....",
         "..XXXXXX....",
         "..XXXXXXXX..",
-        "....XX......",
-        "....XX......",
-        "....XX......",
         "..XXXXXXXX..",
-        "............",
+        "..XXXXXXXX..",
         "............",
     ],
 ];
@@ -408,8 +408,17 @@ mod tests {
                     let x = board_x + (file as u16) * cell_w;
                     let y = board_y + (rank as u16) * cell_h;
 
+                    let is_light = (rank + file) % 2 == 0;
+                    let base_color = if is_light {
+                        crate::ui::theme::BOARD_LIGHT
+                    } else {
+                        crate::ui::theme::BOARD_DARK
+                    };
+                    let bg = RtColor::Rgb(base_color.0, base_color.1, base_color.2);
+
                     if let Some(piece) = board.piece_at(square) {
                         let mut braille_cells = 0u32;
+                        let mut colored_cells = 0u32;
                         for dy in 0..cell_h {
                             for dx in 0..cell_w {
                                 let cell_x = x + dx;
@@ -417,9 +426,14 @@ mod tests {
                                 if cell_x < *term_w && cell_y < *term_h {
                                     if let Some(cell) = buf.cell((cell_x, cell_y)) {
                                         if let Some(ch) = cell.symbol().chars().next() {
-                                        if ('\u{2801}'..='\u{28FF}').contains(&ch) {
-                                            braille_cells += 1;
+                                            if ('\u{2801}'..='\u{28FF}').contains(&ch) {
+                                                braille_cells += 1;
+                                            }
                                         }
+                                        // Piece pixels carry the piece's own foreground,
+                                        // which must differ from the square background.
+                                        if cell.symbol() != " " && cell.fg != bg {
+                                            colored_cells += 1;
                                         }
                                     }
                                 }
@@ -433,6 +447,15 @@ mod tests {
                             term_w,
                             term_h,
                             braille_cells
+                        );
+                        assert!(
+                            colored_cells >= 1,
+                            "Piece {:?} at {:?} should render cells with fg != square_bg at {}x{}, got {}",
+                            piece.kind,
+                            square,
+                            term_w,
+                            term_h,
+                            colored_cells
                         );
                     }
 
