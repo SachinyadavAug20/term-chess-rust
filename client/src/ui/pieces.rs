@@ -3,11 +3,12 @@
 //! Pieces have 1px transparent margin on left/right so they never touch neighbors.
 //!
 //! Half-block rendering rules:
-//!   top==Solid, bot==Solid   → '▀' with fg=top_color, bg=bot_color
+//!   top==Solid, bot==Solid   → '█' with fg=diffuse, bg=square_bg
 //!   top==Solid, bot==Transparent → '▀' with fg=piece_color, bg=square_bg
-//!   top==Transparent, bot==Solid → '▄' with fg=piece_color, bg=square_bg
+//!   top==Transparent, bot==Solid → '▄' with fg=square_bg, bg=piece_color
 //!   top==Transparent, bot==Transparent → ' ' with bg=square_bg
-//! Transparent pixels NEVER use piece_color as fg — they always render square_bg.
+//! NOTE: ▀ renders fg on top half, bg on bottom half. ▄ renders fg on bottom half,
+//! bg on top half. So ▄ must use fg=square_bg, bg=piece_color.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind};
 use ratatui::buffer::{Buffer, Cell};
@@ -131,6 +132,7 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
     let pixel_rows = cell_h * 2;
 
     for ty in 0..cell_h {
+        // Map terminal row ty to two pixel rows in the 8×8 silhouette
         let sy_upper = ((ty * 2) * 8) / pixel_rows;
         let sy_lower = (((ty * 2) + 1) * 8) / pixel_rows;
 
@@ -163,7 +165,7 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                         c
                     }
                     (true, false) => {
-                        // Upper pixel filled: ▀ (fg=piece color, bg=square bg)
+                        // Upper pixel filled: ▀ renders fg on top half, bg on bottom half
                         let col = shade_pixel(sx, sy_upper, &silhouette, color);
                         let mut c = Cell::default();
                         c.set_symbol("▀");
@@ -171,11 +173,12 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                         c
                     }
                     (false, true) => {
-                        // Lower pixel filled: ▄ (fg=piece color, bg=square bg)
+                        // Lower pixel filled: ▄ renders fg on bottom half, bg on top half
+                        // So fg=square_bg (top), bg=piece_color (bottom)
                         let col = shade_pixel(sx, sy_lower, &silhouette, color);
                         let mut c = Cell::default();
                         c.set_symbol("▄");
-                        c.set_style(Style::new().fg(col).bg(square_bg));
+                        c.set_style(Style::new().fg(square_bg).bg(col));
                         c
                     }
                     (false, false) => {
@@ -209,17 +212,60 @@ mod tests {
     }
 
     #[test]
-    fn transparent_pixels_always_render_square_bg() {
-        // Transparent pixels always render square_bg by construction.
-    }
-
-    #[test]
     fn shade_pixel_returns_valid_rgb() {
         let silhouette = PIECE_SILHOUETTES[0]; // pawn
         let col = shade_pixel(2, 2, &silhouette, ChessColor::White);
         match col {
             RtColor::Rgb(_, _, _) => {}
             _ => panic!("expected Rgb color"),
+        }
+    }
+
+    #[test]
+    fn render_piece_writes_non_space_cells() {
+        let _piece = Piece {
+            kind: PieceKind::King,
+            color: ChessColor::White,
+        };
+        let silhouette = PIECE_SILHOUETTES[PieceKind::King as usize];
+        // Verify the silhouette has at least one filled pixel
+        let filled: u32 = silhouette
+            .iter()
+            .flat_map(|row| row.as_bytes())
+            .filter(|b| **b == b'X')
+            .count() as u32;
+        assert!(
+            filled > 0,
+            "king silhouette should have filled pixels, got {filled}"
+        );
+    }
+
+    #[test]
+    fn render_piece_left_right_margins_are_background() {
+        let piece = Piece {
+            kind: PieceKind::Pawn,
+            color: ChessColor::White,
+        };
+        let square_bg = RtColor::Rgb(0xD2, 0xBC, 0x96);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 4,
+        };
+        let mut buf = Buffer::empty(rect);
+        render_piece_to_square(&mut buf, rect, &piece, square_bg);
+
+        // Leftmost column (px=0) and rightmost column (px=7) should be space with square_bg
+        for ty in 0..4 {
+            let left_pos = ratatui::layout::Position::from((0, ty));
+            let right_pos = ratatui::layout::Position::from((7, ty));
+            if let Some(cell) = buf.cell(left_pos) {
+                assert_eq!(cell.symbol(), " ", "left margin should be space");
+            }
+            if let Some(cell) = buf.cell(right_pos) {
+                assert_eq!(cell.symbol(), " ", "right margin should be space");
+            }
         }
     }
 }

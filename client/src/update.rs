@@ -1,5 +1,5 @@
-//! Pure Elm-style update: `update(model, msg) -> (Model, Option<Cmd>)`.
-//! Zero IO, no tokio, no std::net, no std::fs.
+// Pure Elm-style update: `update(model, msg) -> (Model, Option<Cmd>)`.
+// Zero IO, no tokio, no std::net, no std::fs.
 
 use crate::chess::board::{Color, PieceKind, Square};
 use crate::chess::input::{parse_input, MoveCandidate};
@@ -146,6 +146,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                 Screen::Lobby => handle_lobby_input(model, event),
                 Screen::Match => handle_board_input(model, event),
             }
+        }
+        Msg::Mouse(event) => {
+            handle_mouse_input(model, event);
+            None
         }
         Msg::Connect => {
             model.conn = ConnState::Connecting;
@@ -492,7 +496,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
             KeyCode::Char(':') => {
-                if !game_over {
+                if !game_over && !matches!(model.conn, ConnState::Reconnecting { .. }) {
                     return crate::update::update_board(model, BoardMsg::CommandOpen);
                 }
             }
@@ -651,7 +655,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                                     BoardMsg::Promote(PromoPiece::Knight),
                                 )
                             }
-                            _ => {}
+                            _ => None,
                         }
                     } else {
                         return crate::update::update_board(model, BoardMsg::InputChar(c));
@@ -693,9 +697,162 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 _ => return None,
             },
         }
+    } else {
+        None
     }
-    None
 }
+
+/// Handle mouse click events for board and lobby interactions.
+fn handle_mouse_input(model: &mut Model, event: crossterm::event::MouseEvent) {
+    use crossterm::event::{MouseButton, MouseEventKind};
+
+    if event.kind != MouseEventKind::Down(MouseButton::Left) {
+        return;
+    }
+
+    let col = event.column;
+    let row = event.row;
+
+    match model.screen {
+        Screen::Match => {
+            if let Some(sq) = screen_to_square(model, col, row) {
+                handle_board_click(model, sq);
+            }
+        }
+        Screen::Lobby => {
+            handle_lobby_click(model, col, row);
+        }
+        _ => {}
+    }
+}
+
+/// Compute board geometry from terminal size and map screen coordinates to a square.
+/// Uses the same cell geometry logic as board.rs::pick_cell_geometry.
+fn screen_to_square(_model: &Model, col: u16, row: u16) -> Option<Square> {
+    let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((80, 24));
+
+    // Board panel is left 60% of the match screen area.
+    let panel_width = (term_cols as f32 * 0.6) as u16;
+    let (cell_w, cell_h) = if panel_width >= 8 * 8 + 4 {
+        (8u16, 4u16)
+    } else if panel_width >= 8 * 6 + 4 {
+        (6u16, 3u16)
+    } else {
+        (4u16, 2u16)
+    };
+
+    let board_w = 8 * cell_w;
+    let board_h = 8 * cell_h;
+    let board_x = panel_width.saturating_sub(board_w + 4) / 2;
+    let board_y = term_rows.saturating_sub(board_h + 4) / 2;
+
+    if col < board_x || col >= board_x + board_w || row < board_y || row >= board_y + board_h {
+        return None;
+    }
+
+    let file = (col - board_x) / cell_w;
+    let rank = (row - board_y) / cell_h;
+
+    if file >= 8 || rank >= 8 {
+        return None;
+    }
+
+    let sq_idx = (rank * 8 + file) as u8;
+    Some(Square(sq_idx))
+}
+
+/// Handle a board square click: select/move piece or cycle selection.
+fn handle_board_click(model: &mut Model, sq: Square) {
+    let b = &mut model.board;
+
+    // If it's not the player's turn in offline mode, ignore.
+    if model.config.offline && b.side_to_move != b.my_color.unwrap_or(Color::White) {
+        return;
+    }
+
+    let board = b.board();
+    let my_color = b.my_color.unwrap_or(Color::White);
+
+    // If a piece is already selected and this square is a legal target, move there.
+    if let Some(from) = b.selected_square {
+        if b.legal_targets.contains(&sq) {
+            if model.config.offline {
+                apply_offline_move(model, from, sq, None, &board);
+            }
+            return;
+        }
+        // Click on another of your own pieces: switch selection directly.
+        if let Some(piece) = board.piece_at(sq) {
+            if piece.color == my_color {
+                let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
+                let moves: Vec<Square> = bot
+                    .legal_moves(&board)
+                    .iter()
+                    .filter(|m| m.from == sq)
+                    .map(|m| m.to)
+                    .collect();
+                if !moves.is_empty() {
+                    b.cursor_square = sq;
+                    b.selected_square = Some(sq);
+                    b.legal_targets = moves;
+                    return;
+                }
+            }
+        }
+        // Click elsewhere: deselect.
+        b.selected_square = None;
+        b.legal_targets.clear();
+        return;
+    }
+
+    // No piece selected: select this square if it has one of your pieces.
+    if let Some(piece) = board.piece_at(sq) {
+        if piece.color == my_color {
+            let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
+            let moves: Vec<Square> = bot
+                .legal_moves(&board)
+                .iter()
+                .filter(|m| m.from == sq)
+                .map(|m| m.to)
+                .collect();
+            if !moves.is_empty() {
+                b.cursor_square = sq;
+                b.selected_square = Some(sq);
+                b.legal_targets = moves;
+            }
+        }
+    }
+}
+
+/// Handle lobby menu clicks by approximate row position.
+fn handle_lobby_click(model: &mut Model, _col: u16, row: u16) {
+    // Lobby menu rows are centered vertically. Approximate row positions:
+    // Row 0: header (termchess + user info)
+    // Row 1-4: menu items (Quick Match, Play vs Legend, Create Friend Room, Join Friend Room)
+    // We map row offsets to menu items.
+    let menu_start = 2; // Approximate row where menu starts
+    let menu_row = row.saturating_sub(menu_start);
+    if menu_row < 4 {
+        match menu_row {
+            0 => {
+                model.lobby.selected = crate::model::LobbyItem::QuickMatch;
+            }
+            1 => {
+                model.lobby.selected = crate::model::LobbyItem::PlayVsLegend;
+            }
+            2 => {
+                model.lobby.selected = crate::model::LobbyItem::CreateFriendRoom;
+            }
+            3 => {
+                model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
+                model.lobby.join_input = true;
+                model.mode = crate::model::Mode::Insert;
+            }
+            _ => {}
+        }
+    }
+}
+
 fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
     match msg {
         LobbyMsg::ToggleRated => {

@@ -58,14 +58,22 @@ impl App {
             ws_running
         };
 
-        // Input thread: blocking crossterm reads -> Msg::Input.
+        // Input thread: blocking crossterm reads -> Msg::Input/Msg::Mouse.
         let input_tx = msg_tx.clone();
         let input_running = Arc::new(AtomicBool::new(true));
         let ir = input_running.clone();
         thread::spawn(move || {
             while ir.load(Ordering::Relaxed) {
                 if let Ok(event) = crossterm::event::read() {
-                    let _ = input_tx.send(Msg::Input(event));
+                    match event {
+                        crossterm::event::Event::Key(_) => {
+                            let _ = input_tx.send(Msg::Input(event));
+                        }
+                        crossterm::event::Event::Mouse(m) => {
+                            let _ = input_tx.send(Msg::Mouse(m));
+                        }
+                        _ => {}
+                    }
                 }
             }
         });
@@ -255,6 +263,8 @@ impl TerminalGuard {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
         execute!(stdout, EnterAlternateScreen)?;
+        // Enable mouse capture for click controls.
+        execute!(stdout, crossterm::event::EnableMouseCapture)?;
         let backend = CrosstermBackend::new(stdout);
         let terminal = Terminal::new(backend)?;
         Ok(Self {
@@ -276,6 +286,7 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
         let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), crossterm::event::DisableMouseCapture);
         self.running.store(false, Ordering::Relaxed);
     }
 }

@@ -17,6 +17,8 @@ pub enum Msg {
     Render,
     /// A raw terminal event from crossterm.
     Input(Event),
+    /// A mouse event from crossterm.
+    Mouse(crossterm::event::MouseEvent),
     /// User requested a connection to the configured server.
     Connect,
     /// Websocket connected; auth/handshake complete.

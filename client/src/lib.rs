@@ -1,3 +1,4 @@
+#![allow(clippy::needless_return)]
 //! termchess client library.
 //!
 //! Exposes the shared wire protocol bindings plus the TAE runtime pieces used
