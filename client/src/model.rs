@@ -297,10 +297,14 @@ pub struct BoardModel {
     pub opponent_style: String,
     /// True while it is the bot's turn (thinking indicator).
     pub bot_thinking: bool,
+    /// Milliseconds remaining before the bot moves (thinking delay).
+    pub bot_move_timer_ms: Option<u64>,
     /// Set when playing a local offline bot match.
     pub local_bot_active: bool,
     /// The legend the local bot is playing as.
     pub local_bot_legend: String,
+    /// Move history in SAN/UCI notation (empty until moves are played).
+    pub move_history: Vec<String>,
     // Match-level overlay states
     pub focus: FocusMode,
     pub chat: ChatModel,
@@ -337,8 +341,10 @@ impl BoardModel {
             opponent_name: String::new(),
             opponent_style: String::new(),
             bot_thinking: false,
+            bot_move_timer_ms: None,
             local_bot_active: false,
             local_bot_legend: String::new(),
+            move_history: Vec::new(),
             focus: FocusMode::Board,
             chat: ChatModel::new(),
             command: CommandPaletteModel::default(),

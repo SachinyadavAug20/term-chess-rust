@@ -50,42 +50,48 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                 };
                 *remaining = remaining.saturating_sub(TICK_MS as i32);
             }
-            // Offline bot move: when it's the bot's turn, let it move.
+            // Offline bot move: when it's the bot's turn, let it move after a
+            // short thinking delay so the user can see what's happening.
+            const BOT_THINK_MS: u64 = 400;
             if model.config.offline
                 && model.board.local_bot_active
                 && model.screen == Screen::Match
                 && model.board.side_to_move != model.board.my_color.unwrap_or(Color::White)
             {
-                use crate::chess::board::{parse_fen, Color, Piece};
-                let board = parse_fen(&model.board.fen).unwrap_or_default();
-                let mut bot = crate::chess::bot::OfflineBot::new(
-                    &model.board.local_bot_legend,
-                    match model.board.my_color {
-                        Some(Color::White) => Color::Black,
-                        _ => Color::White,
-                    },
-                );
-                if let Some(mv) = bot.pick_move(&board) {
-                    // Apply the bot's move directly to the model board state.
-                    let mut next = board.clone();
-                    if let Some(p) = next.pieces[mv.from.0 as usize].take() {
-                        let kind = mv.promotion.unwrap_or(p.kind);
-                        next.pieces[mv.to.0 as usize] = Some(Piece {
-                            kind,
-                            color: p.color,
-                        });
-                        next.side_to_move = match next.side_to_move {
-                            Color::White => Color::Black,
-                            Color::Black => Color::White,
+                // Start or decrement the thinking timer.
+                if model.board.bot_move_timer_ms.is_none() {
+                    model.board.bot_move_timer_ms = Some(BOT_THINK_MS);
+                    model.board.bot_thinking = true;
+                } else {
+                    let remaining = model
+                        .board
+                        .bot_move_timer_ms
+                        .unwrap()
+                        .saturating_sub(TICK_MS);
+                    model.board.bot_move_timer_ms = Some(remaining);
+                    if remaining == 0 {
+                        model.board.bot_thinking = false;
+                        model.board.bot_move_timer_ms = None;
+                        // Bot moves now.
+                        use crate::chess::board::{parse_fen, Color};
+                        let board = parse_fen(&model.board.fen).unwrap_or_default();
+                        let bot_color = match model.board.my_color {
+                            Some(Color::White) => Color::Black,
+                            _ => Color::White,
                         };
-                        model.board.fen = next.to_simple_fen();
-                        model.board.last_move_from = Some(mv.from);
-                        model.board.last_move_to = Some(mv.to);
-                        model.board.in_check = false;
-                        model.board.selected_square = None;
-                        model.board.legal_targets.clear();
+                        let mut bot = crate::chess::bot::OfflineBot::new(
+                            &model.board.local_bot_legend,
+                            bot_color,
+                        );
+                        if let Some(mv) = bot.pick_move(&board) {
+                            apply_offline_move(model, mv.from, mv.to, mv.promotion);
+                        }
                     }
                 }
+            } else if model.board.bot_move_timer_ms.is_some() {
+                // Reset timer if it's no longer the bot's turn.
+                model.board.bot_move_timer_ms = None;
+                model.board.bot_thinking = false;
             }
             None
         }
@@ -181,6 +187,28 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             None
         }
         Msg::Quit => None,
+    }
+}
+
+/// Apply a move locally in offline mode: update board state, record history,
+/// flip side_to_move, and set last-move highlights.
+fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Option<PieceKind>) {
+    let board = model.board.board();
+    if let Some(next) = board.apply_move(from, to, promotion) {
+        let san = format!("{}{}", from.to_alg(), to.to_alg());
+        model.board.move_history.push(san);
+        model.board.fen = next.to_simple_fen();
+        model.board.last_move_from = Some(from);
+        model.board.last_move_to = Some(to);
+        // Flip side_to_move explicitly based on current value.
+        model.board.side_to_move = match model.board.side_to_move {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+        model.board.in_check = false;
+        model.board.selected_square = None;
+        model.board.legal_targets.clear();
+        model.board.pending_move = None;
     }
 }
 
@@ -778,6 +806,10 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         }
         BoardMsg::Enter => {
             let b = &mut model.board;
+            // White cannot move when it's not their turn.
+            if model.config.offline && b.side_to_move != b.my_color.unwrap_or(Color::White) {
+                return None;
+            }
             if let Some(from) = b.selected_square {
                 let to = b.cursor_square;
                 // Check if this is a legal target
@@ -787,6 +819,11 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                         to,
                         promotion: None,
                     };
+                    if model.config.offline {
+                        // Apply the move locally for offline play.
+                        apply_offline_move(model, from, to, None);
+                        return None;
+                    }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
                         match_id: String::new(),
                         from: from.to_alg(),
@@ -824,6 +861,14 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             let board = b.board();
             match parse_input(&input, &board) {
                 Ok(cand) => {
+                    if model.config.offline {
+                        // Block if it's not the player's turn.
+                        if b.side_to_move != b.my_color.unwrap_or(Color::White) {
+                            return None;
+                        }
+                        apply_offline_move(model, cand.from, cand.to, cand.promotion);
+                        return None;
+                    }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
                         match_id: String::new(),
                         from: cand.from.to_alg(),
@@ -850,32 +895,37 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             }
         }
         BoardMsg::Promote(piece) => {
-            let b = &mut model.board;
-            if let Some(cand) = b.pending_move.take() {
-                let promo = match piece {
-                    PromoPiece::Queen => crate::chess::board::PieceKind::Queen,
-                    PromoPiece::Rook => crate::chess::board::PieceKind::Rook,
-                    PromoPiece::Bishop => crate::chess::board::PieceKind::Bishop,
-                    PromoPiece::Knight => crate::chess::board::PieceKind::Knight,
+            let promo = match piece {
+                PromoPiece::Queen => crate::chess::board::PieceKind::Queen,
+                PromoPiece::Rook => crate::chess::board::PieceKind::Rook,
+                PromoPiece::Bishop => crate::chess::board::PieceKind::Bishop,
+                PromoPiece::Knight => crate::chess::board::PieceKind::Knight,
+            };
+            if model.config.offline {
+                let (from, to) = {
+                    let b = &mut model.board;
+                    let cand = b.pending_move.take()?;
+                    (cand.from, cand.to)
                 };
-                let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
-                    match_id: String::new(),
-                    from: cand.from.to_alg(),
-                    to: cand.to.to_alg(),
-                    promotion: Some(match promo {
-                        crate::chess::board::PieceKind::Queen => "q".to_string(),
-                        crate::chess::board::PieceKind::Rook => "r".to_string(),
-                        crate::chess::board::PieceKind::Bishop => "b".to_string(),
-                        crate::chess::board::PieceKind::Knight => "n".to_string(),
-                        _ => "q".to_string(),
-                    }),
-                })));
-                b.promotion_overlay = false;
-                cmd
-            } else {
-                b.promotion_overlay = false;
-                None
+                apply_offline_move(model, from, to, Some(promo));
+                return None;
             }
+            let b = &mut model.board;
+            let cand = b.pending_move.take()?;
+            let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                match_id: String::new(),
+                from: cand.from.to_alg(),
+                to: cand.to.to_alg(),
+                promotion: Some(match promo {
+                    crate::chess::board::PieceKind::Queen => "q".to_string(),
+                    crate::chess::board::PieceKind::Rook => "r".to_string(),
+                    crate::chess::board::PieceKind::Bishop => "b".to_string(),
+                    crate::chess::board::PieceKind::Knight => "n".to_string(),
+                    _ => "q".to_string(),
+                }),
+            })));
+            b.promotion_overlay = false;
+            cmd
         }
         BoardMsg::CancelPromotion => {
             model.board.promotion_overlay = false;
@@ -1574,5 +1624,114 @@ mod tests {
         assert_eq!(model.user.as_ref().unwrap().username, "alice");
         assert_eq!(model.lobby.rating, 1200);
         assert_eq!(model.lobby.wld(), "5W 3L 2D");
+    }
+
+    #[test]
+    fn offline_bot_two_turn_loop() {
+        use crate::chess::board::Color;
+        use crate::chess::board::Square;
+
+        // Set up an offline model playing White vs Black bot.
+        let mut model = base_model();
+        model.config.offline = true;
+        model.screen = Screen::Match;
+        model.board.local_bot_active = true;
+        model.board.local_bot_legend = "carlsen".to_string();
+        model.board.opponent_is_bot = true;
+        model.board.opponent_name = "Magnus Carlsen".to_string();
+        model.board.my_color = Some(Color::White);
+        model.board.side_to_move = Color::White;
+        model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
+
+        let history_before = model.board.move_history.len();
+
+        // ---- Turn 1: White plays e2-e4 ----
+        let from = Square::from_alg("e2").unwrap();
+        let to = Square::from_alg("e4").unwrap();
+        apply_offline_move(&mut model, from, to, None);
+
+        assert_eq!(
+            model.board.side_to_move,
+            Color::Black,
+            "side_to_move should flip to Black after White move"
+        );
+        assert_eq!(
+            model.board.move_history.len(),
+            history_before + 1,
+            "history should record White's move"
+        );
+        assert_eq!(model.board.move_history[0], "e2e4");
+
+        // ---- Turn 2: Black bot moves ----
+        model.board.bot_move_timer_ms = Some(0);
+        model.board.bot_thinking = true;
+
+        let fen_before = model.board.fen.clone();
+        let history_before = model.board.move_history.len();
+
+        // Tick → bot should move immediately (timer at 0).
+        update(&mut model, Msg::Tick);
+
+        // Board changed, history recorded, turn flipped back to White.
+        assert_ne!(
+            model.board.fen, fen_before,
+            "board should change after bot move: {fen_before} vs {}",
+            model.board.fen
+        );
+        assert_eq!(
+            model.board.move_history.len(),
+            history_before + 1,
+            "history should record bot move"
+        );
+        assert_eq!(
+            model.board.side_to_move,
+            Color::White,
+            "side_to_move should flip back to White after bot move"
+        );
+        assert!(
+            !model.board.bot_thinking,
+            "bot thinking should be off after move"
+        );
+        assert_eq!(
+            model.board.bot_move_timer_ms, None,
+            "timer should be cleared after bot move"
+        );
+
+        // ---- Turn 3: White plays again, then bot responds ----
+        model.board.side_to_move = Color::White;
+        let from2 = Square::from_alg("d1").unwrap();
+        let to2 = Square::from_alg("h5").unwrap();
+        apply_offline_move(&mut model, from2, to2, None);
+
+        assert_eq!(
+            model.board.side_to_move,
+            Color::Black,
+            "side_to_move should flip to Black after second White move"
+        );
+        assert_eq!(
+            model.board.move_history.len(),
+            history_before + 2,
+            "history should record both White moves"
+        );
+
+        model.board.bot_move_timer_ms = Some(0);
+        model.board.bot_thinking = true;
+        let fen_before_2 = model.board.fen.clone();
+        update(&mut model, Msg::Tick);
+
+        assert_ne!(
+            model.board.fen, fen_before_2,
+            "board should change after second bot move"
+        );
+        assert_eq!(
+            model.board.side_to_move,
+            Color::White,
+            "side_to_move should flip back to White after second bot move"
+        );
+        assert_eq!(
+            model.board.move_history.len(),
+            history_before + 3,
+            "history should record third move"
+        );
     }
 }

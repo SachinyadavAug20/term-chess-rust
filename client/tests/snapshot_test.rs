@@ -197,6 +197,56 @@ fn match_model() -> Model {
     m
 }
 
+fn offline_match_model() -> Model {
+    let mut config = base_config();
+    config.offline = true;
+    let mut m = Model::new(config);
+    // Start an offline bot match vs Carlsen (White plays first).
+    update(&mut m, Msg::Lobby(LobbyMsg::StartBotMatch));
+    m
+}
+
+#[test]
+fn snapshot_offline_match_board_labels_100x30() {
+    let m = offline_match_model();
+    let buf = render_with_backend(&m, 100, 30, 0);
+    let text = buf_text(&buf);
+    // All 8 file labels must appear (a through h).
+    for c in "abcdefgh".chars() {
+        assert!(
+            text.contains(c),
+            "file label '{c}' missing from board: {text}"
+        );
+    }
+    // No hardcoded Ruy Lopez history.
+    assert!(
+        !text.contains("Bb5"),
+        "hardcoded Bb5 should not appear: {text}"
+    );
+    assert!(
+        !text.contains("Nbd7"),
+        "hardcoded Nbd7 should not appear: {text}"
+    );
+    // History should be empty at start.
+    assert!(
+        text.contains("no moves yet"),
+        "empty history hint missing: {text}"
+    );
+}
+
+#[test]
+fn snapshot_offline_match_board_labels_60x20() {
+    let m = offline_match_model();
+    let buf = render_with_backend(&m, 60, 20, 0);
+    let text = buf_text(&buf);
+    for c in "abcdefgh".chars() {
+        assert!(
+            text.contains(c),
+            "file label '{c}' missing from board: {text}"
+        );
+    }
+}
+
 fn chat_focused_model() -> Model {
     let mut m = match_model();
     update(

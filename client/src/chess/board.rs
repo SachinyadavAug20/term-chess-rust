@@ -149,6 +149,30 @@ impl Board {
         };
         format!("{} {} - - 0 1", rows.join("/"), side)
     }
+
+    /// Apply a move (from/to squares, optional promotion) and return a new Board
+    /// with the move made and side to move flipped. Returns None if no piece
+    /// exists at `from`.
+    pub fn apply_move(
+        &self,
+        from: Square,
+        to: Square,
+        promotion: Option<PieceKind>,
+    ) -> Option<Self> {
+        let piece = self.piece_at(from)?;
+        let mut next = self.clone();
+        let kind = promotion.unwrap_or(piece.kind);
+        next.pieces[to.0 as usize] = Some(Piece {
+            kind,
+            color: piece.color,
+        });
+        next.pieces[from.0 as usize] = None;
+        next.side_to_move = match next.side_to_move {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+        Some(next)
+    }
 }
 
 /// Parse a FEN string into a Board. Returns error on invalid FEN.

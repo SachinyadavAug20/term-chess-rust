@@ -1,4 +1,4 @@
-//! History panel: compact move list.
+//! History panel: compact move list rendered from actual game moves.
 //! Render-only: never mutates `Model`.
 
 use crate::model::Model;
@@ -8,30 +8,35 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-/// The history panel renders the move list.
+/// The history panel renders the move list from the current game.
 pub struct HistoryWidget;
 
 impl HistoryWidget {
-    pub fn render(buf: &mut Buffer, area: Rect, _model: &Model, theme: &Theme) {
+    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         let height = area.height as usize;
+        let history = &model.board.move_history;
 
         let mut lines: Vec<Line> = Vec::new();
-        lines.push(Line::from(Span::styled(
-            "1. e4 e5  2. Nf3 Nc6  3. Bb5 a6",
-            theme.style(Role::Fg),
-        )));
-        lines.push(Line::from(Span::styled(
-            "  4. Ba4 Nf6  5. O-O Be7  6. Re1 b5",
-            theme.style(Role::Fg),
-        )));
-        lines.push(Line::from(Span::styled(
-            "  7. Bb3 d6  8. c3 O-O  9. h3 Nb8",
-            theme.style(Role::Muted),
-        )));
-        lines.push(Line::from(Span::styled(
-            " 10. d4 Nbd7  11. Nbd2 Bb7  12. Bc2 Re8",
-            theme.style(Role::Muted),
-        )));
+        if history.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "— no moves yet —",
+                theme.style(Role::Muted),
+            )));
+        } else {
+            // Render moves in pairs: "1. e4 e5  2. Nf3 Nc6  ..."
+            for (i, chunk) in history.chunks(2).enumerate() {
+                let move_num = i + 1;
+                let mut line = format!("{move_num}. ");
+                for mv in chunk {
+                    line.push_str(mv);
+                    line.push(' ');
+                }
+                // Trim trailing space.
+                line.pop();
+                let style = if i % 2 == 0 { Role::Fg } else { Role::Muted };
+                lines.push(Line::from(Span::styled(line, theme.style(style))));
+            }
+        }
 
         for (i, line) in lines.into_iter().enumerate() {
             if i >= height {

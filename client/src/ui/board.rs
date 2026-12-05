@@ -11,13 +11,15 @@ use crate::ui::theme::{
 use crate::ui::widgets::GlyphSet;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color as RtColor;
+use ratatui::style::{Color as RtColor, Modifier};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
+// Terminal character cells are ~2x taller than wide, so a 6x3 cell ratio
+// yields a visually square tile.
 const BOARD_SIZE: u8 = 8;
-const CELL_W: u16 = 3;
-const CELL_H: u16 = 2;
+const CELL_W: u16 = 6;
+const CELL_H: u16 = 3;
 
 /// The board widget renders an 8x8 grid with pieces, coordinates, and highlights.
 pub struct BoardWidget;
@@ -52,14 +54,24 @@ impl BoardWidget {
         let board_x = inner_area.left() + (inner_area.width.saturating_sub(board_w + 4)) / 2;
         let board_y = inner_area.top() + (inner_area.height.saturating_sub(board_h + 2)) / 2;
 
-        // Top file coordinates.
-        let mut top = String::from("   ");
+        // Top file coordinates — centered over each column.
+        let mut top = String::with_capacity(board_w as usize);
+        for _ in 0..3 {
+            top.push(' ');
+        }
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
-            top.push_str(&format!(" {} ", (b'a' + display_file) as char));
+            let ch = (b'a' + display_file) as char;
+            // 6-wide cell: center the letter with 2 spaces on each side.
+            top.push(' ');
+            top.push(' ');
+            top.push(ch);
+            top.push(' ');
+            top.push(' ');
+            top.push(' ');
         }
         let top_rect = Rect {
-            x: board_x + 2,
+            x: board_x,
             y: board_y.saturating_sub(1),
             width: board_w,
             height: 1,
@@ -72,15 +84,15 @@ impl BoardWidget {
             let display_rank = if flipped { rank } else { 7 - rank };
             let rank_label = (b'1' + display_rank) as char;
 
-            // Left rank coordinate.
+            // Left rank coordinate — centered vertically on middle row of cell.
             let left_rect = Rect {
                 x: board_x.saturating_sub(2),
-                y: board_y + (rank as u16) * CELL_H,
+                y: board_y + (rank as u16) * CELL_H + 1,
                 width: 2,
                 height: 1,
             };
             Paragraph::new(Line::from(Span::styled(
-                format!("{rank_label} "),
+                format!("{rank_label}"),
                 theme.style(Role::Muted),
             )))
             .render(left_rect, buf);
@@ -140,7 +152,7 @@ impl BoardWidget {
                     bg = RtColor::Rgb(BOARD_CURSOR.0, BOARD_CURSOR.1, BOARD_CURSOR.2);
                 }
 
-                // Fill cell background.
+                // Fill cell background (3 rows).
                 let bg_style = theme.style(Role::Bg).bg(bg);
                 for dy in 0..CELL_H {
                     let row_rect = Rect {
@@ -153,30 +165,32 @@ impl BoardWidget {
                         .render(row_rect, buf);
                 }
 
-                // Render piece.
+                // Render piece on middle row of cell, centered horizontally.
                 if let Some(piece) = board_piece_at(model, square) {
                     let piece_str = piece_unicode(piece, glyphs == GlyphSet::Unicode);
-                    let px = x + 1;
-                    let py = y;
+                    // 6-wide cell: center piece at column 3 (offset 2 from left).
+                    let px = x + 2;
+                    let py = y + 1;
                     let piece_rect = Rect {
                         x: px,
                         y: py,
-                        width: 1,
+                        width: 2,
                         height: 1,
                     };
-                    let piece_color = if piece.color == ChessColor::White {
-                        RtColor::Rgb(0xFF, 0xFF, 0xFF)
+                    let mut style = theme.style(Role::Fg).bg(bg);
+                    if piece.color == ChessColor::White {
+                        style = style
+                            .fg(RtColor::Rgb(0xFF, 0xFF, 0xFF))
+                            .add_modifier(Modifier::BOLD);
                     } else {
-                        RtColor::Rgb(0x11, 0x11, 0x11)
-                    };
-                    Paragraph::new(Span::styled(
-                        piece_str,
-                        theme.style(Role::Fg).fg(piece_color).bg(bg),
-                    ))
-                    .render(piece_rect, buf);
+                        style = style
+                            .fg(RtColor::Rgb(0x11, 0x11, 0x11))
+                            .add_modifier(Modifier::BOLD);
+                    }
+                    Paragraph::new(Span::styled(piece_str, style)).render(piece_rect, buf);
                 }
 
-                // Render legal move target dot.
+                // Render legal move target dot on middle row.
                 if legal_targets.contains(&square) {
                     let has_piece = board_piece_at(model, square).is_some();
                     let dot_color = if has_piece {
@@ -194,9 +208,9 @@ impl BoardWidget {
                     };
                     let dot = if has_piece { "⬤" } else { "●" };
                     let dot_rect = Rect {
-                        x: x + 1,
+                        x: x + 2,
                         y: y + 1,
-                        width: 1,
+                        width: 2,
                         height: 1,
                     };
                     Paragraph::new(Span::styled(
@@ -207,28 +221,37 @@ impl BoardWidget {
                 }
             }
 
-            // Right rank coordinate.
+            // Right rank coordinate — centered vertically.
             let right_rect = Rect {
                 x: board_x + board_w,
-                y: board_y + (rank as u16) * CELL_H,
+                y: board_y + (rank as u16) * CELL_H + 1,
                 width: 2,
                 height: 1,
             };
             Paragraph::new(Line::from(Span::styled(
-                format!(" {rank_label}"),
+                format!("{rank_label}"),
                 theme.style(Role::Muted),
             )))
             .render(right_rect, buf);
         }
 
-        // Bottom file coordinates.
-        let mut bottom = String::from("   ");
+        // Bottom file coordinates — centered under each column.
+        let mut bottom = String::with_capacity(board_w as usize);
+        for _ in 0..3 {
+            bottom.push(' ');
+        }
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
-            bottom.push_str(&format!(" {} ", (b'a' + display_file) as char));
+            let ch = (b'a' + display_file) as char;
+            bottom.push(' ');
+            bottom.push(' ');
+            bottom.push(ch);
+            bottom.push(' ');
+            bottom.push(' ');
+            bottom.push(' ');
         }
         let bottom_rect = Rect {
-            x: board_x + 2,
+            x: board_x,
             y: board_y + board_h,
             width: board_w,
             height: 1,

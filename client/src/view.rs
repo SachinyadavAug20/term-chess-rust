@@ -104,11 +104,11 @@ fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Them
     let lines = vec![
         Line::from(vec![
             Span::styled(opp, theme.style(Role::Fg)),
-            Span::styled(format!("  {w_min}:{w_sec:02}"), theme.style(Role::Accent)),
+            Span::styled(format!("   {w_min}:{w_sec:02}"), theme.style(Role::Accent)),
         ]),
         Line::from(vec![
             Span::styled(format!(" {me}  {turn}"), theme.style(Role::Fg)),
-            Span::styled(format!("{b_min}:{b_sec:02}"), theme.style(Role::Accent)),
+            Span::styled(format!("   {b_min}:{b_sec:02}"), theme.style(Role::Accent)),
         ]),
     ];
     let text: ratatui::text::Text = lines.into_iter().collect();

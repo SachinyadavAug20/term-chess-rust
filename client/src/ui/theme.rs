@@ -115,8 +115,8 @@ pub const LEGEND_COLORS: &[(u8, u8, u8)] = &[
 ];
 
 /// Chessboard square colors (classic tournament contrast).
-pub const BOARD_LIGHT: (u8, u8, u8) = (0xEA, 0xDA, 0xB8); // warm cream
-pub const BOARD_DARK: (u8, u8, u8) = (0x5C, 0x7C, 0x54); // forest green
+pub const BOARD_LIGHT: (u8, u8, u8) = (0xC9, 0xB2, 0x8B); // warm tan
+pub const BOARD_DARK: (u8, u8, u8) = (0x4E, 0x6E, 0x4A); // deep forest green
 
 /// Board highlight colors.
 pub const BOARD_CURSOR: (u8, u8, u8) = (0xFA, 0xCC, 0x15); // bright gold
