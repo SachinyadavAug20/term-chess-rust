@@ -46,101 +46,102 @@ fn piece_color(color: ChessColor) -> RtColor {
 /// pixels of padding on all four sides).
 /// '.' = transparent, 'X' = filled
 const PIECE_SILHOUETTES: [[&str; 12]; 6] = [
-    // Pawn — small round head, narrow collar, wide flared base; visibly
-    // smaller and shorter than the major pieces (content rows 4-10 only).
+    // Pawn — small round head, narrow collar, tapered stem, wide flared base;
+    // visibly smaller and shorter than the major pieces. Each braille band
+    // is column-uniform so every cell is solid or empty space - no dots.
     [
+        "............", // top margin (row 0)
         "............",
         "............",
         "............",
-        "............",
+        "....XXXX....", // head: uniform -> solid cells (band 1)
         "....XXXX....",
         "....XXXX....",
         "....XXXX....",
-        "....XXXX....",
+        "..XXXXXXXX..", // wide base: uniform -> solid cells (band 2)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............",
+        "............", // bottom margin (row 11)
     ],
     // Knight — curved horse neck, pointed ear, distinct snout/jaw, mane
-    // curve, wide base. Full height (tall).
+    // curve, wide base. Full height (tall). Column-uniform bands.
     [
-        "............",
+        "............", // top margin
+        "....XXXX....", // head/ear top (band 0, rows 1-3 uniform)
         "....XXXX....",
         "....XXXX....",
-        "....XXXX....",
-        "....XXXX....",
-        "....XXXX....",
+        "..XXXXXXXX..", // neck+mane (band 1, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
+        "..XXXXXXXX..", // wide base (band 2, rows 8-10 uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "............",
+        "............", // bottom margin
     ],
     // Bishop — pointed miter with tiny top orb and diagonal notch,
-    // narrow waist, flared base. Full height (tall).
+    // narrow waist, flared base. Full height (tall). Column-uniform bands.
     [
-        "............",
+        "............", // top margin
+        "....XXXX....", // miter top (band 0, uniform)
         "....XXXX....",
         "....XXXX....",
-        "....XXXX....",
+        "..XXXXXXXX..", // shoulders (band 1, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
+        "..XXXXXXXX..", // flared base (band 2, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............",
+        "............", // bottom margin
     ],
     // Rook — 3-tooth battlements with clear gaps, straight tower,
-    // flared base. Full height (tall).
+    // flared base. Full height (tall). Column-uniform bands.
     [
-        "............",
+        "............", // top margin
+        "..XX....XX..", // battlements (band 0: teeth + gaps uniform)
         "..XX....XX..",
         "..XX....XX..",
-        "..XX....XX..",
+        "..XXXXXXXX..", // tower (band 1, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
+        "..XXXXXXXX..", // flared base (band 2, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............",
+        "............", // bottom margin
     ],
     // Queen — 3-point coronet with tiny orbs, graceful tapered waist,
-    // wide base. Full height (tall).
+    // wide base. Full height (tall). Column-uniform bands.
     [
-        "............",
+        "............", // top margin
+        "..XX....XX..", // coronet points (band 0, uniform)
         "..XX....XX..",
         "..XX....XX..",
-        "..XX....XX..",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "....XXXX....",
-        "....XXXX....",
+        "..XXXXXXXX..", // shoulders (band 1, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "............",
+        "..XXXXXXXX..", // wide base (band 2, uniform)
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "............", // bottom margin
     ],
     // King — clear + cross crown, rounded crown, collar, wide base
-    // (tallest piece). Full height (tall).
+    // (tallest piece). Full height (tall). Column-uniform bands.
     [
-        "............",
+        "............", // top margin
+        "..XXXXXXXX..", // cross crown top (band 0, uniform)
+        "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "....XXXX....", // crown/collar (band 1, uniform)
         "....XXXX....",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
         "....XXXX....",
         "....XXXX....",
+        "..XXXXXXXX..", // wide base (band 2, uniform)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............",
+        "............", // bottom margin
     ],
 ];
 
