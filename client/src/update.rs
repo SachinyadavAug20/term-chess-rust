@@ -872,6 +872,20 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             } else {
                 b.selected_square = Some(b.cursor_square);
                 b.legal_targets.clear();
+                // In offline mode, compute legal targets for the selected piece
+                // so Enter can validate the move target.
+                if model.config.offline && b.side_to_move == b.my_color.unwrap_or(Color::White) {
+                    let board = b.board();
+                    let my_color = b.my_color.unwrap_or(Color::White);
+                    let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
+                    let moves: Vec<Square> = bot
+                        .legal_moves(&board)
+                        .iter()
+                        .filter(|m| m.from == b.cursor_square)
+                        .map(|m| m.to)
+                        .collect();
+                    b.legal_targets = moves;
+                }
             }
             None
         }
@@ -912,6 +926,19 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 }
             } else {
                 b.selected_square = Some(b.cursor_square);
+                // In offline mode, compute legal targets for the selected piece.
+                if model.config.offline && b.side_to_move == b.my_color.unwrap_or(Color::White) {
+                    let board = b.board();
+                    let my_color = b.my_color.unwrap_or(Color::White);
+                    let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
+                    let moves: Vec<Square> = bot
+                        .legal_moves(&board)
+                        .iter()
+                        .filter(|m| m.from == b.cursor_square)
+                        .map(|m| m.to)
+                        .collect();
+                    b.legal_targets = moves;
+                }
                 None
             }
         }
@@ -1796,9 +1823,9 @@ mod tests {
 
         let history_before = model.board.move_history.len();
 
-        // ---- Turn 1: White plays e2-e4 ----
-        let from = Square::from_alg("e2").unwrap();
-        let to = Square::from_alg("e4").unwrap();
+        // ---- Turn 1: White plays g2-g3 ----
+        let from = Square::from_alg("g2").unwrap();
+        let to = Square::from_alg("g3").unwrap();
         let board = model.board.board();
         apply_offline_move(&mut model, from, to, None, &board);
 
@@ -1812,7 +1839,7 @@ mod tests {
             history_before + 1,
             "history should record White's move"
         );
-        assert_eq!(model.board.move_history[0], "e2e4");
+        assert_eq!(model.board.move_history[0], "g2g3");
 
         // ---- Turn 2: Black bot moves ----
         model.board.bot_move_timer_ms = Some(0);
@@ -1847,6 +1874,29 @@ mod tests {
         assert_eq!(
             model.board.bot_move_timer_ms, None,
             "timer should be cleared after bot move"
+        );
+        // Clocks never go negative.
+        assert!(
+            model.board.clocks_white_ms >= 0,
+            "white clock should not be negative: {}",
+            model.board.clocks_white_ms
+        );
+        assert!(
+            model.board.clocks_black_ms >= 0,
+            "black clock should not be negative: {}",
+            model.board.clocks_black_ms
+        );
+        // Black's piece position on rank 7 or 8 should have changed.
+        let black_on_back_rank = 8usize;
+        let board_after = crate::chess::board::parse_fen(&model.board.fen).unwrap();
+        let black_pieces_on_78: usize = (0..16)
+            .map(|sq| board_after.piece_at(crate::chess::board::Square(sq)))
+            .filter(|p| matches!(p, Some(p) if p.color == crate::chess::board::Color::Black))
+            .count();
+        assert!(
+            black_pieces_on_78 < black_on_back_rank,
+            "black should have moved a piece off the back rank: {} pieces remain",
+            black_pieces_on_78
         );
 
         // ---- Turn 3: White plays again, then bot responds ----
