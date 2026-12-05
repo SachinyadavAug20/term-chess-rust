@@ -1,88 +1,58 @@
 //! Board widget: high-contrast chessboard with coordinates, legal-move dots,
-//! check highlight, move flash, and clean centered Unicode piece glyphs.
+//! check highlight, move flash, and 2.5D sub-pixel piece sprites.
 //! Render-only: never mutates `Model`.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
 use crate::model::Model;
+use crate::ui::pieces::render_piece_to_square;
 use crate::ui::theme::{
     Role, Theme, BOARD_CHECK, BOARD_CURSOR, BOARD_DARK, BOARD_FLASH, BOARD_LAST_MOVE_DARK,
     BOARD_LAST_MOVE_LIGHT, BOARD_LEGAL_CAPTURE, BOARD_LEGAL_EMPTY, BOARD_LIGHT, BOARD_SELECTED,
-    PIECE_BLACK_RIM, PIECE_WHITE_SHADOW,
 };
-use crate::ui::widgets::GlyphSet;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color as RtColor, Modifier};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
-// Terminal character cells are ~2x taller than wide, so a 6x3 cell ratio
-// yields a visually square tile.
+// Terminal character cells are ~2x taller than wide.
+// Cell sizes:
+//   Large:  8 cols × 4 rows → 8×8 pixel canvas per square
+//   Medium: 6 cols × 3 rows → 6×6 pixel canvas per square
+//   Compact: 4 cols × 2 rows → fallback to Unicode glyphs
 const BOARD_SIZE: u8 = 8;
-const CELL_W: u16 = 6;
-const CELL_H: u16 = 3;
+const CELL_W_LARGE: u16 = 8;
+const CELL_H_LARGE: u16 = 4;
+const CELL_W_MEDIUM: u16 = 6;
+const CELL_H_MEDIUM: u16 = 3;
+const CELL_W_COMPACT: u16 = 4;
+const CELL_H_COMPACT: u16 = 2;
 
-/// Unicode chess piece glyphs (filled, bold for instant recognition).
-fn piece_glyph(piece: &Piece) -> &'static str {
-    match (piece.kind, piece.color) {
-        (PieceKind::King, ChessColor::White) => "♔",
-        (PieceKind::Queen, ChessColor::White) => "♕",
-        (PieceKind::Rook, ChessColor::White) => "♖",
-        (PieceKind::Bishop, ChessColor::White) => "♗",
-        (PieceKind::Knight, ChessColor::White) => "♘",
-        (PieceKind::Pawn, ChessColor::White) => "♙",
-        (PieceKind::King, ChessColor::Black) => "♚",
-        (PieceKind::Queen, ChessColor::Black) => "♛",
-        (PieceKind::Rook, ChessColor::Black) => "♜",
-        (PieceKind::Bishop, ChessColor::Black) => "♝",
-        (PieceKind::Knight, ChessColor::Black) => "♞",
-        (PieceKind::Pawn, ChessColor::Black) => "♟",
-    }
+/// Selected cell geometry based on available width.
+#[derive(Clone, Copy)]
+struct CellGeom {
+    cell_w: u16,
+    cell_h: u16,
 }
 
-/// Render a piece glyph centered in a 6x3 tile with 1-char margins on sides.
-fn render_piece(buf: &mut Buffer, x: u16, y: u16, piece: &Piece, bg: RtColor) {
-    let glyph = piece_glyph(piece);
-    let body_color = if piece.color == ChessColor::White {
-        RtColor::Rgb(0xFF, 0xFF, 0xFF)
+/// Choose cell geometry to fill the panel while staying visually square (2:1 col:row).
+fn pick_cell_geometry(inner_width: u16) -> CellGeom {
+    // Board needs 8 * cell_w columns + 4 padding (2 on each side).
+    if inner_width >= 8 * CELL_W_LARGE + 4 {
+        CellGeom {
+            cell_w: CELL_W_LARGE,
+            cell_h: CELL_H_LARGE,
+        }
+    } else if inner_width >= 8 * CELL_W_MEDIUM + 4 {
+        CellGeom {
+            cell_w: CELL_W_MEDIUM,
+            cell_h: CELL_H_MEDIUM,
+        }
     } else {
-        RtColor::Rgb(0x11, 0x11, 0x11)
-    };
-    let rim_color = if piece.color == ChessColor::White {
-        RtColor::Rgb(
-            PIECE_WHITE_SHADOW.0,
-            PIECE_WHITE_SHADOW.1,
-            PIECE_WHITE_SHADOW.2,
-        )
-    } else {
-        RtColor::Rgb(PIECE_BLACK_RIM.0, PIECE_BLACK_RIM.1, PIECE_BLACK_RIM.2)
-    };
-
-    // Middle row: glyph at offset 2-3
-    for (dx, ch) in glyph.chars().enumerate() {
-        let rect = Rect {
-            x: x + 2 + dx as u16,
-            y: y + 1,
-            width: 1,
-            height: 1,
-        };
-        let style = ratatui::style::Style::new()
-            .fg(body_color)
-            .bg(bg)
-            .add_modifier(Modifier::BOLD);
-        Line::from(Span::styled(ch.to_string(), style)).render(rect, buf);
-    }
-
-    // Bottom row: pedestal at offset 2-3
-    for dx in 2..4 {
-        let rect = Rect {
-            x: x + dx as u16,
-            y: y + 2,
-            width: 1,
-            height: 1,
-        };
-        let style = ratatui::style::Style::new().fg(rim_color).bg(bg);
-        Line::from(Span::styled("▀".to_string(), style)).render(rect, buf);
+        CellGeom {
+            cell_w: CELL_W_COMPACT,
+            cell_h: CELL_H_COMPACT,
+        }
     }
 }
 
@@ -92,8 +62,7 @@ pub struct BoardWidget;
 impl BoardWidget {
     /// Render the board into the given area.
     pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
-        let glyphs = GlyphSet::from_config(model.config.ascii);
-        let _ = glyphs;
+        let _ascii = model.config.ascii;
         let flipped = !model.board.orientation_white_bottom;
         let cursor = model.board.cursor_square;
         let selection = model.board.selected_square;
@@ -121,8 +90,11 @@ impl BoardWidget {
         let inner_area = block.inner(area);
         block.render(area, buf);
 
-        let board_w = BOARD_SIZE as u16 * CELL_W;
-        let board_h = BOARD_SIZE as u16 * CELL_H;
+        let geom = pick_cell_geometry(inner_area.width);
+        let use_2d = geom.cell_h >= 3; // 2.5D rendering needs at least 3 rows
+
+        let board_w = BOARD_SIZE as u16 * geom.cell_w;
+        let board_h = BOARD_SIZE as u16 * geom.cell_h;
         let board_x = inner_area.left() + (inner_area.width.saturating_sub(board_w + 4)) / 2;
         let board_y = inner_area.top() + (inner_area.height.saturating_sub(board_h + 2)) / 2;
 
@@ -130,7 +102,7 @@ impl BoardWidget {
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
-            let cx = board_x + (file as u16) * CELL_W + CELL_W / 2;
+            let cx = board_x + (file as u16) * geom.cell_w + geom.cell_w / 2;
             let rect = Rect {
                 x: cx,
                 y: board_y.saturating_sub(1),
@@ -150,9 +122,10 @@ impl BoardWidget {
             let rank_label = (b'1' + display_rank) as char;
 
             // Left rank coordinate — centered vertically on middle row of cell.
+            let left_y = board_y + (rank as u16) * geom.cell_h + geom.cell_h / 2;
             let left_rect = Rect {
                 x: board_x.saturating_sub(2),
-                y: board_y + (rank as u16) * CELL_H + 1,
+                y: left_y,
                 width: 2,
                 height: 1,
             };
@@ -167,8 +140,8 @@ impl BoardWidget {
                 let sq_idx = (display_rank * 8 + display_file) as usize;
                 let square = Square(sq_idx as u8);
 
-                let x = board_x + (file as u16) * CELL_W;
-                let y = board_y + (rank as u16) * CELL_H;
+                let x = board_x + (file as u16) * geom.cell_w;
+                let y = board_y + (rank as u16) * geom.cell_h;
 
                 let is_light = (display_rank + display_file) % 2 == 0;
                 let base_color = if is_light { BOARD_LIGHT } else { BOARD_DARK };
@@ -229,22 +202,62 @@ impl BoardWidget {
                     bg = RtColor::Rgb(BOARD_CURSOR.0, BOARD_CURSOR.1, BOARD_CURSOR.2);
                 }
 
-                // Fill cell background (3 rows x 6 cols).
+                // Fill cell background.
                 let bg_style = theme.style(Role::Bg).bg(bg);
-                for dy in 0..CELL_H {
+                for dy in 0..geom.cell_h {
                     let row_rect = Rect {
                         x,
                         y: y + dy,
-                        width: CELL_W,
+                        width: geom.cell_w,
                         height: 1,
                     };
-                    Line::from(Span::styled(" ".repeat(CELL_W as usize), bg_style))
+                    Line::from(Span::styled(" ".repeat(geom.cell_w as usize), bg_style))
                         .render(row_rect, buf);
                 }
 
-                // Render piece glyph centered in tile with 1-char side margins.
+                // Render piece using 2.5D sub-pixel renderer or fallback Unicode glyph.
                 if let Some(piece) = board_piece_at(model, square) {
-                    render_piece(buf, x, y, &piece, bg);
+                    if use_2d {
+                        let cell_rect = Rect {
+                            x,
+                            y,
+                            width: geom.cell_w,
+                            height: geom.cell_h,
+                        };
+                        render_piece_to_square(buf, cell_rect, &piece, bg);
+                    } else {
+                        // Compact: centered bold Unicode glyph.
+                        let glyph = match (piece.kind, piece.color) {
+                            (PieceKind::King, ChessColor::White) => "♔",
+                            (PieceKind::Queen, ChessColor::White) => "♕",
+                            (PieceKind::Rook, ChessColor::White) => "♖",
+                            (PieceKind::Bishop, ChessColor::White) => "♗",
+                            (PieceKind::Knight, ChessColor::White) => "♘",
+                            (PieceKind::Pawn, ChessColor::White) => "♙",
+                            (PieceKind::King, ChessColor::Black) => "♚",
+                            (PieceKind::Queen, ChessColor::Black) => "♛",
+                            (PieceKind::Rook, ChessColor::Black) => "♜",
+                            (PieceKind::Bishop, ChessColor::Black) => "♝",
+                            (PieceKind::Knight, ChessColor::Black) => "♞",
+                            (PieceKind::Pawn, ChessColor::Black) => "♟",
+                        };
+                        let body_color = if piece.color == ChessColor::White {
+                            RtColor::Rgb(0xFF, 0xFF, 0xFF)
+                        } else {
+                            RtColor::Rgb(0x11, 0x11, 0x11)
+                        };
+                        let px = x + geom.cell_w / 2;
+                        let py = y + geom.cell_h / 2;
+                        let piece_rect = Rect {
+                            x: px,
+                            y: py,
+                            width: 1,
+                            height: 1,
+                        };
+                        let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
+                        style = style.add_modifier(Modifier::BOLD);
+                        Paragraph::new(Span::styled(glyph, style)).render(piece_rect, buf);
+                    }
                 }
 
                 // Render legal move target on middle row.
@@ -264,10 +277,12 @@ impl BoardWidget {
                         )
                     };
                     let dot = if has_piece { "⬤" } else { "●" };
+                    let dot_x = x + geom.cell_w / 2;
+                    let dot_y = y + geom.cell_h / 2;
                     let dot_rect = Rect {
-                        x: x + 2,
-                        y: y + 1,
-                        width: 2,
+                        x: dot_x,
+                        y: dot_y,
+                        width: 1,
                         height: 1,
                     };
                     Paragraph::new(Span::styled(
@@ -281,7 +296,7 @@ impl BoardWidget {
             // Right rank coordinate — centered vertically.
             let right_rect = Rect {
                 x: board_x + board_w,
-                y: board_y + (rank as u16) * CELL_H + 1,
+                y: left_y,
                 width: 2,
                 height: 1,
             };
@@ -296,7 +311,7 @@ impl BoardWidget {
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
-            let cx = board_x + (file as u16) * CELL_W + CELL_W / 2;
+            let cx = board_x + (file as u16) * geom.cell_w + geom.cell_w / 2;
             let rect = Rect {
                 x: cx,
                 y: board_y + board_h,

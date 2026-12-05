@@ -52,7 +52,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                 }
             }
             // Local clock tick: only decrement the active side's clock, clamp at 0.
-            if model.screen == Screen::Match {
+            if model.screen == Screen::Match && !model.board.game_over.shown {
                 let active = model.board.clocks_active;
                 let remaining = match active {
                     Color::White => &mut model.board.clocks_white_ms,
@@ -251,6 +251,8 @@ fn apply_offline_move(
             Color::White => Color::Black,
             Color::Black => Color::White,
         };
+        // Keep clocks_active in sync with side_to_move so the correct clock ticks.
+        model.board.clocks_active = model.board.side_to_move;
         model.board.in_check = false;
         model.board.selected_square = None;
         model.board.legal_targets.clear();
@@ -518,8 +520,9 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         // Focus-specific input
         match focus {
             FocusMode::Board => match code {
-                // Square typing: file (a-h) sets pending file for two-char square jump.
-                KeyCode::Char(c) if c.is_ascii_lowercase() && ('a'..='h').contains(&c) => {
+                // Square typing: file (a-g) sets pending file for two-char square jump.
+                // (h and l are reserved for cursor movement in vim style.)
+                KeyCode::Char(c) if c.is_ascii_lowercase() && ('a'..='g').contains(&c) => {
                     model.board.square_typing_file = Some(c);
                     return None;
                 }
@@ -542,7 +545,13 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                         BoardMsg::CyclePiece(c.to_ascii_lowercase()),
                     );
                 }
-                // Cursor movement (Vim keys j/k/l, arrow keys; h is used for square typing).
+                // Cursor movement (Vim keys hjkl + arrow keys).
+                KeyCode::Char('h') | KeyCode::Left => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: -1, dy: 0 },
+                    );
+                }
                 KeyCode::Char('j') | KeyCode::Down => {
                     return crate::update::update_board(
                         model,
@@ -559,12 +568,6 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 1, dy: 0 },
-                    );
-                }
-                KeyCode::Left => {
-                    return crate::update::update_board(
-                        model,
-                        BoardMsg::MoveCursor { dx: -1, dy: 0 },
                     );
                 }
                 KeyCode::Char('H') => {
@@ -813,6 +816,7 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
                     Color::Black => Color::White,
                 });
                 model.board.side_to_move = Color::White;
+                model.board.clocks_active = Color::White;
                 model.board.opponent_is_bot = true;
                 model.board.opponent_name = legend.1.to_string();
                 model.board.opponent_style = legend.2.to_string();
@@ -1151,6 +1155,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         }
         BoardMsg::Resign => {
             model.board.resign_confirm.shown = true;
+            model.board.promotion_overlay = false;
             None
         }
         BoardMsg::ResignConfirm { confirmed } => {
@@ -1170,6 +1175,9 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             rating_delta,
         } => {
             let b = &mut model.board;
+            // Modal exclusivity: dismiss all other modals when game over appears.
+            b.resign_confirm.shown = false;
+            b.promotion_overlay = false;
             b.game_over = GameOverModel {
                 result,
                 reason,
@@ -1365,11 +1373,11 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
                 .collect();
             b.clocks_white_ms = 0;
             b.clocks_black_ms = 0;
-            b.clocks_active = Color::White;
             b.side_to_move = match sync.turn.as_str() {
                 "black" => Color::Black,
                 _ => Color::White,
             };
+            b.clocks_active = b.side_to_move;
             // Captured pieces
             b.captured_white.clear();
             b.captured_black.clear();

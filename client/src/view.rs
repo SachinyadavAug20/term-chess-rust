@@ -7,7 +7,7 @@ use crate::ui::{board, chat, help, history, lobby, status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::{Clear, Paragraph, Widget};
 
 /// Render the full frame for `model` into `buf`.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
@@ -31,23 +31,33 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                 .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
                 .split(chunks[0]);
             board::BoardWidget::render(buf, bchunks[0], model, &theme);
-            let right_chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(5),
-                    Constraint::Min(0),
-                    Constraint::Length(8),
-                ])
-                .split(bchunks[1]);
+            let right_chunks = if model.config.offline {
+                // Hide chat in offline mode; give vertical space to history.
+                Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Length(5), Constraint::Min(0)])
+                    .split(bchunks[1])
+            } else {
+                Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(5),
+                        Constraint::Min(0),
+                        Constraint::Length(8),
+                    ])
+                    .split(bchunks[1])
+            };
             render_match_header(buf, right_chunks[0], model, &theme);
             history::HistoryWidget::render(buf, right_chunks[1], model, &theme);
-            chat::ChatWidget::render(
-                buf,
-                right_chunks[2],
-                model,
-                &theme,
-                matches!(model.board.focus, crate::model::FocusMode::Chat),
-            );
+            if !model.config.offline {
+                chat::ChatWidget::render(
+                    buf,
+                    right_chunks[2],
+                    model,
+                    &theme,
+                    matches!(model.board.focus, crate::model::FocusMode::Chat),
+                );
+            }
             if model.board.command.open {
                 render_command_palette(buf, bchunks[0], model, &theme);
             }
@@ -93,6 +103,19 @@ fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Them
         .as_ref()
         .map(|u| u.username.as_str())
         .unwrap_or("you");
+    let my_color = b.my_color.unwrap_or(Color::White);
+    // Opponent clock = the clock of the player who is NOT me.
+    let (opp_min, opp_sec) = if my_color == Color::White {
+        (b_min, b_sec)
+    } else {
+        (w_min, w_sec)
+    };
+    // My clock = my own clock.
+    let (my_min, my_sec) = if my_color == Color::White {
+        (w_min, w_sec)
+    } else {
+        (b_min, b_sec)
+    };
     let turn = if model.config.offline && b.local_bot_active {
         if b.side_to_move == b.my_color.unwrap_or(Color::White) {
             "  your turn"
@@ -119,39 +142,45 @@ fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Them
         std::cmp::Ordering::Less => format!(" {material_delta}"),
         std::cmp::Ordering::Equal => "".to_string(),
     };
-    // Captured piece letters (my captures = opp's pieces shown on my side).
+    // Captured piece symbols: my captures shown as black pieces, opp captures as white pieces.
     let captured_letters: String = b
         .captured_black
         .iter()
         .map(|k| match k {
-            PieceKind::Pawn => "p",
-            PieceKind::Knight => "n",
-            PieceKind::Bishop => "b",
-            PieceKind::Rook => "r",
-            PieceKind::Queen => "q",
-            PieceKind::King => "k",
+            PieceKind::Pawn => "♟",
+            PieceKind::Knight => "♞",
+            PieceKind::Bishop => "♝",
+            PieceKind::Rook => "♜",
+            PieceKind::Queen => "♛",
+            PieceKind::King => "♚",
         })
         .collect();
     let opp_captured_letters: String = b
         .captured_white
         .iter()
         .map(|k| match k {
-            PieceKind::Pawn => "P",
-            PieceKind::Knight => "N",
-            PieceKind::Bishop => "B",
-            PieceKind::Rook => "R",
-            PieceKind::Queen => "Q",
-            PieceKind::King => "K",
+            PieceKind::Pawn => "♙",
+            PieceKind::Knight => "♘",
+            PieceKind::Bishop => "♗",
+            PieceKind::Rook => "♖",
+            PieceKind::Queen => "♕",
+            PieceKind::King => "♔",
         })
         .collect();
     let lines = vec![
         Line::from(vec![
             Span::styled(opp, theme.style(Role::Fg)),
-            Span::styled(format!("   {w_min}:{w_sec:02}"), theme.style(Role::Accent)),
+            Span::styled(
+                format!("   {opp_min}:{opp_sec:02}"),
+                theme.style(Role::Accent),
+            ),
         ]),
         Line::from(vec![
             Span::styled(format!(" {me}  {turn}"), theme.style(Role::Fg)),
-            Span::styled(format!("   {b_min}:{b_sec:02}"), theme.style(Role::Accent)),
+            Span::styled(
+                format!("   {my_min}:{my_sec:02}"),
+                theme.style(Role::Accent),
+            ),
         ]),
         Line::from(vec![
             Span::styled("  Captured: ", theme.style(Role::Muted)),
@@ -199,6 +228,16 @@ fn render_error(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         Line::from(Span::styled("error", theme.style(Role::Error))),
         Line::from(Span::styled(text, theme.style(Role::Fg))),
     ];
+    // Clear the area first so nothing bleeds through.
+    Clear.render(
+        Rect {
+            x: x.saturating_sub(1),
+            y: y.saturating_sub(1),
+            width: inner_w as u16 + 2,
+            height: 6,
+        },
+        buf,
+    );
     let paragraph = Paragraph::new(lines).block(
         ratatui::widgets::Block::default()
             .borders(ratatui::widgets::Borders::ALL)
@@ -298,6 +337,8 @@ fn render_resign_confirm(buf: &mut Buffer, area: Rect, theme: &Theme) {
         width: w,
         height: 6,
     };
+    // Clear first so nothing bleeds through.
+    Clear.render(rect, buf);
     let inner = frame(buf, rect, Some("resign"), theme.style(Role::Warn));
     let lines: Vec<Line> = vec![
         Line::from(""),
@@ -336,14 +377,20 @@ fn render_game_over(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) 
         width: w,
         height: 9,
     };
+    // Clear first so nothing bleeds through.
+    Clear.render(rect, buf);
     let inner = frame(buf, rect, Some("game over"), theme.style(Role::Error));
     let my_delta = go.rating_delta;
-    let delta_text = match my_delta {
-        d if d > 0 => format!("rating +{d}"),
-        d if d < 0 => format!("rating {d}"),
-        _ => "rating 0".to_string(),
+    let delta_text = if model.config.offline {
+        "".to_string()
+    } else {
+        match my_delta {
+            d if d > 0 => format!("rating +{d}"),
+            d if d < 0 => format!("rating {d}"),
+            _ => "rating 0".to_string(),
+        }
     };
-    let final_move = go.final_move.as_deref().unwrap_or("-").to_string();
+    let final_move = go.final_move.as_deref().unwrap_or("—").to_string();
     let mut lines: Vec<Line> = vec![];
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -358,13 +405,15 @@ fn render_game_over(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) 
         format!("  final move: {final_move}"),
         theme.style(Role::Muted),
     )));
-    lines.push(Line::from(Span::styled(
-        format!("  {delta_text}"),
-        theme.style(Role::Accent),
-    )));
+    if !delta_text.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("  {delta_text}"),
+            theme.style(Role::Accent),
+        )));
+    }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  [r] rematch   [l] lobby",
+        "  [r] rematch   [l] lobby   [q] quit",
         theme.style(Role::Fg),
     )));
     let text: ratatui::text::Text = lines.iter().cloned().collect();

@@ -5,6 +5,7 @@ pub mod chat;
 pub mod help;
 pub mod history;
 pub mod lobby;
+pub mod pieces;
 pub mod status;
 pub mod theme;
 pub mod widgets;
