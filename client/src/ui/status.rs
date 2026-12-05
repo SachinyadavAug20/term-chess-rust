@@ -36,7 +36,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, _tick:
                 " j/k or ↑↓ move · Enter select · ? help · q quit"
             }
         }
-        Screen::Match => " P/N/B/R/Q/K piece · a-h/1-8 square · arrows/Enter move · Tab target · v style · q resign · ? help",
+        Screen::Match => " P/N/B/R/Q/K piece · a-h/1-8 square · arrows/Enter move · Tab target · v style · Ctrl+R resign · ? help",
     };
 
     let line = Line::from(vec![

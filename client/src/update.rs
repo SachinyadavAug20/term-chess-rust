@@ -110,13 +110,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                             model.board.bot_move_timer_ms = None;
                             // Bot moves now.
                             use crate::chess::board::parse_fen;
-                            let board = parse_fen(&model.board.fen).unwrap_or_default();
+                            let mut board = parse_fen(&model.board.fen).unwrap_or_default();
                             let mut bot = crate::chess::bot::OfflineBot::new(
                                 &model.board.local_bot_legend,
                                 bot_color,
                             );
                             if let Some(mv) = bot.pick_move(&board) {
-                                apply_offline_move(model, mv.from, mv.to, mv.promotion, &board);
+                                apply_offline_move(model, mv.from, mv.to, mv.promotion, &mut board);
                             }
                         }
                     }
@@ -237,7 +237,7 @@ fn apply_offline_move(
     from: Square,
     to: Square,
     promotion: Option<PieceKind>,
-    board: &crate::chess::board::Board,
+    board: &mut crate::chess::board::Board,
 ) {
     // Record captured piece before the move overwrites it.
     if let Some(captured) = board.piece_at(to) {
@@ -770,14 +770,14 @@ fn handle_board_click(model: &mut Model, sq: Square) {
         return;
     }
 
-    let board = b.board();
+    let mut board = b.board();
     let my_color = b.my_color.unwrap_or(Color::White);
 
     // If a piece is already selected and this square is a legal target, move there.
     if let Some(from) = b.selected_square {
         if b.legal_targets.contains(&sq) {
             if model.config.offline {
-                apply_offline_move(model, from, sq, None, &board);
+                apply_offline_move(model, from, sq, None, &mut board);
             }
             return;
         }
@@ -1091,8 +1091,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                     };
                     if model.config.offline {
                         // Apply the move locally for offline play.
-                        let board = b.board();
-                        apply_offline_move(model, from, to, None, &board);
+                        let mut board = b.board();
+                        apply_offline_move(model, from, to, None, &mut board);
                         return None;
                     }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
@@ -1142,7 +1142,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         BoardMsg::SubmitInput => {
             let b = &mut model.board;
             let input = std::mem::take(&mut b.move_input);
-            let board = b.board();
+            let mut board = b.board();
             match parse_input(&input, &board) {
                 Ok(cand) => {
                     if model.config.offline {
@@ -1150,7 +1150,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                         if b.side_to_move != b.my_color.unwrap_or(Color::White) {
                             return None;
                         }
-                        apply_offline_move(model, cand.from, cand.to, cand.promotion, &board);
+                        apply_offline_move(model, cand.from, cand.to, cand.promotion, &mut board);
                         return None;
                     }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
@@ -1191,8 +1191,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                     let cand = b.pending_move.take()?;
                     (cand.from, cand.to)
                 };
-                let board = model.board.board();
-                apply_offline_move(model, from, to, Some(promo), &board);
+                let mut board = model.board.board();
+                apply_offline_move(model, from, to, Some(promo), &mut board);
                 return None;
             }
             let b = &mut model.board;
@@ -1448,8 +1448,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             if let Some(from) = b.selected_square {
                 if b.legal_targets.contains(&sq) {
                     if model.config.offline {
-                        let board = b.board();
-                        apply_offline_move(model, from, sq, None, &board);
+                        let mut board = b.board();
+                        apply_offline_move(model, from, sq, None, &mut board);
                     }
                     return None;
                 }
@@ -2036,8 +2036,8 @@ mod tests {
         // ---- Turn 1: White plays g2-g3 ----
         let from = Square::from_alg("g2").unwrap();
         let to = Square::from_alg("g3").unwrap();
-        let board = model.board.board();
-        apply_offline_move(&mut model, from, to, None, &board);
+        let mut board = model.board.board();
+        apply_offline_move(&mut model, from, to, None, &mut board);
 
         assert_eq!(
             model.board.side_to_move,
@@ -2113,8 +2113,8 @@ mod tests {
         model.board.side_to_move = Color::White;
         let from2 = Square::from_alg("d1").unwrap();
         let to2 = Square::from_alg("h5").unwrap();
-        let board2 = model.board.board();
-        apply_offline_move(&mut model, from2, to2, None, &board2);
+        let mut board2 = model.board.board();
+        apply_offline_move(&mut model, from2, to2, None, &mut board2);
 
         assert_eq!(
             model.board.side_to_move,
