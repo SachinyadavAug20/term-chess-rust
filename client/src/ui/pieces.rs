@@ -42,106 +42,105 @@ fn piece_color(color: ChessColor) -> RtColor {
 
 /// 12×12 pixel silhouettes for each piece kind.
 /// Index = kind as usize: 0=pawn, 1=knight, 2=bishop, 3=rook, 4=queen, 5=king.
-/// Columns 0-1 and 10-11 and rows 0 and 11 are always empty (1–2 empty
-/// pixels of padding on all four sides).
+/// Band ty=0 (rows 0-3) is always empty: top padding cell column and also
+/// guarantees no piece touches the tile above (its row 0 is empty too).
+/// Band ty=1 (rows 4-7) and ty=2 (rows 8-11) are column-uniform: all four
+/// rows of a band are identical, so every occupied braille cell is fully
+/// solid (U+28FF) or fully empty — no partial dots. Cell columns 0 and 5
+/// (bitmap cols 0-1 and 10-11) are always empty for left/right padding.
 /// '.' = transparent, 'X' = filled
 const PIECE_SILHOUETTES: [[&str; 12]; 6] = [
-    // Pawn — small round head, narrow collar, tapered stem, wide flared base;
-    // visibly smaller and shorter than the major pieces. Each braille band
-    // is column-uniform so every cell is solid or empty space - no dots.
+    // Pawn — small head, narrow collar, wide flared base; visibly smaller
+    // and shorter than the major pieces.
     [
-        "............", // top margin (row 0)
+        "............", // ty=0 top padding
         "............",
         "............",
         "............",
-        "....XXXX....", // head: uniform -> solid cells (band 1)
+        "....XXXX....", // ty=1 head (cells 2-3 solid)
         "....XXXX....",
         "....XXXX....",
         "....XXXX....",
-        "..XXXXXXXX..", // wide base: uniform -> solid cells (band 2)
+        "..XXXXXXXX..", // ty=2 wide base (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "............", // bottom margin (row 11)
+        "..XXXXXXXX..",
     ],
-    // Knight — curved horse neck, pointed ear, distinct snout/jaw, mane
-    // curve, wide base. Full height (tall). Column-uniform bands.
+    // Knight — horse head/ear, mane curve, wide base.
     [
-        "............", // top margin
-        "....XXXX....", // head/ear top (band 0, rows 1-3 uniform)
+        "............", // ty=0 top padding
+        "............",
+        "............",
+        "............",
+        "....XXXX....", // ty=1 head (cells 2-3 solid)
         "....XXXX....",
         "....XXXX....",
-        "..XXXXXXXX..", // neck+mane (band 1, uniform)
+        "....XXXX....",
+        "..XXXXXXXX..", // ty=2 body + wide base (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..", // wide base (band 2, rows 8-10 uniform)
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............", // bottom margin
     ],
-    // Bishop — pointed miter with tiny top orb and diagonal notch,
-    // narrow waist, flared base. Full height (tall). Column-uniform bands.
+    // Bishop — pointed miter top, narrow waist, flared base.
     [
-        "............", // top margin
-        "....XXXX....", // miter top (band 0, uniform)
+        "............", // ty=0 top padding
+        "............",
+        "............",
+        "............",
+        "....XXXX....", // ty=1 miter top (cells 2-3 solid)
         "....XXXX....",
         "....XXXX....",
-        "..XXXXXXXX..", // shoulders (band 1, uniform)
+        "....XXXX....",
+        "..XXXXXXXX..", // ty=2 flared base (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..", // flared base (band 2, uniform)
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............", // bottom margin
     ],
     // Rook — 3-tooth battlements with clear gaps, straight tower,
-    // flared base. Full height (tall). Column-uniform bands.
+    // flared base.
     [
-        "............", // top margin
-        "..XX....XX..", // battlements (band 0: teeth + gaps uniform)
+        "............", // ty=0 top padding
+        "............",
+        "............",
+        "............",
+        "..XX....XX..", // ty=1 battlements (cells 1 and 4 solid, gap in middle)
         "..XX....XX..",
         "..XX....XX..",
-        "..XXXXXXXX..", // tower (band 1, uniform)
+        "..XX....XX..",
+        "..XXXXXXXX..", // ty=2 tower + flared base (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..", // flared base (band 2, uniform)
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............", // bottom margin
     ],
-    // Queen — 3-point coronet with tiny orbs, graceful tapered waist,
-    // wide base. Full height (tall). Column-uniform bands.
+    // Queen — coronet points, graceful tapered waist, wide base.
     [
-        "............", // top margin
-        "..XX....XX..", // coronet points (band 0, uniform)
+        "............", // ty=0 top padding
+        "............",
+        "............",
+        "............",
+        "..XX....XX..", // ty=1 coronet (cells 1 and 4 solid, center gap)
         "..XX....XX..",
         "..XX....XX..",
-        "..XXXXXXXX..", // shoulders (band 1, uniform)
+        "..XX....XX..",
+        "..XXXXXXXX..", // ty=2 wide base (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..", // wide base (band 2, uniform)
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............", // bottom margin
     ],
-    // King — clear + cross crown, rounded crown, collar, wide base
-    // (tallest piece). Full height (tall). Column-uniform bands.
+    // King — clear crown with cross stem, collar, wide base (tallest).
     [
-        "............", // top margin
-        "..XXXXXXXX..", // cross crown top (band 0, uniform)
+        "............", // ty=0 top padding
+        "............",
+        "............",
+        "............",
+        "..XXXXXXXX..", // ty=1 crown (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "....XXXX....", // crown/collar (band 1, uniform)
+        "..XXXXXXXX..",
+        "....XXXX....", // ty=2 narrow collar/stem (cells 2-3 solid)
         "....XXXX....",
         "....XXXX....",
         "....XXXX....",
-        "..XXXXXXXX..", // wide base (band 2, uniform)
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "............", // bottom margin
     ],
 ];
 
@@ -263,13 +262,14 @@ mod tests {
                 assert_eq!(bytes[11], b'.', "right margin must be empty in {row:?}");
             }
         }
-        // Top and bottom rows must be empty
+        // Top band (ty=0, rows 0-3) is always empty: top padding cell column
+        // and guarantees no piece touches the tile above (its row 0 is empty
+        // too, since ty=0 is empty for every piece).
         for silhouette in PIECE_SILHOUETTES.iter() {
-            assert_eq!(silhouette[0], "............", "top margin must be empty");
-            assert_eq!(
-                silhouette[11], "............",
-                "bottom margin must be empty"
-            );
+            assert_eq!(silhouette[0], "............", "top band must be empty");
+            assert_eq!(silhouette[1], "............", "top band must be empty");
+            assert_eq!(silhouette[2], "............", "top band must be empty");
+            assert_eq!(silhouette[3], "............", "top band must be empty");
         }
     }
 
