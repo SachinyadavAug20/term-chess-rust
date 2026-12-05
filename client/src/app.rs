@@ -46,9 +46,17 @@ impl App {
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel::<Cmd>();
         let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Msg>();
 
-        let ws = WsClient::new(self.config.server_url.clone(), inbound_tx, outbound_rx);
-        let ws_running = ws.running();
-        let _ws_handle = ws.spawn();
+        // Offline mode: no websocket needed. Skip spawning the WsClient task
+        // and go straight to the lobby with a connected state.
+        let ws_running = if self.config.offline {
+            let _ = inbound_tx.send(Inbound::Connected);
+            Arc::new(AtomicBool::new(true))
+        } else {
+            let ws = WsClient::new(self.config.server_url.clone(), inbound_tx, outbound_rx);
+            let ws_running = ws.running();
+            let _ws_handle = ws.spawn();
+            ws_running
+        };
 
         // Input thread: blocking crossterm reads -> Msg::Input.
         let input_tx = msg_tx.clone();
@@ -70,11 +78,9 @@ impl App {
         tokio::pin!(tick_interval);
 
         let mut model = Model::new(self.config.clone());
-        // Auto-connect on startup unless `--manual-connect` was passed: go
-        // straight into the lobby (connecting state) instead of showing the
-        // connect screen. The WsClient task is already establishing the
-        // websocket, so we only mirror the state here.
-        if !self.config.manual_connect {
+        // Auto-connect on startup unless `--manual-connect` was passed.
+        // Offline mode skips the connect screen entirely.
+        if !self.config.manual_connect && !self.config.offline {
             model.screen = Screen::Lobby;
             model.conn = ConnState::Connecting;
         }

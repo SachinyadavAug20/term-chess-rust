@@ -72,9 +72,14 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
 }
 
 fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    use crate::chess::board::Color;
     let b = &model.board;
     let opp = if b.opponent_is_bot {
-        format!(" [BOT · {}]", b.opponent_name)
+        if model.config.offline {
+            format!(" [OFFLINE BOT · {}]", b.opponent_name)
+        } else {
+            format!(" [BOT · {}]", b.opponent_name)
+        }
     } else {
         format!(" {}", b.opponent_name)
     };
@@ -87,13 +92,22 @@ fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Them
         .as_ref()
         .map(|u| u.username.as_str())
         .unwrap_or("you");
+    let turn = if model.config.offline && b.local_bot_active {
+        if b.side_to_move == b.my_color.unwrap_or(Color::White) {
+            "  your turn"
+        } else {
+            "  bot thinking"
+        }
+    } else {
+        ""
+    };
     let lines = vec![
         Line::from(vec![
             Span::styled(opp, theme.style(Role::Fg)),
             Span::styled(format!("  {w_min}:{w_sec:02}"), theme.style(Role::Accent)),
         ]),
         Line::from(vec![
-            Span::styled(format!(" {me}  "), theme.style(Role::Fg)),
+            Span::styled(format!(" {me}  {turn}"), theme.style(Role::Fg)),
             Span::styled(format!("{b_min}:{b_sec:02}"), theme.style(Role::Accent)),
         ]),
     ];

@@ -118,6 +118,37 @@ impl Board {
     pub fn piece_at(&self, square: Square) -> Option<Piece> {
         self.pieces[square.0 as usize]
     }
+
+    /// Render the board as a simple FEN string (piece placement + side to move).
+    pub fn to_simple_fen(&self) -> String {
+        let mut rows: Vec<String> = Vec::new();
+        for rank in (0..8).rev() {
+            let mut row = String::new();
+            let mut empty = 0u8;
+            for file in 0..8 {
+                let sq = Square(rank * 8 + file);
+                match self.piece_at(sq) {
+                    None => empty += 1,
+                    Some(p) => {
+                        if empty > 0 {
+                            row.push(char::from_digit(empty.into(), 10).unwrap());
+                            empty = 0;
+                        }
+                        row.push(p.symbol());
+                    }
+                }
+            }
+            if empty > 0 {
+                row.push(char::from_digit(empty.into(), 10).unwrap());
+            }
+            rows.push(row);
+        }
+        let side = match self.side_to_move {
+            Color::White => "w",
+            Color::Black => "b",
+        };
+        format!("{} {} - - 0 1", rows.join("/"), side)
+    }
 }
 
 /// Parse a FEN string into a Board. Returns error on invalid FEN.

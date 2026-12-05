@@ -76,6 +76,7 @@ async fn e2e_auth_handshake() {
         color: ColorChoice::Never,
         version: "test".into(),
         manual_connect: false,
+        offline: false,
     });
     model.screen = Screen::Lobby;
 

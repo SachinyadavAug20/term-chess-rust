@@ -291,13 +291,16 @@ pub struct BoardModel {
     pub history_ply: i32,
     pub my_color: Option<Color>,
     pub side_to_move: Color,
-    pub reconnect_retry_in_ms: Option<u64>,
     // Opponent info when playing a bot, for the [BOT · Name] badge.
     pub opponent_is_bot: bool,
     pub opponent_name: String,
     pub opponent_style: String,
     /// True while it is the bot's turn (thinking indicator).
     pub bot_thinking: bool,
+    /// Set when playing a local offline bot match.
+    pub local_bot_active: bool,
+    /// The legend the local bot is playing as.
+    pub local_bot_legend: String,
     // Match-level overlay states
     pub focus: FocusMode,
     pub chat: ChatModel,
@@ -330,11 +333,12 @@ impl BoardModel {
             history_ply: 0,
             my_color: None,
             side_to_move: Color::White,
-            reconnect_retry_in_ms: None,
             opponent_is_bot: false,
             opponent_name: String::new(),
             opponent_style: String::new(),
             bot_thinking: false,
+            local_bot_active: false,
+            local_bot_legend: String::new(),
             focus: FocusMode::Board,
             chat: ChatModel::new(),
             command: CommandPaletteModel::default(),
@@ -367,7 +371,6 @@ pub struct Model {
     pub show_help: bool,
     pub error: Option<String>,
     pub error_at: Option<Instant>,
-    pub last_tick: Instant,
     /// Input mode for the Neovim-style statusline.
     pub mode: Mode,
     /// Set to true when the user requests an exit (Ctrl+C / `q` on connect).
@@ -377,18 +380,41 @@ pub struct Model {
 
 impl Model {
     pub fn new(config: Config) -> Self {
-        let now = Instant::now();
+        let username = config.username.clone();
+        let is_offline = config.offline;
         Self {
-            screen: Screen::Connect,
-            conn: ConnState::Disconnected,
+            screen: if is_offline {
+                Screen::Lobby
+            } else {
+                Screen::Connect
+            },
+            conn: if is_offline {
+                ConnState::Connected
+            } else {
+                ConnState::Disconnected
+            },
             config,
-            user: None,
+            user: if is_offline {
+                Some(User {
+                    user_id: format!("offline-{}", username),
+                    username,
+                    rating: 1200,
+                    games_played: 0,
+                    wins: 0,
+                    losses: 0,
+                    draws: 0,
+                    is_bot: false,
+                    legend_id: String::new(),
+                    style_tag: String::new(),
+                })
+            } else {
+                None
+            },
             lobby: LobbyModel::default(),
             board: BoardModel::new(),
             show_help: false,
             error: None,
             error_at: None,
-            last_tick: now,
             mode: Mode::default(),
             should_quit: false,
         }
@@ -409,6 +435,7 @@ impl Default for Model {
             color: crate::config::ColorChoice::Auto,
             version: env!("CARGO_PKG_VERSION").to_string(),
             manual_connect: false,
+            offline: false,
         })
     }
 }

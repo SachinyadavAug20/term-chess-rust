@@ -11,16 +11,20 @@ use ratatui::widgets::{Paragraph, Widget};
 /// Render the status bar at the bottom of the screen.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, _tick: u64) {
     // Connection state prefix.
-    let conn_prefix = match model.conn {
-        ConnState::Connected => " ● online  ".to_string(),
-        ConnState::Connecting => "  connecting...  ".to_string(),
-        ConnState::Reconnecting {
-            attempt,
-            retry_in_ms,
-        } => {
-            format!(" reconnecting #{attempt} in {}s  ", retry_in_ms / 1000)
+    let conn_prefix = if model.config.offline {
+        " ● offline  ".to_string()
+    } else {
+        match model.conn {
+            ConnState::Connected => " ● online  ".to_string(),
+            ConnState::Connecting => "  connecting...  ".to_string(),
+            ConnState::Reconnecting {
+                attempt,
+                retry_in_ms,
+            } => {
+                format!(" reconnecting #{attempt} in {}s  ", retry_in_ms / 1000)
+            }
+            ConnState::Disconnected => "  ○ disconnected  ".to_string(),
         }
-        ConnState::Disconnected => "  ○ disconnected  ".to_string(),
     };
 
     let hints = match model.screen {

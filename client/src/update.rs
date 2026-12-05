@@ -21,7 +21,6 @@ const MAX_INBOUND_PER_FRAME: usize = 256;
 pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
     match msg {
         Msg::Tick => {
-            model.last_tick = Instant::now();
             if model.lobby.queued {
                 if let Some(start) = model.lobby.queue_start {
                     model.lobby.queue_elapsed_ms = start.elapsed().as_millis() as u64;
@@ -42,10 +41,6 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     model.board.error_flash_at = None;
                 }
             }
-            // Reconnect countdown.
-            if let Some(ms) = model.board.reconnect_retry_in_ms {
-                model.board.reconnect_retry_in_ms = Some(ms.saturating_sub(TICK_MS));
-            }
             // Local clock tick.
             if model.screen == Screen::Match {
                 let active = &mut model.board.clocks_active;
@@ -54,6 +49,43 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     Color::Black => &mut model.board.clocks_black_ms,
                 };
                 *remaining = remaining.saturating_sub(TICK_MS as i32);
+            }
+            // Offline bot move: when it's the bot's turn, let it move.
+            if model.config.offline
+                && model.board.local_bot_active
+                && model.screen == Screen::Match
+                && model.board.side_to_move != model.board.my_color.unwrap_or(Color::White)
+            {
+                use crate::chess::board::{parse_fen, Color, Piece};
+                let board = parse_fen(&model.board.fen).unwrap_or_default();
+                let mut bot = crate::chess::bot::OfflineBot::new(
+                    &model.board.local_bot_legend,
+                    match model.board.my_color {
+                        Some(Color::White) => Color::Black,
+                        _ => Color::White,
+                    },
+                );
+                if let Some(mv) = bot.pick_move(&board) {
+                    // Apply the bot's move directly to the model board state.
+                    let mut next = board.clone();
+                    if let Some(p) = next.pieces[mv.from.0 as usize].take() {
+                        let kind = mv.promotion.unwrap_or(p.kind);
+                        next.pieces[mv.to.0 as usize] = Some(Piece {
+                            kind,
+                            color: p.color,
+                        });
+                        next.side_to_move = match next.side_to_move {
+                            Color::White => Color::Black,
+                            Color::Black => Color::White,
+                        };
+                        model.board.fen = next.to_simple_fen();
+                        model.board.last_move_from = Some(mv.from);
+                        model.board.last_move_to = Some(mv.to);
+                        model.board.in_check = false;
+                        model.board.selected_square = None;
+                        model.board.legal_targets.clear();
+                    }
+                }
             }
             None
         }
@@ -92,6 +124,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             }
             model.lobby.disconnected = false;
             model.lobby.retry_countdown_ms = None;
+            // Offline mode: user is already set in Model::new, no Auth needed.
+            if model.config.offline {
+                return None;
+            }
             // Always auto-auth on connect when no user was supplied by the
             // server, so the session is authenticated before the user acts.
             if model.user.is_none() {
@@ -117,13 +153,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                 attempt,
                 retry_in_ms,
             };
-            model.board.reconnect_retry_in_ms = Some(retry_in_ms);
             None
         }
-        Msg::ReconnectNow => {
-            model.board.reconnect_retry_in_ms = Some(0);
-            Some(Cmd::Close)
-        }
+        Msg::ReconnectNow => Some(Cmd::Close),
         Msg::ServerEvent(event) => handle_server_event(model, event),
         Msg::Error(msg) => {
             model.error = Some(msg);
@@ -365,7 +397,6 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         let b = &model.board;
         let focus = b.focus;
         let game_over = b.game_over.shown;
-        let reconnecting = b.reconnect_retry_in_ms.is_some();
         let _ = b;
 
         match code {
@@ -376,22 +407,16 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
             KeyCode::Char(':') => {
-                if !reconnecting && !game_over {
+                if !game_over {
                     return crate::update::update_board(model, BoardMsg::CommandOpen);
                 }
             }
             KeyCode::Char('q') => {
-                if reconnecting {
-                    return None;
-                }
                 if focus != FocusMode::Chat && focus != FocusMode::Command && !game_over {
                     return crate::update::update_board(model, BoardMsg::Resign);
                 }
             }
             KeyCode::Char('r') => {
-                if reconnecting {
-                    return Some(Cmd::Close);
-                }
                 if game_over {
                     return crate::update::update_board(model, BoardMsg::Rematch);
                 }
@@ -677,6 +702,27 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
         LobbyMsg::StartBotMatch => {
             let legend =
                 crate::model::LEGENDS[model.lobby.legend_idx % crate::model::LEGENDS.len()];
+            // Offline mode: start a local bot match immediately.
+            if model.config.offline {
+                let bot_color = if model.lobby.legend_color == "black" {
+                    Color::Black
+                } else {
+                    Color::White
+                };
+                model.board.my_color = Some(match bot_color {
+                    Color::White => Color::Black,
+                    Color::Black => Color::White,
+                });
+                model.board.side_to_move = Color::White;
+                model.board.opponent_is_bot = true;
+                model.board.opponent_name = legend.1.to_string();
+                model.board.opponent_style = legend.2.to_string();
+                model.board.local_bot_active = true;
+                model.board.local_bot_legend = legend.0.to_string();
+                model.board.bot_thinking = bot_color == Color::White;
+                model.screen = Screen::Match;
+                return None;
+            }
             let tc = model.lobby.time_control().clone();
             Some(Cmd::Send(ClientMsg::CreateBotMatch(
                 crate::protocol::CreateBotMatch {
@@ -1240,6 +1286,7 @@ mod tests {
             color: ColorChoice::Auto,
             version: "0.1.0".into(),
             manual_connect: false,
+            offline: false,
         })
     }
 

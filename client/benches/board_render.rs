@@ -19,6 +19,7 @@ fn bench_board_render() {
         color: ColorChoice::Auto,
         version: "0.1.0".into(),
         manual_connect: false,
+        offline: false,
     };
     let mut model = Model::new(config);
     model.screen = Screen::Match;

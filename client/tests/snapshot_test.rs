@@ -22,6 +22,7 @@ fn base_config() -> Config {
         color: ColorChoice::Auto,
         version: "0.1.0".into(),
         manual_connect: false,
+        offline: false,
     }
 }
 

@@ -70,6 +70,8 @@ pub struct CliArgs {
     /// Do not auto-connect on startup; stay on the connect screen until
     /// the user presses Enter.
     pub manual_connect: bool,
+    /// Play fully offline against a local bot; no websocket/server needed.
+    pub offline: bool,
 }
 
 fn parse_color(s: &str) -> Option<ColorChoice> {
@@ -88,6 +90,7 @@ pub fn parse_args() -> CliArgs {
     let mut ascii = false;
     let mut color = None;
     let mut manual_connect = false;
+    let mut offline = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -97,6 +100,7 @@ pub fn parse_args() -> CliArgs {
             "--username" => username = args.next(),
             "--color" => color = args.next().as_deref().and_then(parse_color),
             "--manual-connect" => manual_connect = true,
+            "--offline" => offline = true,
             s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
             s if s.starts_with("--username=") => {
                 username = Some(s["--username=".len()..].to_string())
@@ -112,6 +116,7 @@ pub fn parse_args() -> CliArgs {
         ascii,
         color,
         manual_connect,
+        offline,
     }
 }
 
@@ -126,6 +131,8 @@ pub struct Config {
     pub version: String,
     /// When true, stay on the connect screen until the user presses Enter.
     pub manual_connect: bool,
+    /// Play fully offline against a local bot; no websocket/server needed.
+    pub offline: bool,
 }
 
 impl Config {
@@ -187,6 +194,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
         color,
         version,
         manual_connect: cli.manual_connect,
+        offline: cli.offline,
     })
 }
 
@@ -198,6 +206,7 @@ pub fn show_config(config: &Config) {
     println!("target: {}", config.target());
     println!("ascii: {}", config.ascii);
     println!("color: {}", config.color);
+    println!("offline: {}", config.offline);
 }
 
 #[derive(Debug, thiserror::Error)]

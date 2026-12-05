@@ -18,6 +18,7 @@ fn base_model() -> Model {
         color: ColorChoice::Auto,
         version: "0.1.0".into(),
         manual_connect: false,
+        offline: false,
     })
 }
 
@@ -263,10 +264,6 @@ fn reconnecting_sets_banner_and_countdown() {
         }
         other => panic!("expected reconnecting, got {other:?}"),
     }
-    assert!(model.board.reconnect_retry_in_ms.is_some());
-    // Tick decrements the countdown.
-    update(&mut model, Msg::Tick);
-    assert_eq!(model.board.reconnect_retry_in_ms, Some(11_750));
 }
 
 #[test]
@@ -294,7 +291,6 @@ fn reconnecting_blocks_command_and_resign() {
             retry_in_ms: 5_000,
         },
     );
-    assert!(model.board.reconnect_retry_in_ms.is_some());
     // ':' and 'q' are blocked while reconnecting
     assert!(update(&mut model, colon).is_none());
     assert_eq!(model.board.focus, FocusMode::Board);

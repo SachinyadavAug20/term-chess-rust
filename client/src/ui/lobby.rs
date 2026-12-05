@@ -49,18 +49,23 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
         ])
         .split(inner);
 
-    // Header: username · rating · ● online
+    // Header: username · rating · status
     let username = model
         .user
         .as_ref()
         .map(|u| u.username.as_str())
         .unwrap_or("guest");
+    let status = if model.config.offline {
+        " ● offline".to_string()
+    } else {
+        " ● online".to_string()
+    };
     let header = Line::from(vec![
         Span::styled(
             format!(" {} · {} ", username, lobby.rating),
             theme.style(Role::Fg),
         ),
-        Span::styled(" ● online", theme.style(Role::Success)),
+        Span::styled(&status, theme.style(Role::Success)),
     ]);
     Paragraph::new(header).render(chunks[0], buf);
 
@@ -226,6 +231,7 @@ mod tests {
             color: ColorChoice::Never,
             version: "0.1.0".into(),
             manual_connect: false,
+            offline: false,
         });
         model.screen = Screen::Lobby;
         model.lobby.rating = 1200;
