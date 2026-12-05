@@ -216,7 +216,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
-    let piece_style = cli.pieces.unwrap_or(PieceStyle::Unicode);
+    let piece_style = cli.pieces.unwrap_or(PieceStyle::Block);
 
     let username = cli.username.unwrap_or_else(|| {
         std::env::var("USER")
