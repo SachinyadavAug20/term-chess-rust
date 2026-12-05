@@ -174,11 +174,11 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                     }
                     (false, true) => {
                         // Lower pixel filled: ▄ renders fg on bottom half, bg on top half
-                        // So fg=square_bg (top), bg=piece_color (bottom)
+                        // Bottom = piece_color, top = square_bg
                         let col = shade_pixel(sx, sy_lower, &silhouette, color);
                         let mut c = Cell::default();
                         c.set_symbol("▄");
-                        c.set_style(Style::new().fg(square_bg).bg(col));
+                        c.set_style(Style::new().fg(col).bg(square_bg));
                         c
                     }
                     (false, false) => {

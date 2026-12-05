@@ -1444,14 +1444,54 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             let b = &mut model.board;
             b.cursor_square = sq;
             b.square_typing_file = None;
-            // If a piece is selected and this square is a legal target, move there.
-            if let Some(from) = b.selected_square {
-                if b.legal_targets.contains(&sq) {
-                    if model.config.offline {
+            if model.config.offline {
+                let board = b.board();
+                let my_color = b.my_color.unwrap_or(Color::White);
+                // If a piece is already selected and this square is a legal target, move there.
+                if let Some(from) = b.selected_square {
+                    if b.legal_targets.contains(&sq) {
                         let mut board = b.board();
                         apply_offline_move(model, from, sq, None, &mut board);
+                        return None;
                     }
+                    // Click on another of your own pieces: switch selection directly.
+                    if let Some(piece) = board.piece_at(sq) {
+                        if piece.color == my_color {
+                            let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
+                            let moves: Vec<Square> = bot
+                                .legal_moves(&board)
+                                .iter()
+                                .filter(|m| m.from == sq)
+                                .map(|m| m.to)
+                                .collect();
+                            if !moves.is_empty() {
+                                b.selected_square = Some(sq);
+                                b.legal_targets = moves;
+                                return None;
+                            }
+                        }
+                    }
+                    // Deselect if clicking elsewhere.
+                    b.selected_square = None;
+                    b.legal_targets.clear();
                     return None;
+                }
+                // No piece selected: select this square if it has one of your pieces.
+                if let Some(piece) = board.piece_at(sq) {
+                    if piece.color == my_color {
+                        let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
+                        let moves: Vec<Square> = bot
+                            .legal_moves(&board)
+                            .iter()
+                            .filter(|m| m.from == sq)
+                            .map(|m| m.to)
+                            .collect();
+                        if !moves.is_empty() {
+                            b.selected_square = Some(sq);
+                            b.legal_targets = moves;
+                            return None;
+                        }
+                    }
                 }
             }
             None
