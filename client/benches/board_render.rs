@@ -4,7 +4,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::time::Instant;
-use termchess::config::{ColorChoice, Config, UrlSource};
+use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::model::{Model, Screen};
 use termchess::ui::board::BoardWidget;
 use termchess::ui::theme::Theme;
@@ -17,6 +17,7 @@ fn bench_board_render() {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Auto,
+        piece_style: PieceStyle::Block,
         version: "0.1.0".into(),
         manual_connect: false,
         offline: false,

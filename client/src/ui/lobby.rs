@@ -229,6 +229,7 @@ mod tests {
             url_source: crate::config::UrlSource::Default,
             ascii: false,
             color: ColorChoice::Never,
+            piece_style: crate::config::PieceStyle::Block,
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,

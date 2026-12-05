@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TICK_MS: u64 = 250;
 const ERROR_FLASH_MS: u64 = 600;
 const MAX_INBOUND_PER_FRAME: usize = 256;
-const BOT_THINK_MS: u64 = 250;
+const BOT_THINK_MS: u64 = 300;
 const CLOCK_TIMEOUT_MS: i32 = 0;
 
 /// Apply a message to the model, returning the next model and an optional
@@ -80,46 +80,52 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     );
                 }
             }
-            // Offline bot move: when it's the bot's turn, pick a move after a
-            // short thinking delay so the user can see what's happening.
+            // Offline bot move: when it is the bot's turn, start a thinking
+            // timer, then apply the bot's move when it expires. side_to_move
+            // is the single source of truth: if it equals the bot's color, it
+            // is the bot's turn.
             if model.config.offline
                 && model.board.local_bot_active
                 && model.screen == Screen::Match
                 && !model.board.game_over.shown
-                && model.board.side_to_move != model.board.my_color.unwrap_or(Color::White)
             {
-                // Start or decrement the thinking timer.
-                if model.board.bot_move_timer_ms.is_none() {
-                    model.board.bot_move_timer_ms = Some(BOT_THINK_MS);
-                    model.board.bot_thinking = true;
-                } else {
-                    let remaining = model
-                        .board
-                        .bot_move_timer_ms
-                        .unwrap()
-                        .saturating_sub(TICK_MS);
-                    model.board.bot_move_timer_ms = Some(remaining);
-                    if remaining == 0 {
-                        model.board.bot_thinking = false;
-                        model.board.bot_move_timer_ms = None;
-                        // Bot moves now.
-                        use crate::chess::board::{parse_fen, Color};
-                        let board = parse_fen(&model.board.fen).unwrap_or_default();
-                        let bot_color = match model.board.my_color {
-                            Some(Color::White) => Color::Black,
-                            _ => Color::White,
-                        };
-                        let mut bot = crate::chess::bot::OfflineBot::new(
-                            &model.board.local_bot_legend,
-                            bot_color,
-                        );
-                        if let Some(mv) = bot.pick_move(&board) {
-                            apply_offline_move(model, mv.from, mv.to, mv.promotion, &board);
+                let bot_color = match model.board.my_color {
+                    Some(Color::White) => Color::Black,
+                    _ => Color::White,
+                };
+                if model.board.side_to_move == bot_color {
+                    // Bot's turn: start or decrement the think timer.
+                    if model.board.bot_move_timer_ms.is_none() {
+                        model.board.bot_move_timer_ms = Some(BOT_THINK_MS);
+                        model.board.bot_thinking = true;
+                    } else {
+                        let remaining = model
+                            .board
+                            .bot_move_timer_ms
+                            .unwrap()
+                            .saturating_sub(TICK_MS);
+                        model.board.bot_move_timer_ms = Some(remaining);
+                        if remaining == 0 {
+                            model.board.bot_thinking = false;
+                            model.board.bot_move_timer_ms = None;
+                            // Bot moves now.
+                            use crate::chess::board::parse_fen;
+                            let board = parse_fen(&model.board.fen).unwrap_or_default();
+                            let mut bot = crate::chess::bot::OfflineBot::new(
+                                &model.board.local_bot_legend,
+                                bot_color,
+                            );
+                            if let Some(mv) = bot.pick_move(&board) {
+                                apply_offline_move(model, mv.from, mv.to, mv.promotion, &board);
+                            }
                         }
                     }
+                } else if model.board.bot_move_timer_ms.is_some() {
+                    // Reset timer if it's no longer the bot's turn.
+                    model.board.bot_move_timer_ms = None;
+                    model.board.bot_thinking = false;
                 }
             } else if model.board.bot_move_timer_ms.is_some() {
-                // Reset timer if it's no longer the bot's turn.
                 model.board.bot_move_timer_ms = None;
                 model.board.bot_thinking = false;
             }
@@ -468,6 +474,9 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
     }) = event
     {
         if modifiers.contains(KeyModifiers::CONTROL) {
+            if code == KeyCode::Char('r') && !model.board.game_over.shown {
+                return crate::update::update_board(model, BoardMsg::Resign);
+            }
             return None;
         }
         let b = &model.board;
@@ -488,9 +497,8 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 }
             }
             KeyCode::Char('q') => {
-                if focus != FocusMode::Chat && focus != FocusMode::Command && !game_over {
-                    return crate::update::update_board(model, BoardMsg::Resign);
-                }
+                // q is reserved for square typing; use Ctrl+R to resign instead.
+                return None;
             }
             KeyCode::Char('r') => {
                 if game_over {
@@ -520,9 +528,8 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         // Focus-specific input
         match focus {
             FocusMode::Board => match code {
-                // Square typing: file (a-g) sets pending file for two-char square jump.
-                // (h and l are reserved for cursor movement in vim style.)
-                KeyCode::Char(c) if c.is_ascii_lowercase() && ('a'..='g').contains(&c) => {
+                // Square typing: file (a-h) sets pending file for two-char square jump.
+                KeyCode::Char(c) if c.is_ascii_lowercase() && ('a'..='h').contains(&c) => {
                     model.board.square_typing_file = Some(c);
                     return None;
                 }
@@ -536,35 +543,46 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     }
                     return None;
                 }
-                // Piece-key cycling: p/n/b/r/q/k jump to next movable piece of that kind.
-                KeyCode::Char(c)
-                    if matches!(c.to_ascii_lowercase(), 'p' | 'n' | 'b' | 'r' | 'q' | 'k') =>
-                {
-                    return crate::update::update_board(
-                        model,
-                        BoardMsg::CyclePiece(c.to_ascii_lowercase()),
-                    );
+                // Piece-key cycling: uppercase P/N/B/R/Q/K jump to next movable piece
+                // of that kind. Lowercase is reserved for square typing.
+                KeyCode::Char('P') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePiece('p'));
                 }
-                // Cursor movement (Vim keys hjkl + arrow keys).
-                KeyCode::Char('h') | KeyCode::Left => {
+                KeyCode::Char('N') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePiece('n'));
+                }
+                KeyCode::Char('B') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePiece('b'));
+                }
+                KeyCode::Char('R') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePiece('r'));
+                }
+                KeyCode::Char('Q') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePiece('q'));
+                }
+                KeyCode::Char('K') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePiece('k'));
+                }
+                // Cursor movement: arrow keys only (h/l are files for square typing).
+                KeyCode::Left => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: -1, dy: 0 },
                     );
                 }
-                KeyCode::Char('j') | KeyCode::Down => {
+                KeyCode::Down => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 0, dy: 1 },
                     );
                 }
-                KeyCode::Char('k') | KeyCode::Up => {
+                KeyCode::Up => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 0, dy: -1 },
                     );
                 }
-                KeyCode::Char('l') | KeyCode::Right => {
+                KeyCode::Right => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 1, dy: 0 },
@@ -582,7 +600,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                         BoardMsg::JumpCursor { dx: 0, dy: 4 },
                     );
                 }
-                KeyCode::Char('K') => {
+                KeyCode::Char('U') => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::JumpCursor { dx: 0, dy: -4 },
@@ -596,6 +614,12 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 }
                 KeyCode::Char('f') => {
                     return crate::update::update_board(model, BoardMsg::Flip);
+                }
+                KeyCode::Char('v') => {
+                    return crate::update::update_board(model, BoardMsg::CyclePieceStyle);
+                }
+                KeyCode::Tab => {
+                    return crate::update::update_board(model, BoardMsg::CycleTarget);
                 }
                 KeyCode::Char('c') | KeyCode::Enter => {
                     return crate::update::update_board(model, BoardMsg::Enter);
@@ -1275,6 +1299,26 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             }
             None
         }
+        BoardMsg::CycleTarget => {
+            let b = &mut model.board;
+            if b.selected_square.is_none() || b.legal_targets.is_empty() {
+                return None;
+            }
+            let _from = b.selected_square.unwrap();
+            let targets: Vec<Square> = b.legal_targets.clone();
+            let current_idx = targets.iter().position(|&t| t == b.cursor_square);
+            let next_idx = match current_idx {
+                Some(i) => (i + 1) % targets.len(),
+                None => 0,
+            };
+            b.cursor_square = targets[next_idx];
+            None
+        }
+        BoardMsg::CyclePieceStyle => {
+            let config = &mut model.config;
+            config.piece_style = config.piece_style.next();
+            None
+        }
     }
 }
 
@@ -1510,7 +1554,7 @@ pub mod util {
 mod tests {
     use super::*;
     use crate::command::Cmd;
-    use crate::config::{ColorChoice, Config, UrlSource};
+    use crate::config::{ColorChoice, Config, PieceStyle, UrlSource};
     use crate::protocol::{Auth, ClientMsg, User};
 
     fn base_model() -> Model {
@@ -1520,6 +1564,7 @@ mod tests {
             url_source: UrlSource::Default,
             ascii: false,
             color: ColorChoice::Auto,
+            piece_style: PieceStyle::Block,
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,

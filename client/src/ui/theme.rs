@@ -4,6 +4,7 @@
 
 use crate::config::ColorChoice;
 use ratatui::style::{Color, Style};
+use std::env;
 
 /// Semantic styling roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,36 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Detect terminal color capability from environment variables.
+    /// Returns true if 24-bit TrueColor should be used.
+    pub fn supports_truecolor() -> bool {
+        if env::var("NO_COLOR").is_ok() {
+            return false;
+        }
+        if env::var("WT_SESSION").is_ok() {
+            return true; // Windows Terminal supports TrueColor
+        }
+        if env::var("KITTY_WINDOW_ID").is_ok() {
+            return true; // Kitty supports TrueColor
+        }
+        if let Ok(term) = env::var("TERM_PROGRAM") {
+            matches!(term.as_str(), "iTerm.app" | "WezTerm" | "Apple_Terminal")
+        } else if let Ok(term) = env::var("TERM") {
+            matches!(
+                term.as_str(),
+                "xterm-256color"
+                    | "xterm-truecolor"
+                    | "screen-256color"
+                    | "tmux-256color"
+                    | "alacritty"
+                    | "ghostty"
+                    | "kitty"
+            )
+        } else {
+            false
+        }
+    }
+
     /// Monochrome fallback — respects NO_COLOR / disabled color.
     pub fn mono() -> Self {
         Self {
@@ -76,12 +107,13 @@ impl Theme {
         }
     }
 
-    pub fn from_config(color: ColorChoice, ascii: bool) -> Self {
-        let _ = ascii;
+    pub fn from_config(color: ColorChoice, _ascii: bool) -> Self {
         if color == ColorChoice::Never {
             Self::mono()
-        } else {
+        } else if color == ColorChoice::Always || Self::supports_truecolor() {
             Self::color()
+        } else {
+            Self::mono()
         }
     }
 

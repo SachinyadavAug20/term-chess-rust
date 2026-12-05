@@ -3,6 +3,7 @@
 //! Render-only: never mutates `Model`.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
+use crate::config::PieceStyle;
 use crate::model::Model;
 use crate::ui::pieces::render_piece_to_square;
 use crate::ui::theme::{
@@ -217,46 +218,65 @@ impl BoardWidget {
 
                 // Render piece using 2.5D sub-pixel renderer or fallback Unicode glyph.
                 if let Some(piece) = board_piece_at(model, square) {
-                    if use_2d {
-                        let cell_rect = Rect {
-                            x,
-                            y,
-                            width: geom.cell_w,
-                            height: geom.cell_h,
-                        };
-                        render_piece_to_square(buf, cell_rect, &piece, bg);
-                    } else {
-                        // Compact: centered bold Unicode glyph.
-                        let glyph = match (piece.kind, piece.color) {
-                            (PieceKind::King, ChessColor::White) => "♔",
-                            (PieceKind::Queen, ChessColor::White) => "♕",
-                            (PieceKind::Rook, ChessColor::White) => "♖",
-                            (PieceKind::Bishop, ChessColor::White) => "♗",
-                            (PieceKind::Knight, ChessColor::White) => "♘",
-                            (PieceKind::Pawn, ChessColor::White) => "♙",
-                            (PieceKind::King, ChessColor::Black) => "♚",
-                            (PieceKind::Queen, ChessColor::Black) => "♛",
-                            (PieceKind::Rook, ChessColor::Black) => "♜",
-                            (PieceKind::Bishop, ChessColor::Black) => "♝",
-                            (PieceKind::Knight, ChessColor::Black) => "♞",
-                            (PieceKind::Pawn, ChessColor::Black) => "♟",
-                        };
-                        let body_color = if piece.color == ChessColor::White {
-                            RtColor::Rgb(0xFF, 0xFF, 0xFF)
-                        } else {
-                            RtColor::Rgb(0x11, 0x11, 0x11)
-                        };
-                        let px = x + geom.cell_w / 2;
-                        let py = y + geom.cell_h / 2;
-                        let piece_rect = Rect {
-                            x: px,
-                            y: py,
-                            width: 1,
-                            height: 1,
-                        };
-                        let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
-                        style = style.add_modifier(Modifier::BOLD);
-                        Paragraph::new(Span::styled(glyph, style)).render(piece_rect, buf);
+                    match model.config.piece_style {
+                        PieceStyle::Block if use_2d => {
+                            let cell_rect = Rect {
+                                x,
+                                y,
+                                width: geom.cell_w,
+                                height: geom.cell_h,
+                            };
+                            render_piece_to_square(buf, cell_rect, &piece, bg);
+                        }
+                        _ => {
+                            // Compact: centered bold Unicode/ASCII glyph.
+                            let glyph = match model.config.piece_style {
+                                PieceStyle::Ascii => match (piece.kind, piece.color) {
+                                    (PieceKind::King, ChessColor::White) => "K",
+                                    (PieceKind::Queen, ChessColor::White) => "Q",
+                                    (PieceKind::Rook, ChessColor::White) => "R",
+                                    (PieceKind::Bishop, ChessColor::White) => "B",
+                                    (PieceKind::Knight, ChessColor::White) => "N",
+                                    (PieceKind::Pawn, ChessColor::White) => "P",
+                                    (PieceKind::King, ChessColor::Black) => "k",
+                                    (PieceKind::Queen, ChessColor::Black) => "q",
+                                    (PieceKind::Rook, ChessColor::Black) => "r",
+                                    (PieceKind::Bishop, ChessColor::Black) => "b",
+                                    (PieceKind::Knight, ChessColor::Black) => "n",
+                                    (PieceKind::Pawn, ChessColor::Black) => "p",
+                                },
+                                _ => match (piece.kind, piece.color) {
+                                    (PieceKind::King, ChessColor::White) => "♔",
+                                    (PieceKind::Queen, ChessColor::White) => "♕",
+                                    (PieceKind::Rook, ChessColor::White) => "♖",
+                                    (PieceKind::Bishop, ChessColor::White) => "♗",
+                                    (PieceKind::Knight, ChessColor::White) => "♘",
+                                    (PieceKind::Pawn, ChessColor::White) => "♙",
+                                    (PieceKind::King, ChessColor::Black) => "♚",
+                                    (PieceKind::Queen, ChessColor::Black) => "♛",
+                                    (PieceKind::Rook, ChessColor::Black) => "♜",
+                                    (PieceKind::Bishop, ChessColor::Black) => "♝",
+                                    (PieceKind::Knight, ChessColor::Black) => "♞",
+                                    (PieceKind::Pawn, ChessColor::Black) => "♟",
+                                },
+                            };
+                            let body_color = if piece.color == ChessColor::White {
+                                RtColor::Rgb(0xFF, 0xFF, 0xFF)
+                            } else {
+                                RtColor::Rgb(0x11, 0x11, 0x11)
+                            };
+                            let px = x + geom.cell_w / 2;
+                            let py = y + geom.cell_h / 2;
+                            let piece_rect = Rect {
+                                x: px,
+                                y: py,
+                                width: 1,
+                                height: 1,
+                            };
+                            let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
+                            style = style.add_modifier(Modifier::BOLD);
+                            Paragraph::new(Span::styled(glyph, style)).render(piece_rect, buf);
+                        }
                     }
                 }
 

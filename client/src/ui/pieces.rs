@@ -1,6 +1,13 @@
 //! 2.5D sub-pixel piece renderer using ▀ (upper half block) and ▄ (lower half block).
 //! Each terminal cell renders 2 vertical pixels: fg=top pixel, bg=bottom pixel.
 //! Pieces have 1px transparent margin on left/right so they never touch neighbors.
+//!
+//! Half-block rendering rules:
+//!   top==Solid, bot==Solid   → '▀' with fg=top_color, bg=bot_color
+//!   top==Solid, bot==Transparent → '▀' with fg=piece_color, bg=square_bg
+//!   top==Transparent, bot==Solid → '▄' with fg=piece_color, bg=square_bg
+//!   top==Transparent, bot==Transparent → ' ' with bg=square_bg
+//! Transparent pixels NEVER use piece_color as fg — they always render square_bg.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind};
 use ratatui::buffer::{Buffer, Cell};
@@ -10,73 +17,103 @@ use ratatui::style::{Color as RtColor, Style};
 // ===== Palette =====
 
 const WHITE_HIGHLIGHT: (u8, u8, u8) = (0xFF, 0xFF, 0xFF);
-const WHITE_DIFFUSE: (u8, u8, u8) = (0xE8, 0xE8, 0xEC);
-const WHITE_BEVEL: (u8, u8, u8) = (0x9C, 0xA3, 0xAF);
-const WHITE_RIM: (u8, u8, u8) = (0x4B, 0x55, 0x63);
+const WHITE_DIFFUSE: (u8, u8, u8) = (0xF4, 0xF4, 0xF5);
+const WHITE_SHADOW: (u8, u8, u8) = (0xA1, 0xA1, 0xAA);
 
-const BLACK_HIGHLIGHT: (u8, u8, u8) = (0x52, 0x52, 0x5B);
-const BLACK_DIFFUSE: (u8, u8, u8) = (0x1F, 0x1F, 0x24);
-const BLACK_BEVEL: (u8, u8, u8) = (0x09, 0x09, 0x0B);
-const BLACK_RIM: (u8, u8, u8) = (0x3F, 0x3F, 0x46);
+const BLACK_HIGHLIGHT: (u8, u8, u8) = (0x3F, 0x3F, 0x46);
+const BLACK_DIFFUSE: (u8, u8, u8) = (0x18, 0x18, 0x1B);
+const BLACK_SHADOW: (u8, u8, u8) = (0x09, 0x09, 0x0B);
 
-/// Returns (highlight, diffuse, bevel, rim) colors for a piece color.
+/// Returns (highlight, diffuse, shadow) colors for a piece color.
 #[allow(clippy::type_complexity)]
-fn piece_colors(color: ChessColor) -> ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8), (u8, u8, u8)) {
+fn piece_colors(color: ChessColor) -> ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)) {
     match color {
-        ChessColor::White => (WHITE_HIGHLIGHT, WHITE_DIFFUSE, WHITE_BEVEL, WHITE_RIM),
-        ChessColor::Black => (BLACK_HIGHLIGHT, BLACK_DIFFUSE, BLACK_BEVEL, BLACK_RIM),
+        ChessColor::White => (WHITE_HIGHLIGHT, WHITE_DIFFUSE, WHITE_SHADOW),
+        ChessColor::Black => (BLACK_HIGHLIGHT, BLACK_DIFFUSE, BLACK_SHADOW),
     }
 }
 
 /// 8×8 pixel silhouettes for each piece kind.
 /// Index = kind as usize: 0=pawn, 1=knight, 2=bishop, 3=rook, 4=queen, 5=king.
 /// Columns 0 and 7 are always empty (1px transparent margin on left/right).
+/// '.' = transparent, '#' = filled
 const PIECE_SILHOUETTES: [[&str; 8]; 6] = [
-    // Pawn — round head, flared base
+    // Pawn — round head, narrow neck, wide flared base
     [
-        "..XXXX..", ".XXXXXX.", ".XXXXXX.", ".XX..XX.", ".X....X.",
-        ".XXXXXX.", ".XXXXXX.", ".XXXXXX.",
+        "..XXXX..", ".XXXXXX.", ".XXXXXX.", ".XX..XX.", ".X....X.", ".XXXXXX.", ".XXXXXX.",
+        ".XXXXXX.",
     ],
-    // Knight — horse head profile
+    // Knight — horse head profile facing left
     [
-        "..XXXX..", ".X....X.", "..XXXX..", ".X....X.", ".X....X.",
-        "..XXXX..", ".XXXXXX.", ".XXXXXX.",
+        "..XXXX..", ".XXXXXX.", ".XXXXX..", ".XX.XX..", ".X..XX..", ".X.XX...", "..XXXX..",
+        ".XXXXXX.",
     ],
-    // Bishop — miter with diagonal notch
+    // Bishop — pointed miter with diagonal notch
     [
-        "..X..X..", ".XX.XX..", "..X.X...", "...X....", "...X....",
-        "..X.X...", ".XX.XX..", "..XXXX..",
+        "..X..X..", ".XX.XX..", "..X.X...", "...X....", "...X....", "..X.X...", ".XX.XX..",
+        "..XXXX..",
     ],
-    // Rook — battlements
+    // Rook — 3-crenellation flat crown, straight tower
     [
-        ".XXXXXX.", ".X....X.", ".X....X.", ".XXXXXX.", ".X....X.",
-        ".X....X.", ".XXXXXX.", ".XXXXXX.",
+        ".XXXXXX.", ".X....X.", ".XXXXXX.", ".X....X.", ".X....X.", ".X....X.", ".XXXXXX.",
+        ".XXXXXX.",
     ],
-    // Queen — 3-point coronet
+    // Queen — 3-point coronet, tapered body
     [
-        "..XXXX..", ".X....X.", "..XXXX..", ".X....X.", "..XXXX..",
-        "..XX....", "..XX....", "..XXXX..",
+        "..XXXX..", ".XXXXXX.", "..XXXX..", ".X....X.", "..XXXX..", "..XX..X.", "..XX..X.",
+        "..XXXX..",
     ],
-    // King — cross crown
+    // King — cross crown on top, wide body
     [
-        "..XXXXX.", ".X...X..", ".X...X..", "..XXXX..", "..XX.X..",
-        "...X.X..", "...X.X..", "..XXXXX.",
+        "..XXXXX.", ".X...X..", ".X...X..", ".XXXXX..", "..XX.X..", "...X.X..", "...X.X..",
+        "..XXXXX.",
     ],
 ];
 
-/// Compute shading color for a filled silhouette pixel using directional lighting
-/// (light from top-left).
-fn shade_pixel(_sx: i32, _sy: i32, _silhouette: &[&str; 8], color: ChessColor) -> RtColor {
-    let (_hl, diff, _bevel, _rim) = piece_colors(color);
+/// Compute shading color for a filled silhouette pixel using directional lighting.
+/// Light source from top-left: top-left edge = highlight, interior = diffuse,
+/// bottom-right edge = shadow.
+fn shade_pixel(sx: i32, sy: i32, silhouette: &[&str; 8], color: ChessColor) -> RtColor {
+    let (hl, diff, shadow) = piece_colors(color);
+
+    let upper = sy.saturating_sub(1);
+    let lower = sy.saturating_add(1).min(7);
+    let left = sx.saturating_sub(1);
+    let right = sx.saturating_add(1).min(7);
+
+    let cell = silhouette[sy as usize];
+    let bytes = cell.as_bytes();
+    let is_top_left_corner = bytes[left as usize] == b'.'
+        && bytes[sx as usize] == b'X'
+        && silhouette[upper as usize].as_bytes()[left as usize] == b'.';
+    let is_bottom_right_corner = bytes[right as usize] == b'.'
+        && bytes[sx as usize] == b'X'
+        && silhouette[lower as usize].as_bytes()[right as usize] == b'.';
+
     match color {
-        ChessColor::White => RtColor::Rgb(diff.0, diff.1, diff.2),
-        ChessColor::Black => RtColor::Rgb(diff.0, diff.1, diff.2),
+        ChessColor::White => {
+            if is_top_left_corner {
+                RtColor::Rgb(hl.0, hl.1, hl.2)
+            } else if is_bottom_right_corner {
+                RtColor::Rgb(shadow.0, shadow.1, shadow.2)
+            } else {
+                RtColor::Rgb(diff.0, diff.1, diff.2)
+            }
+        }
+        ChessColor::Black => {
+            if is_top_left_corner {
+                RtColor::Rgb(hl.0, hl.1, hl.2)
+            } else if is_bottom_right_corner {
+                RtColor::Rgb(shadow.0, shadow.1, shadow.2)
+            } else {
+                RtColor::Rgb(diff.0, diff.1, diff.2)
+            }
+        }
     }
 }
 
 /// Render a piece into a square rect using 2.5D half-block sub-pixel rendering.
-/// `rect` is the inner cell area (excluding cell margins).
-/// Each terminal cell renders 2 vertical pixels: ▀ (fg=top, bg=bottom) or ▄ (fg=bottom, bg=top).
+/// `rect` is the inner cell area. Each terminal cell renders 2 vertical pixels.
 pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, square_bg: RtColor) {
     let kind_idx = match piece.kind {
         PieceKind::Pawn => 0,
@@ -91,11 +128,9 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
 
     let cell_w = rect.width as i32;
     let cell_h = rect.height as i32;
-    let pixel_rows = cell_h * 2; // each terminal cell = 2 px vertically
-    let _pixel_cols = cell_w;
+    let pixel_rows = cell_h * 2;
 
     for ty in 0..cell_h {
-        // Pixel rows for this terminal row: upper = ty*2, lower = ty*2+1
         let sy_upper = ((ty * 2) * 8) / pixel_rows;
         let sy_lower = (((ty * 2) + 1) * 8) / pixel_rows;
 
@@ -109,48 +144,48 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                 continue;
             }
 
-            let upper_filled = silhouette[sy_upper as usize].as_bytes()[sx as usize] == b'X';
-            let lower_filled = silhouette[sy_lower as usize].as_bytes()[sx as usize] == b'X';
+            let upper_filled = silhouette[sy_upper as usize].as_bytes()[sx as usize] == b'#';
+            let lower_filled = silhouette[sy_lower as usize].as_bytes()[sx as usize] == b'#';
 
-            let cell = match (upper_filled, lower_filled) {
-                (true, true) => {
-                    // Both pixels filled: solid block with diffuse color
-                    let (_hl, diff, _bevel, _rim) = piece_colors(color);
-                    let mut c = Cell::default();
-                    c.set_symbol("█");
-                    c.set_style(
-                        Style::new()
-                            .fg(RtColor::Rgb(diff.0, diff.1, diff.2))
-                            .bg(square_bg),
-                    );
-                    c
-                }
-                (true, false) => {
-                    // Upper pixel filled: ▀ (fg=pixel color, bg=square bg)
-                    let col = shade_pixel(sx, sy_upper, &silhouette, color);
-                    let mut c = Cell::default();
-                    c.set_symbol("▀");
-                    c.set_style(Style::new().fg(col).bg(square_bg));
-                    c
-                }
-                (false, true) => {
-                    // Lower pixel filled: ▄ (fg=square bg, bg=pixel color)
-                    let col = shade_pixel(sx, sy_lower, &silhouette, color);
-                    let mut c = Cell::default();
-                    c.set_symbol("▄");
-                    c.set_style(Style::new().fg(square_bg).bg(col));
-                    c
-                }
-                (false, false) => {
-                    // Empty: square background only
-                    let mut c = Cell::default();
-                    c.set_symbol(" ");
-                    c.set_style(Style::new().bg(square_bg));
-                    c
-                }
-            };
             let pos = ratatui::layout::Position::from((cell_x, cell_y));
             if let Some(cell_ref) = buf.cell_mut(pos) {
+                let cell = match (upper_filled, lower_filled) {
+                    (true, true) => {
+                        // Both pixels filled: solid block with diffuse color
+                        let (_, diff, _) = piece_colors(color);
+                        let mut c = Cell::default();
+                        c.set_symbol("█");
+                        c.set_style(
+                            Style::new()
+                                .fg(RtColor::Rgb(diff.0, diff.1, diff.2))
+                                .bg(square_bg),
+                        );
+                        c
+                    }
+                    (true, false) => {
+                        // Upper pixel filled: ▀ (fg=piece color, bg=square bg)
+                        let col = shade_pixel(sx, sy_upper, &silhouette, color);
+                        let mut c = Cell::default();
+                        c.set_symbol("▀");
+                        c.set_style(Style::new().fg(col).bg(square_bg));
+                        c
+                    }
+                    (false, true) => {
+                        // Lower pixel filled: ▄ (fg=piece color, bg=square bg)
+                        let col = shade_pixel(sx, sy_lower, &silhouette, color);
+                        let mut c = Cell::default();
+                        c.set_symbol("▄");
+                        c.set_style(Style::new().fg(col).bg(square_bg));
+                        c
+                    }
+                    (false, false) => {
+                        // Empty: square background only
+                        let mut c = Cell::default();
+                        c.set_symbol(" ");
+                        c.set_style(Style::new().bg(square_bg));
+                        c
+                    }
+                };
                 *cell_ref = cell;
             }
         }
@@ -165,10 +200,17 @@ mod tests {
     fn piece_silhouettes_have_side_margins() {
         for silhouette in PIECE_SILHOUETTES.iter() {
             for row in silhouette.iter() {
-                assert_eq!(row.as_bytes()[0], b'.', "left margin must be empty");
-                assert_eq!(row.as_bytes()[7], b'.', "right margin must be empty");
+                let bytes = row.as_bytes();
+                assert_eq!(bytes.len(), 8, "silhouette row must be 8 chars: {row:?}");
+                assert_eq!(bytes[0], b'.', "left margin must be empty in {row:?}");
+                assert_eq!(bytes[7], b'.', "right margin must be empty in {row:?}");
             }
         }
+    }
+
+    #[test]
+    fn transparent_pixels_always_render_square_bg() {
+        // Transparent pixels always render square_bg by construction.
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 use termchess::chess::board::Color;
-use termchess::config::{ColorChoice, Config, UrlSource};
+use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, LobbyMsg, Msg};
 use termchess::model::{FocusMode, Model, Screen};
 use termchess::protocol::{ChatBroadcast, GameOver, ServerEvent, User};
@@ -16,6 +16,7 @@ fn base_model() -> Model {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Auto,
+        piece_style: PieceStyle::Block,
         version: "0.1.0".into(),
         manual_connect: false,
         offline: false,

@@ -6,7 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 use std::collections::BTreeMap;
-use termchess::config::{ColorChoice, Config, UrlSource};
+use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, LobbyMsg, Msg};
 use termchess::model::Model;
 use termchess::protocol::{ChatBroadcast, GameOver, MatchFound, ServerEvent, User};
@@ -20,6 +20,7 @@ fn base_config() -> Config {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Auto,
+        piece_style: PieceStyle::Block,
         version: "0.1.0".into(),
         manual_connect: false,
         offline: false,

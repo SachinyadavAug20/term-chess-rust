@@ -59,6 +59,35 @@ impl std::fmt::Display for ColorChoice {
     }
 }
 
+/// Piece rendering style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PieceStyle {
+    #[default]
+    Block,
+    Unicode,
+    Ascii,
+}
+
+impl PieceStyle {
+    pub fn next(&self) -> Self {
+        match self {
+            PieceStyle::Block => PieceStyle::Unicode,
+            PieceStyle::Unicode => PieceStyle::Ascii,
+            PieceStyle::Ascii => PieceStyle::Block,
+        }
+    }
+}
+
+impl std::fmt::Display for PieceStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PieceStyle::Block => write!(f, "block"),
+            PieceStyle::Unicode => write!(f, "unicode"),
+            PieceStyle::Ascii => write!(f, "ascii"),
+        }
+    }
+}
+
 /// Parsed command-line arguments (minimal manual parser).
 #[derive(Debug, Clone)]
 pub struct CliArgs {
@@ -67,6 +96,7 @@ pub struct CliArgs {
     pub show_config: bool,
     pub ascii: bool,
     pub color: Option<ColorChoice>,
+    pub pieces: Option<PieceStyle>,
     /// Do not auto-connect on startup; stay on the connect screen until
     /// the user presses Enter.
     pub manual_connect: bool,
@@ -83,6 +113,15 @@ fn parse_color(s: &str) -> Option<ColorChoice> {
     }
 }
 
+fn parse_piece_style(s: &str) -> Option<PieceStyle> {
+    match s {
+        "block" => Some(PieceStyle::Block),
+        "unicode" => Some(PieceStyle::Unicode),
+        "ascii" => Some(PieceStyle::Ascii),
+        _ => None,
+    }
+}
+
 pub fn parse_args() -> CliArgs {
     let mut server = None;
     let mut username = None;
@@ -91,6 +130,7 @@ pub fn parse_args() -> CliArgs {
     let mut color = None;
     let mut manual_connect = false;
     let mut offline = false;
+    let mut pieces = None;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -99,6 +139,7 @@ pub fn parse_args() -> CliArgs {
             "--server" => server = args.next(),
             "--username" => username = args.next(),
             "--color" => color = args.next().as_deref().and_then(parse_color),
+            "--pieces" => pieces = args.next().as_deref().and_then(parse_piece_style),
             "--manual-connect" => manual_connect = true,
             "--offline" => offline = true,
             s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
@@ -106,6 +147,7 @@ pub fn parse_args() -> CliArgs {
                 username = Some(s["--username=".len()..].to_string())
             }
             s if s.starts_with("--color=") => color = parse_color(&s["--color=".len()..]),
+            s if s.starts_with("--pieces=") => pieces = parse_piece_style(&s["--pieces=".len()..]),
             _ => {}
         }
     }
@@ -115,6 +157,7 @@ pub fn parse_args() -> CliArgs {
         show_config,
         ascii,
         color,
+        pieces,
         manual_connect,
         offline,
     }
@@ -128,6 +171,7 @@ pub struct Config {
     pub url_source: UrlSource,
     pub ascii: bool,
     pub color: ColorChoice,
+    pub piece_style: PieceStyle,
     pub version: String,
     /// When true, stay on the connect screen until the user presses Enter.
     pub manual_connect: bool,
@@ -172,6 +216,8 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
+    let piece_style = cli.pieces.unwrap_or(PieceStyle::Block);
+
     let username = cli.username.unwrap_or_else(|| {
         std::env::var("USER")
             .ok()
@@ -192,6 +238,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
         url_source,
         ascii: cli.ascii,
         color,
+        piece_style,
         version,
         manual_connect: cli.manual_connect,
         offline: cli.offline,
@@ -206,6 +253,7 @@ pub fn show_config(config: &Config) {
     println!("target: {}", config.target());
     println!("ascii: {}", config.ascii);
     println!("color: {}", config.color);
+    println!("pieces: {}", config.piece_style);
     println!("offline: {}", config.offline);
 }
 

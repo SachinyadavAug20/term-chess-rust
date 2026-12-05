@@ -160,6 +160,10 @@ pub enum BoardMsg {
     CyclePiece(char),
     /// Jump cursor to a square typed as file+rank (a-h then 1-8).
     JumpToSquare(Square),
+    /// Cycle piece rendering style (block / unicode / ascii).
+    CyclePieceStyle,
+    /// Cycle to the next legal target square for the selected piece.
+    CycleTarget,
 }
 
 /// Promotion piece kind for UI.
@@ -205,6 +209,8 @@ impl std::fmt::Display for BoardMsg {
             BoardMsg::LobbyFromGameOver => write!(f, "LobbyFromGameOver"),
             BoardMsg::CyclePiece(c) => write!(f, "CyclePiece({c})"),
             BoardMsg::JumpToSquare(sq) => write!(f, "JumpToSquare({sq})"),
+            BoardMsg::CyclePieceStyle => write!(f, "CyclePieceStyle"),
+            BoardMsg::CycleTarget => write!(f, "CycleTarget"),
         }
     }
 }

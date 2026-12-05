@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use termchess::command::{Cmd, Inbound};
-use termchess::config::{ColorChoice, Config, UrlSource};
+use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::Msg;
 use termchess::model::{LobbyItem, Model, Screen};
 use termchess::net::ws::WsClient;
@@ -74,6 +74,7 @@ async fn e2e_auth_handshake() {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Never,
+        piece_style: PieceStyle::Block,
         version: "test".into(),
         manual_connect: false,
         offline: false,
