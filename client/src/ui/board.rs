@@ -1,17 +1,18 @@
 //! Board widget: high-contrast chessboard with coordinates, legal-move dots,
-//! check highlight, last-move tint.
+//! check highlight, move flash, and 2.5D block-art piece sprites.
 //! Render-only: never mutates `Model`.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
 use crate::model::Model;
 use crate::ui::theme::{
-    Role, Theme, BOARD_CHECK, BOARD_CURSOR, BOARD_DARK, BOARD_LAST_MOVE_DARK,
+    Role, Theme, BOARD_CHECK, BOARD_CURSOR, BOARD_DARK, BOARD_FLASH, BOARD_LAST_MOVE_DARK,
     BOARD_LAST_MOVE_LIGHT, BOARD_LEGAL_CAPTURE, BOARD_LEGAL_EMPTY, BOARD_LIGHT, BOARD_SELECTED,
+    PIECE_BLACK_BODY, PIECE_BLACK_RIM, PIECE_WHITE_BODY, PIECE_WHITE_SHADOW,
 };
 use crate::ui::widgets::GlyphSet;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color as RtColor, Modifier};
+use ratatui::style::Color as RtColor;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
@@ -21,6 +22,140 @@ const BOARD_SIZE: u8 = 8;
 const CELL_W: u16 = 6;
 const CELL_H: u16 = 3;
 
+/// 2.5D block-art piece sprites: 3 rows x 6 columns per piece.
+/// Characters:
+///   '█' = body color
+///   '▓' = shadow color
+///   '░' = highlight/rim color
+///   ' ' = transparent (background shows through)
+const PIECE_SPRITES: &[&[&str; 3]; 12] = &[
+    // ---- White pieces (indices 0-5) ----
+    &[
+        // White Pawn
+        " ▓██▓ ",
+        " ████ ",
+        " ████ ",
+    ],
+    &[
+        // White Knight
+        " ▓▓██ ",
+        "▓████ ",
+        " ████ ",
+    ],
+    &[
+        // White Bishop
+        " ▓▓▓▓ ",
+        "▓███▓ ",
+        " ████ ",
+    ],
+    &[
+        // White Rook
+        "██████",
+        "█  ███",
+        "██████",
+    ],
+    &[
+        // White Queen
+        " ▓▓▓▓ ",
+        "██████",
+        " ████ ",
+    ],
+    &[
+        // White King
+        " ▓██▓ ",
+        "██████",
+        " ████ ",
+    ],
+    // ---- Black pieces (indices 6-11) ----
+    &[
+        // Black Pawn
+        " ▓██▓ ",
+        " ████ ",
+        " ████ ",
+    ],
+    &[
+        // Black Knight
+        " ▓▓██ ",
+        "▓████ ",
+        " ████ ",
+    ],
+    &[
+        // Black Bishop
+        " ▓▓▓▓ ",
+        "▓███▓ ",
+        " ████ ",
+    ],
+    &[
+        // Black Rook
+        "██████",
+        "█  ███",
+        "██████",
+    ],
+    &[
+        // Black Queen
+        " ▓▓▓▓ ",
+        "██████",
+        " ████ ",
+    ],
+    &[
+        // Black King
+        " ▓██▓ ",
+        "██████",
+        " ████ ",
+    ],
+];
+
+/// Sprite index for a piece: kind index (0-5) * 2 + color offset (0=white, 1=black).
+fn sprite_index(piece: &Piece) -> usize {
+    let kind_idx = match piece.kind {
+        PieceKind::Pawn => 0,
+        PieceKind::Knight => 1,
+        PieceKind::Bishop => 2,
+        PieceKind::Rook => 3,
+        PieceKind::Queen => 4,
+        PieceKind::King => 5,
+    };
+    let color_offset = if piece.color == ChessColor::White {
+        0
+    } else {
+        1
+    };
+    kind_idx * 2 + color_offset
+}
+
+/// Render a 3x6 sprite into a cell, using body/shadow colors.
+fn render_sprite(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    sprite: &[&str; 3],
+    body: RtColor,
+    shadow: RtColor,
+    bg: RtColor,
+) {
+    for (dy, row) in sprite.iter().enumerate() {
+        for (dx, ch) in row.chars().enumerate() {
+            if ch == ' ' {
+                continue;
+            }
+            let rect = Rect {
+                x: x + dx as u16,
+                y: y + dy as u16,
+                width: 1,
+                height: 1,
+            };
+            let color = match ch {
+                '█' => body,
+                '▓' | '▒' => shadow,
+                '░' => RtColor::Rgb(0xA1, 0xA1, 0xAA), // muted highlight
+                _ => body,
+            };
+            let style = ratatui::style::Style::new().fg(color).bg(bg);
+            Line::from(Span::styled(ch.to_string(), style)).render(rect, buf);
+        }
+    }
+}
+
 /// The board widget renders an 8x8 grid with pieces, coordinates, and highlights.
 pub struct BoardWidget;
 
@@ -28,6 +163,7 @@ impl BoardWidget {
     /// Render the board into the given area.
     pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         let glyphs = GlyphSet::from_config(model.config.ascii);
+        let _ = glyphs;
         let flipped = !model.board.orientation_white_bottom;
         let cursor = model.board.cursor_square;
         let selection = model.board.selected_square;
@@ -35,9 +171,15 @@ impl BoardWidget {
         let last_move_from = model.board.last_move_from;
         let last_move_to = model.board.last_move_to;
         let in_check = model.board.in_check;
+        let flash_from = model.board.move_flash_from;
+        let flash_to = model.board.move_flash_to;
 
         let title = if model.board.opponent_is_bot {
-            format!(" [BOT · {}]", model.board.opponent_name)
+            if model.config.offline {
+                format!(" [OFFLINE BOT · {}]", model.board.opponent_name)
+            } else {
+                format!(" [BOT · {}]", model.board.opponent_name)
+            }
         } else {
             " board ".to_string()
         };
@@ -62,7 +204,7 @@ impl BoardWidget {
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
-            // 6-wide cell: center the letter with 2 spaces on each side.
+            // 6-wide cell: center the letter (2 spaces left, 1 space right).
             top.push(' ');
             top.push(' ');
             top.push(ch);
@@ -109,7 +251,19 @@ impl BoardWidget {
                 let base_color = if is_light { BOARD_LIGHT } else { BOARD_DARK };
                 let mut bg = RtColor::Rgb(base_color.0, base_color.1, base_color.2);
 
-                // Last move tint.
+                // Move flash (amber tint).
+                if let Some(f) = flash_from {
+                    if f == square {
+                        bg = RtColor::Rgb(BOARD_FLASH.0, BOARD_FLASH.1, BOARD_FLASH.2);
+                    }
+                }
+                if let Some(t) = flash_to {
+                    if t == square {
+                        bg = RtColor::Rgb(BOARD_FLASH.0, BOARD_FLASH.1, BOARD_FLASH.2);
+                    }
+                }
+
+                // Last move tint (olive/ochre).
                 if let Some(from) = last_move_from {
                     if from == square {
                         let lm_color = if is_light {
@@ -131,7 +285,7 @@ impl BoardWidget {
                     }
                 }
 
-                // Check highlight.
+                // Check highlight (crimson on king).
                 if in_check {
                     if let Some(king_sq) = find_king_square(model, square) {
                         if king_sq == square {
@@ -140,19 +294,19 @@ impl BoardWidget {
                     }
                 }
 
-                // Selection highlight.
+                // Selection highlight (amber).
                 if let Some(sel) = selection {
                     if sel == square {
                         bg = RtColor::Rgb(BOARD_SELECTED.0, BOARD_SELECTED.1, BOARD_SELECTED.2);
                     }
                 }
 
-                // Cursor highlight.
+                // Cursor highlight (gold).
                 if Some(square) == Some(cursor) {
                     bg = RtColor::Rgb(BOARD_CURSOR.0, BOARD_CURSOR.1, BOARD_CURSOR.2);
                 }
 
-                // Fill cell background (3 rows).
+                // Fill cell background (3 rows x 6 cols).
                 let bg_style = theme.style(Role::Bg).bg(bg);
                 for dy in 0..CELL_H {
                     let row_rect = Rect {
@@ -165,32 +319,36 @@ impl BoardWidget {
                         .render(row_rect, buf);
                 }
 
-                // Render piece on middle row of cell, centered horizontally.
+                // Render piece sprite (3 rows x 6 cols) over the cell.
                 if let Some(piece) = board_piece_at(model, square) {
-                    let piece_str = piece_unicode(piece, glyphs == GlyphSet::Unicode);
-                    // 6-wide cell: center piece at column 3 (offset 2 from left).
-                    let px = x + 2;
-                    let py = y + 1;
-                    let piece_rect = Rect {
-                        x: px,
-                        y: py,
-                        width: 2,
-                        height: 1,
-                    };
-                    let mut style = theme.style(Role::Fg).bg(bg);
-                    if piece.color == ChessColor::White {
-                        style = style
-                            .fg(RtColor::Rgb(0xFF, 0xFF, 0xFF))
-                            .add_modifier(Modifier::BOLD);
+                    let sprite = PIECE_SPRITES[sprite_index(&piece)];
+                    let (body, shadow) = if piece.color == ChessColor::White {
+                        (
+                            RtColor::Rgb(
+                                PIECE_WHITE_BODY.0,
+                                PIECE_WHITE_BODY.1,
+                                PIECE_WHITE_BODY.2,
+                            ),
+                            RtColor::Rgb(
+                                PIECE_WHITE_SHADOW.0,
+                                PIECE_WHITE_SHADOW.1,
+                                PIECE_WHITE_SHADOW.2,
+                            ),
+                        )
                     } else {
-                        style = style
-                            .fg(RtColor::Rgb(0x11, 0x11, 0x11))
-                            .add_modifier(Modifier::BOLD);
-                    }
-                    Paragraph::new(Span::styled(piece_str, style)).render(piece_rect, buf);
+                        (
+                            RtColor::Rgb(
+                                PIECE_BLACK_BODY.0,
+                                PIECE_BLACK_BODY.1,
+                                PIECE_BLACK_BODY.2,
+                            ),
+                            RtColor::Rgb(PIECE_BLACK_RIM.0, PIECE_BLACK_RIM.1, PIECE_BLACK_RIM.2),
+                        )
+                    };
+                    render_sprite(buf, x, y, sprite, body, shadow, bg);
                 }
 
-                // Render legal move target dot on middle row.
+                // Render legal move target on middle row.
                 if legal_targets.contains(&square) {
                     let has_piece = board_piece_at(model, square).is_some();
                     let dot_color = if has_piece {
@@ -328,25 +486,4 @@ fn find_king_square(model: &Model, square: Square) -> Option<Square> {
         }
     }
     None
-}
-
-fn piece_unicode(piece: Piece, unicode: bool) -> String {
-    if unicode {
-        match (piece.kind, piece.color) {
-            (PieceKind::King, ChessColor::White) => "♔".to_string(),
-            (PieceKind::Queen, ChessColor::White) => "♕".to_string(),
-            (PieceKind::Rook, ChessColor::White) => "♖".to_string(),
-            (PieceKind::Bishop, ChessColor::White) => "♗".to_string(),
-            (PieceKind::Knight, ChessColor::White) => "♘".to_string(),
-            (PieceKind::Pawn, ChessColor::White) => "♙".to_string(),
-            (PieceKind::King, ChessColor::Black) => "♚".to_string(),
-            (PieceKind::Queen, ChessColor::Black) => "♛".to_string(),
-            (PieceKind::Rook, ChessColor::Black) => "♜".to_string(),
-            (PieceKind::Bishop, ChessColor::Black) => "♝".to_string(),
-            (PieceKind::Knight, ChessColor::Black) => "♞".to_string(),
-            (PieceKind::Pawn, ChessColor::Black) => "♟".to_string(),
-        }
-    } else {
-        piece.symbol().to_string()
-    }
 }

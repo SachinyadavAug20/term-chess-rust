@@ -34,7 +34,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
             let right_chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(3),
+                    Constraint::Length(5),
                     Constraint::Min(0),
                     Constraint::Length(8),
                 ])
@@ -72,7 +72,8 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
 }
 
 fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
-    use crate::chess::board::Color;
+    use crate::chess::board::{Color, PieceKind};
+    use crate::ui::theme::PIECE_MATERIAL;
     let b = &model.board;
     let opp = if b.opponent_is_bot {
         if model.config.offline {
@@ -101,6 +102,48 @@ fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Them
     } else {
         ""
     };
+    // Material score from "my" perspective (captured_black = opp pieces I captured).
+    let my_material: u32 = b
+        .captured_black
+        .iter()
+        .map(|k| PIECE_MATERIAL[*k as usize])
+        .sum();
+    let opp_material: u32 = b
+        .captured_white
+        .iter()
+        .map(|k| PIECE_MATERIAL[*k as usize])
+        .sum();
+    let material_delta = my_material as i32 - opp_material as i32;
+    let material_text = match material_delta.cmp(&0) {
+        std::cmp::Ordering::Greater => format!(" +{material_delta}"),
+        std::cmp::Ordering::Less => format!(" {material_delta}"),
+        std::cmp::Ordering::Equal => "".to_string(),
+    };
+    // Captured piece letters (my captures = opp's pieces shown on my side).
+    let captured_letters: String = b
+        .captured_black
+        .iter()
+        .map(|k| match k {
+            PieceKind::Pawn => "p",
+            PieceKind::Knight => "n",
+            PieceKind::Bishop => "b",
+            PieceKind::Rook => "r",
+            PieceKind::Queen => "q",
+            PieceKind::King => "k",
+        })
+        .collect();
+    let opp_captured_letters: String = b
+        .captured_white
+        .iter()
+        .map(|k| match k {
+            PieceKind::Pawn => "P",
+            PieceKind::Knight => "N",
+            PieceKind::Bishop => "B",
+            PieceKind::Rook => "R",
+            PieceKind::Queen => "Q",
+            PieceKind::King => "K",
+        })
+        .collect();
     let lines = vec![
         Line::from(vec![
             Span::styled(opp, theme.style(Role::Fg)),
@@ -109,6 +152,14 @@ fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Them
         Line::from(vec![
             Span::styled(format!(" {me}  {turn}"), theme.style(Role::Fg)),
             Span::styled(format!("   {b_min}:{b_sec:02}"), theme.style(Role::Accent)),
+        ]),
+        Line::from(vec![
+            Span::styled("  Captured: ", theme.style(Role::Muted)),
+            Span::styled(
+                format!("{captured_letters}{material_text} "),
+                theme.style(Role::Accent),
+            ),
+            Span::styled(opp_captured_letters, theme.style(Role::Muted)),
         ]),
     ];
     let text: ratatui::text::Text = lines.into_iter().collect();

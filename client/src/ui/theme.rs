@@ -126,3 +126,13 @@ pub const BOARD_LEGAL_CAPTURE: (u8, u8, u8) = (0xDC, 0x26, 0x26); // crimson rin
 pub const BOARD_LAST_MOVE_LIGHT: (u8, u8, u8) = (0xC8, 0xB9, 0x68); // warm olive
 pub const BOARD_LAST_MOVE_DARK: (u8, u8, u8) = (0x7E, 0x8F, 0x4E); // ochre
 pub const BOARD_CHECK: (u8, u8, u8) = (0xDC, 0x26, 0x26); // solid crimson
+pub const BOARD_FLASH: (u8, u8, u8) = (0xF5, 0x9E, 0x0B); // amber flash for moves
+
+/// Piece sprite colors for 2.5D block-art.
+pub const PIECE_WHITE_BODY: (u8, u8, u8) = (0xFF, 0xFF, 0xFF); // bright ivory
+pub const PIECE_WHITE_SHADOW: (u8, u8, u8) = (0xD4, 0xD4, 0xD8); // warm light-gray shadow
+pub const PIECE_BLACK_BODY: (u8, u8, u8) = (0x11, 0x11, 0x11); // deep obsidian
+pub const PIECE_BLACK_RIM: (u8, u8, u8) = (0x3F, 0x3F, 0x46); // slate highlight rim
+
+/// Piece material values (kind index 0-5 = pawn..king -> value).
+pub const PIECE_MATERIAL: [u32; 6] = [1, 3, 3, 5, 9, 0]; // pawn, knight, bishop, rook, queen, king

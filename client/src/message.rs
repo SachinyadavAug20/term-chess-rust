@@ -156,6 +156,10 @@ pub enum BoardMsg {
     Rematch,
     /// Return to lobby from game over.
     LobbyFromGameOver,
+    /// Cycle selection to next movable piece of the given kind (p/n/b/r/q/k).
+    CyclePiece(char),
+    /// Jump cursor to a square typed as file+rank (a-h then 1-8).
+    JumpToSquare(Square),
 }
 
 /// Promotion piece kind for UI.
@@ -199,6 +203,8 @@ impl std::fmt::Display for BoardMsg {
             BoardMsg::GameOverShown { .. } => write!(f, "GameOverShown(...)"),
             BoardMsg::Rematch => write!(f, "Rematch"),
             BoardMsg::LobbyFromGameOver => write!(f, "LobbyFromGameOver"),
+            BoardMsg::CyclePiece(c) => write!(f, "CyclePiece({c})"),
+            BoardMsg::JumpToSquare(sq) => write!(f, "JumpToSquare({sq})"),
         }
     }
 }

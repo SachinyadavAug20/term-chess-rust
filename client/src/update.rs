@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TICK_MS: u64 = 250;
 const ERROR_FLASH_MS: u64 = 600;
 const MAX_INBOUND_PER_FRAME: usize = 256;
+const BOT_THINK_MS: u64 = 250;
+const CLOCK_TIMEOUT_MS: i32 = 0;
 
 /// Apply a message to the model, returning the next model and an optional
 /// command for the runtime to execute.
@@ -41,21 +43,49 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     model.board.error_flash_at = None;
                 }
             }
-            // Local clock tick.
+            // Expire move flash after 300ms.
+            if let Some(at) = model.board.move_flash_at {
+                if at.elapsed() > Duration::from_millis(300) {
+                    model.board.move_flash_from = None;
+                    model.board.move_flash_to = None;
+                    model.board.move_flash_at = None;
+                }
+            }
+            // Local clock tick: only decrement the active side's clock, clamp at 0.
             if model.screen == Screen::Match {
-                let active = &mut model.board.clocks_active;
+                let active = model.board.clocks_active;
                 let remaining = match active {
                     Color::White => &mut model.board.clocks_white_ms,
                     Color::Black => &mut model.board.clocks_black_ms,
                 };
                 *remaining = remaining.saturating_sub(TICK_MS as i32);
+                if *remaining <= CLOCK_TIMEOUT_MS {
+                    *remaining = CLOCK_TIMEOUT_MS;
+                    let loser = match active {
+                        Color::White => "White",
+                        Color::Black => "Black",
+                    };
+                    let winner = match active {
+                        Color::White => "Black wins on time",
+                        Color::Black => "White wins on time",
+                    };
+                    let _ = crate::update::update_board(
+                        model,
+                        crate::message::BoardMsg::GameOverShown {
+                            result: winner.to_string(),
+                            reason: format!("{loser} timed out"),
+                            final_move: None,
+                            rating_delta: 0,
+                        },
+                    );
+                }
             }
-            // Offline bot move: when it's the bot's turn, let it move after a
+            // Offline bot move: when it's the bot's turn, pick a move after a
             // short thinking delay so the user can see what's happening.
-            const BOT_THINK_MS: u64 = 400;
             if model.config.offline
                 && model.board.local_bot_active
                 && model.screen == Screen::Match
+                && !model.board.game_over.shown
                 && model.board.side_to_move != model.board.my_color.unwrap_or(Color::White)
             {
                 // Start or decrement the thinking timer.
@@ -84,7 +114,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                             bot_color,
                         );
                         if let Some(mv) = bot.pick_move(&board) {
-                            apply_offline_move(model, mv.from, mv.to, mv.promotion);
+                            apply_offline_move(model, mv.from, mv.to, mv.promotion, &board);
                         }
                     }
                 }
@@ -191,15 +221,31 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
 }
 
 /// Apply a move locally in offline mode: update board state, record history,
-/// flip side_to_move, and set last-move highlights.
-fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Option<PieceKind>) {
-    let board = model.board.board();
+/// flip side_to_move, set last-move highlights, and track captured pieces.
+fn apply_offline_move(
+    model: &mut Model,
+    from: Square,
+    to: Square,
+    promotion: Option<PieceKind>,
+    board: &crate::chess::board::Board,
+) {
+    // Record captured piece before the move overwrites it.
+    if let Some(captured) = board.piece_at(to) {
+        match captured.color {
+            Color::White => model.board.captured_white.push(captured.kind),
+            Color::Black => model.board.captured_black.push(captured.kind),
+        }
+    }
     if let Some(next) = board.apply_move(from, to, promotion) {
         let san = format!("{}{}", from.to_alg(), to.to_alg());
         model.board.move_history.push(san);
         model.board.fen = next.to_simple_fen();
         model.board.last_move_from = Some(from);
         model.board.last_move_to = Some(to);
+        // Flash the move for animation.
+        model.board.move_flash_from = Some(from);
+        model.board.move_flash_to = Some(to);
+        model.board.move_flash_at = Some(std::time::Instant::now());
         // Flip side_to_move explicitly based on current value.
         model.board.side_to_move = match model.board.side_to_move {
             Color::White => Color::Black,
@@ -472,12 +518,31 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         // Focus-specific input
         match focus {
             FocusMode::Board => match code {
-                KeyCode::Char('h') | KeyCode::Left => {
+                // Square typing: file (a-h) sets pending file for two-char square jump.
+                KeyCode::Char(c) if c.is_ascii_lowercase() && ('a'..='h').contains(&c) => {
+                    model.board.square_typing_file = Some(c);
+                    return None;
+                }
+                // Square typing: rank (1-8) jumps to the typed square.
+                KeyCode::Char(c) if c.is_ascii_digit() && ('1'..='8').contains(&c) => {
+                    if let Some(file) = model.board.square_typing_file.take() {
+                        let file_idx = file as u8 - b'a';
+                        let rank_idx = c as u8 - b'1';
+                        let sq = Square(rank_idx * 8 + file_idx);
+                        return crate::update::update_board(model, BoardMsg::JumpToSquare(sq));
+                    }
+                    return None;
+                }
+                // Piece-key cycling: p/n/b/r/q/k jump to next movable piece of that kind.
+                KeyCode::Char(c)
+                    if matches!(c.to_ascii_lowercase(), 'p' | 'n' | 'b' | 'r' | 'q' | 'k') =>
+                {
                     return crate::update::update_board(
                         model,
-                        BoardMsg::MoveCursor { dx: -1, dy: 0 },
+                        BoardMsg::CyclePiece(c.to_ascii_lowercase()),
                     );
                 }
+                // Cursor movement (Vim keys j/k/l, arrow keys; h is used for square typing).
                 KeyCode::Char('j') | KeyCode::Down => {
                     return crate::update::update_board(
                         model,
@@ -494,6 +559,12 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 1, dy: 0 },
+                    );
+                }
+                KeyCode::Left => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: -1, dy: 0 },
                     );
                 }
                 KeyCode::Char('H') => {
@@ -821,7 +892,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                     };
                     if model.config.offline {
                         // Apply the move locally for offline play.
-                        apply_offline_move(model, from, to, None);
+                        let board = b.board();
+                        apply_offline_move(model, from, to, None, &board);
                         return None;
                     }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
@@ -866,7 +938,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                         if b.side_to_move != b.my_color.unwrap_or(Color::White) {
                             return None;
                         }
-                        apply_offline_move(model, cand.from, cand.to, cand.promotion);
+                        apply_offline_move(model, cand.from, cand.to, cand.promotion, &board);
                         return None;
                     }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
@@ -907,7 +979,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                     let cand = b.pending_move.take()?;
                     (cand.from, cand.to)
                 };
-                apply_offline_move(model, from, to, Some(promo));
+                let board = model.board.board();
+                apply_offline_move(model, from, to, Some(promo), &board);
                 return None;
             }
             let b = &mut model.board;
@@ -1087,6 +1160,84 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         BoardMsg::LobbyFromGameOver => {
             model.board.game_over.shown = false;
             model.screen = Screen::Lobby;
+            None
+        }
+        BoardMsg::CyclePiece(kind_char) => {
+            let b = &mut model.board;
+            // Block if it's not the player's turn in offline mode.
+            if model.config.offline && b.side_to_move != b.my_color.unwrap_or(Color::White) {
+                return None;
+            }
+            let board = b.board();
+            let my_color = b.my_color.unwrap_or(Color::White);
+            // Map char to PieceKind.
+            let kind = match kind_char {
+                'p' => PieceKind::Pawn,
+                'n' => PieceKind::Knight,
+                'b' => PieceKind::Bishop,
+                'r' => PieceKind::Rook,
+                'q' => PieceKind::Queen,
+                'k' => PieceKind::King,
+                _ => return None,
+            };
+            // Collect all squares of this kind belonging to the player that have legal targets.
+            let mut candidates: Vec<Square> = Vec::new();
+            for sq in 0..64u8 {
+                let square = Square(sq);
+                let piece = match board.piece_at(square) {
+                    Some(p) if p.color == my_color && p.kind == kind => p,
+                    _ => continue,
+                };
+                let _ = piece;
+                candidates.push(square);
+            }
+            // Filter to pieces that have legal moves.
+            let movable: Vec<Square> = candidates
+                .into_iter()
+                .filter(|sq| {
+                    let moves =
+                        crate::chess::bot::OfflineBot::new("tmp", my_color).legal_moves(&board);
+                    moves.iter().any(|m| m.from == *sq)
+                })
+                .collect();
+            if movable.is_empty() {
+                return None;
+            }
+            // Cycle: find current position in movable list, or start at 0.
+            let current_idx = b
+                .selected_square
+                .and_then(|s| movable.iter().position(|&m| m == s));
+            let next_idx = match current_idx {
+                Some(i) => (i + 1) % movable.len(),
+                None => 0,
+            };
+            let next_sq = movable[next_idx];
+            b.cursor_square = next_sq;
+            b.selected_square = Some(next_sq);
+            // Compute legal targets for this piece.
+            let moves: Vec<Square> = crate::chess::bot::OfflineBot::new("tmp", my_color)
+                .legal_moves(&board)
+                .iter()
+                .filter(|m| m.from == next_sq)
+                .map(|m| m.to)
+                .collect();
+            b.legal_targets = moves;
+            None
+        }
+        BoardMsg::JumpToSquare(sq) => {
+            let b = &mut model.board;
+            b.cursor_square = sq;
+            b.square_typing_file = None;
+            // If a piece is selected and this square is a legal target, move there.
+            if let Some(from) = b.selected_square {
+                if b.legal_targets.contains(&sq) {
+                    if model.config.offline {
+                        let board = b.board();
+                        apply_offline_move(model, from, sq, None, &board);
+                    }
+                    return None;
+                }
+            }
             None
         }
     }
@@ -1648,7 +1799,8 @@ mod tests {
         // ---- Turn 1: White plays e2-e4 ----
         let from = Square::from_alg("e2").unwrap();
         let to = Square::from_alg("e4").unwrap();
-        apply_offline_move(&mut model, from, to, None);
+        let board = model.board.board();
+        apply_offline_move(&mut model, from, to, None, &board);
 
         assert_eq!(
             model.board.side_to_move,
@@ -1701,7 +1853,8 @@ mod tests {
         model.board.side_to_move = Color::White;
         let from2 = Square::from_alg("d1").unwrap();
         let to2 = Square::from_alg("h5").unwrap();
-        apply_offline_move(&mut model, from2, to2, None);
+        let board2 = model.board.board();
+        apply_offline_move(&mut model, from2, to2, None, &board2);
 
         assert_eq!(
             model.board.side_to_move,

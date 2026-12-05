@@ -43,7 +43,7 @@ impl OfflineBot {
     }
 
     /// Enumerate all legal moves for `self.color` on `board`.
-    fn legal_moves(&self, board: &Board) -> Vec<crate::chess::input::MoveCandidate> {
+    pub fn legal_moves(&self, board: &Board) -> Vec<crate::chess::input::MoveCandidate> {
         let mut pseudo_legal: Vec<crate::chess::input::MoveCandidate> = Vec::new();
 
         for sq in 0..64u8 {

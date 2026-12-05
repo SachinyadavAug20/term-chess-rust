@@ -305,6 +305,12 @@ pub struct BoardModel {
     pub local_bot_legend: String,
     /// Move history in SAN/UCI notation (empty until moves are played).
     pub move_history: Vec<String>,
+    /// Move flash animation state (from/to squares + start time).
+    pub move_flash_from: Option<Square>,
+    pub move_flash_to: Option<Square>,
+    pub move_flash_at: Option<Instant>,
+    /// Square-typing state: first char (file) typed while waiting for rank.
+    pub square_typing_file: Option<char>,
     // Match-level overlay states
     pub focus: FocusMode,
     pub chat: ChatModel,
@@ -345,6 +351,10 @@ impl BoardModel {
             local_bot_active: false,
             local_bot_legend: String::new(),
             move_history: Vec::new(),
+            move_flash_from: None,
+            move_flash_to: None,
+            move_flash_at: None,
+            square_typing_file: None,
             focus: FocusMode::Board,
             chat: ChatModel::new(),
             command: CommandPaletteModel::default(),
