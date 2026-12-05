@@ -216,10 +216,10 @@ impl BoardWidget {
                         .render(row_rect, buf);
                 }
 
-                // Render piece using 2.5D sub-pixel renderer or fallback Unicode glyph.
+                // Render piece using Braille sub-pixel renderer or fallback Unicode glyph.
                 if let Some(piece) = board_piece_at(model, square) {
                     match model.config.piece_style {
-                        PieceStyle::Block if use_2d => {
+                        PieceStyle::Braille if use_2d => {
                             let cell_rect = Rect {
                                 x,
                                 y,

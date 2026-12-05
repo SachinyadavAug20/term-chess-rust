@@ -1761,7 +1761,7 @@ mod tests {
             url_source: UrlSource::Default,
             ascii: false,
             color: ColorChoice::Auto,
-            piece_style: PieceStyle::Block,
+            piece_style: PieceStyle::Braille,
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,

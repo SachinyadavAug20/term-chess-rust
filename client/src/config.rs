@@ -63,17 +63,19 @@ impl std::fmt::Display for ColorChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PieceStyle {
     #[default]
-    Block,
+    Braille,
     Unicode,
+    Block,
     Ascii,
 }
 
 impl PieceStyle {
     pub fn next(&self) -> Self {
         match self {
-            PieceStyle::Block => PieceStyle::Unicode,
-            PieceStyle::Unicode => PieceStyle::Ascii,
-            PieceStyle::Ascii => PieceStyle::Block,
+            PieceStyle::Braille => PieceStyle::Unicode,
+            PieceStyle::Unicode => PieceStyle::Block,
+            PieceStyle::Block => PieceStyle::Ascii,
+            PieceStyle::Ascii => PieceStyle::Braille,
         }
     }
 }
@@ -81,8 +83,9 @@ impl PieceStyle {
 impl std::fmt::Display for PieceStyle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PieceStyle::Block => write!(f, "block"),
+            PieceStyle::Braille => write!(f, "braille"),
             PieceStyle::Unicode => write!(f, "unicode"),
+            PieceStyle::Block => write!(f, "block"),
             PieceStyle::Ascii => write!(f, "ascii"),
         }
     }
@@ -115,6 +118,7 @@ fn parse_color(s: &str) -> Option<ColorChoice> {
 
 fn parse_piece_style(s: &str) -> Option<PieceStyle> {
     match s {
+        "braille" => Some(PieceStyle::Braille),
         "block" => Some(PieceStyle::Block),
         "unicode" => Some(PieceStyle::Unicode),
         "ascii" => Some(PieceStyle::Ascii),
@@ -216,7 +220,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
-    let piece_style = cli.pieces.unwrap_or(PieceStyle::Block);
+    let piece_style = cli.pieces.unwrap_or(PieceStyle::Braille);
 
     let username = cli.username.unwrap_or_else(|| {
         std::env::var("USER")
