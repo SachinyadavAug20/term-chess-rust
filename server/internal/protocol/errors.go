@@ -1,66 +1,76 @@
 package protocol
 
-import "fmt"
-
-// ErrCode is a machine-readable wire error code.
-type ErrCode string
-
-const (
-	ErrUnsupportedVersion ErrCode = "unsupported_version"
-	ErrBadRequest         ErrCode = "bad_request"
-	ErrUnauthorized       ErrCode = "unauthorized"
-	ErrUsernameTaken      ErrCode = "username_taken"
-	ErrBadCredentials     ErrCode = "bad_credentials"
-	ErrRateLimited        ErrCode = "rate_limited"
-	ErrNotInQueue         ErrCode = "not_in_queue"
-	ErrAlreadyQueued      ErrCode = "already_queued"
-	ErrRoomNotFound       ErrCode = "room_not_found"
-	ErrRoomFull           ErrCode = "room_full"
-	ErrRoomExpired        ErrCode = "room_expired"
-	ErrMatchNotFound      ErrCode = "match_not_found"
-	ErrMatchOver          ErrCode = "match_over"
-	ErrNotYourTurn        ErrCode = "not_your_turn"
-	ErrIllegalMove        ErrCode = "illegal_move"
-	ErrClockExpired       ErrCode = "clock_expired"
-	ErrChatTooLong        ErrCode = "chat_too_long"
-	ErrChatRateLimited    ErrCode = "chat_rate_limited"
-	ErrInternal           ErrCode = "internal"
+import (
+	"encoding/json"
+	"fmt"
 )
 
-// ProtocolError is a typed error returned to the peer over the wire.
+// ErrorCode is a machine-readable error code.
+type ErrorCode string
+
+const (
+	ErrUnsupportedVersion ErrorCode = "unsupported_version"
+	ErrNotYourTurn        ErrorCode = "not_your_turn"
+	ErrIllegalMove        ErrorCode = "illegal_move"
+	ErrRateLimited        ErrorCode = "rate_limited"
+	ErrUnauthorized       ErrorCode = "unauthorized"
+	ErrBadRequest         ErrorCode = "bad_request"
+	ErrRoomNotFound       ErrorCode = "room_not_found"
+	ErrRoomFull           ErrorCode = "room_full"
+	ErrRoomExpired        ErrorCode = "room_expired"
+	ErrCannotJoinOwnRoom  ErrorCode = "cannot_join_own_room"
+	ErrChatRateLimited    ErrorCode = "chat_rate_limited"
+)
+
+// ProtocolError is a typed protocol error.
 type ProtocolError struct {
-	Code    ErrCode `json:"code"`
-	Message string  `json:"message"`
-	MsgID   string  `json:"msg_id,omitempty"`
-	Fatal   bool    `json:"fatal,omitempty"`
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message"`
+	MsgID   *string   `json:"msg_id,omitempty"`
 }
 
 func (e *ProtocolError) Error() string {
-	return fmt.Sprintf("protocol error: code=%s message=%s", e.Code, e.Message)
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
 
-// UnsupportedVersion reports that the frame's protocol major version is not v1.
-func UnsupportedVersionError(msgID string) *ProtocolError {
-	return &ProtocolError{
-		Code:    ErrUnsupportedVersion,
-		Message: "unsupported protocol version; expected v1",
-		MsgID:   msgID,
-		Fatal:   true,
+// NewProtocolError creates a ProtocolError with the given code and message.
+func NewProtocolError(code ErrorCode, message string) *ProtocolError {
+	return &ProtocolError{Code: code, Message: message}
+}
+
+// WithMsgID attaches a client message id to the error.
+func (e *ProtocolError) WithMsgID(id string) *ProtocolError {
+	e.MsgID = &id
+	return e
+}
+
+// Error is the wire representation of a protocol error.
+type Error struct {
+	V     int          `json:"v"`
+	ID    *string      `json:"id,omitempty"`
+	Type  string       `json:"type"`
+	TS    *int64       `json:"ts,omitempty"`
+	Payload ProtocolError `json:"payload"`
+}
+
+// NewError creates a server error event.
+func NewError(msgID *string, code ErrorCode, message string) Error {
+	return Error{
+		V:     1,
+		ID:    msgID,
+		Type:  TypeError,
+		Payload: ProtocolError{Code: code, Message: message, MsgID: msgID},
 	}
 }
 
-// UnknownType reports that the frame's type discriminator is not recognised.
-func UnknownType(typeName, msgID string) *ProtocolError {
-	return &ProtocolError{
-		Code:    ErrBadRequest,
-		Message: fmt.Sprintf("unknown message type %q", typeName),
-		MsgID:   msgID,
-		Fatal:   false,
-	}
+// MarshalJSON implements custom JSON marshaling for Error.
+func (e Error) MarshalJSON() ([]byte, error) {
+	type alias Error
+	return json.Marshal(alias(e))
 }
 
-// IsProtocolError reports whether err is a *ProtocolError.
-func IsProtocolError(err error) bool {
-	_, ok := err.(*ProtocolError)
-	return ok
+// UnmarshalJSON implements custom JSON unmarshaling for Error.
+func (e *Error) UnmarshalJSON(data []byte) error {
+	type alias Error
+	return json.Unmarshal(data, (*alias)(e))
 }

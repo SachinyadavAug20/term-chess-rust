@@ -1,1 +1,11 @@
-{"v":1,"type":"auth_ok","payload":{"user":{"user_id":"u_8f21","username":"sachin","rating":0,"games_played":0,"wins":0,"losses":0,"draws":0}}}
+{
+  "v": 1,
+  "id": "c-000001",
+  "type": "auth_ok",
+  "payload": {
+    "user_id": "u_abc123",
+    "username": "alice",
+    "rating": 1200,
+    "games_played": 0
+  }
+}

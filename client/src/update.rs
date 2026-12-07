@@ -223,7 +223,6 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             if confirmed {
                 model.screen = Screen::Connect;
             }
-            model.lobby.show_quit_confirm = false;
             None
         }
         Msg::Quit => None,
@@ -655,7 +654,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                                     BoardMsg::Promote(PromoPiece::Knight),
                                 )
                             }
-                            _ => None,
+                            _ => return None,
                         }
                     } else {
                         return crate::update::update_board(model, BoardMsg::InputChar(c));
@@ -697,9 +696,8 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 _ => return None,
             },
         }
-    } else {
-        None
     }
+    None
 }
 
 /// Handle mouse click events for board and lobby interactions.
@@ -902,7 +900,7 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             });
             Some(Cmd::Send(ClientMsg::CreateFriendRoom(
                 crate::protocol::CreateFriendRoom {
-                    time_control: tc,
+                    time_control: tc.clone(),
                     color_pref: "random".into(),
                     rated: Some(model.lobby.rated),
                 },
@@ -1011,7 +1009,7 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             Some(Cmd::Send(ClientMsg::CreateBotMatch(
                 crate::protocol::CreateBotMatch {
                     legend_id: legend.0.to_string(),
-                    time_control: tc,
+                    time_control: tc.clone(),
                     color_pref: model.lobby.legend_color.clone(),
                     rated: Some(model.lobby.rated),
                 },
@@ -1589,8 +1587,9 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
         BoardStateSync(sync) => {
             let b = &mut model.board;
             b.fen = sync.fen;
-            b.last_move_from = Square::from_alg(&sync.last_move.from);
-            b.last_move_to = Square::from_alg(&sync.last_move.to);
+            let lm = &sync.last_move;
+            b.last_move_from = Square::from_alg(&lm.from);
+            b.last_move_to = Square::from_alg(&lm.to);
             b.in_check = sync.check;
             b.bot_thinking = b.opponent_is_bot
                 && sync.turn
@@ -1650,7 +1649,7 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             let b = &mut model.board;
             b.chat.push(ChatMessage {
                 id: cb.seq as u64,
-                user: Some(cb.from_username),
+                user: Some(cb.from_username.clone()),
                 text: cb.text,
                 system: cb.system,
                 timestamp: Instant::now(),
@@ -1785,8 +1784,8 @@ mod tests {
             &mut model,
             Msg::Connected {
                 user: Some(User {
-                    user_id: "u1".into(),
-                    username: "alice".into(),
+                    user_id: "u1".to_string(),
+                    username: "alice".to_string(),
                     rating: 1500,
                     games_played: 10,
                     wins: 5,
@@ -2032,8 +2031,8 @@ mod tests {
             Msg::ServerEvent(crate::protocol::ServerEvent::AuthOk(
                 crate::protocol::AuthOk {
                     user: User {
-                        user_id: "u1".into(),
-                        username: "alice".into(),
+                        user_id: "u1".to_string(),
+                        username: "alice".to_string(),
                         rating: 1200,
                         games_played: 10,
                         wins: 5,

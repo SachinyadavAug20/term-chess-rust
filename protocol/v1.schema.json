@@ -1,58 +1,32 @@
 {
-  "$schema": "http://json-schema.org/draft-2020-12/schema",
-  "title": "termchess v1 wire envelope",
-  "description": "Every frame is exactly { v, id?, type, ts?, payload }. Field names are snake_case on the wire.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TermChess Wire Protocol v1",
+  "description": "Versioned WebSocket JSON envelope and message schemas for TermChess.",
   "type": "object",
   "required": ["v", "type", "payload"],
   "properties": {
-    "v": { "type": "integer", "const": 1 },
-    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
-    "type": { "type": "string" },
-    "ts": { "type": "integer" },
-    "payload": { "type": "object" }
-  },
-  "additionalProperties": false,
-  "definitions": {
-    "TimeControl": {
-      "type": "object",
-      "required": ["initial_ms", "increment_ms"],
-      "properties": {
-        "initial_ms": { "type": "integer" },
-        "increment_ms": { "type": "integer" }
-      }
+    "v": {
+      "type": "integer",
+      "description": "Protocol major version. Must be 1.",
+      "enum": [1]
     },
-    "User": {
-      "type": "object",
-      "required": ["user_id", "username", "rating", "games_played", "wins", "losses", "draws"],
-      "properties": {
-        "user_id": { "type": "string" },
-        "username": { "type": "string" },
-        "rating": { "type": "integer" },
-        "games_played": { "type": "integer" },
-        "wins": { "type": "integer" },
-        "losses": { "type": "integer" },
-        "draws": { "type": "integer" }
-      }
+    "id": {
+      "type": "string",
+      "description": "Client-correlated request id, echoed in error responses.",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
     },
-    "LastMove": {
-      "type": "object",
-      "required": ["from", "to", "san", "uci"],
-      "properties": {
-        "from": { "type": "string" },
-        "to": { "type": "string" },
-        "san": { "type": "string" },
-        "uci": { "type": "string" }
-      }
+    "type": {
+      "type": "string",
+      "description": "Snake-case message discriminator."
     },
-    "Clocks": {
+    "ts": {
+      "type": "integer",
+      "description": "Client monotonic-ish millis (informational only)."
+    },
+    "payload": {
       "type": "object",
-      "required": ["white_ms", "black_ms", "active", "server_time_ms"],
-      "properties": {
-        "white_ms": { "type": "integer" },
-        "black_ms": { "type": "integer" },
-        "active": { "type": "string" },
-        "server_time_ms": { "type": "integer" }
-      }
+      "description": "Type-specific message body."
     }
-  }
+  },
+  "additionalProperties": false
 }
