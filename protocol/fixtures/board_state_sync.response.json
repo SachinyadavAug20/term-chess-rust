@@ -1,1 +1,22 @@
-{"v":1,"type":"board_state_sync","payload":{"match_id":"m_01J8Z3QF","fen":"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1","turn":"black","status":"in_progress","ply":1,"check":false,"last_move":{"from":"e2","to":"e4","san":"e4","uci":"e2e4"},"legal_moves":["a7a6","a7a5","b7b6"],"clocks":{"white_ms":600000,"black_ms":598750,"active":"black","server_time_ms":1764500652000},"captured":{"black":[],"white":["p"]},"history":[{"ply":1,"san":"e4","uci":"e2e4","ms":1250}],"players":{"white":{"user_id":"u_8f21","username":"sachin","rating":1420,"connected":true},"black":{"user_id":"u_1a44","username":"magnus_fan","rating":1495,"connected":true}},"can_draw":true}}
+{
+  "v": 1,
+  "id": null,
+  "type": "board_state_sync",
+  "payload": {
+    "match_id": "m_xyz789",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "turn": "white",
+    "status": "in_progress",
+    "clocks": {
+      "white_ms": 600000,
+      "black_ms": 600000
+    },
+    "legal_moves": [
+      "a2a3", "a2a4", "b2b3", "b2b4", "c2c3", "c2c4",
+      "d2d3", "d2d4", "e2e3", "e2e4", "f2f3", "f2f4",
+      "g2g3", "g2g4", "h2h3", "h2h4", "Nb1c3", "Ng1f3"
+    ],
+    "last_move": null,
+    "in_check": false
+  }
+}

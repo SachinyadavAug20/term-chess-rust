@@ -1,1 +1,9 @@
-{"v":1,"id":"c-1","type":"auth","ts":1764500000123,"payload":{"username":"sachin","client":"termchess/0.1.0"}}
+{
+  "v": 1,
+  "id": "c-000001",
+  "type": "auth",
+  "payload": {
+    "username": "alice",
+    "password": "s3cr3t"
+  }
+}

@@ -1,268 +1,135 @@
 package protocol
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
-// ServerEvent is a decoded, type-dispatched server event.
+// ServerEvent is the discriminated union of all server→client events.
 type ServerEvent struct {
-	Envelope Envelope
-	Payload  interface{}
+	V     int         `json:"v"`
+	ID    *string     `json:"id,omitempty"`
+	Type  string      `json:"type"`
+	TS    *int64      `json:"ts,omitempty"`
+	Payload json.RawMessage `json:"payload"`
 }
 
-// Server event payloads (wire field names are snake_case).
+// --- auth ---
+type AuthOK struct {
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	Rating      int    `json:"rating"`
+	GamesPlayed int    `json:"games_played"`
+}
 
+// --- queue ---
+type QueueStatus struct {
+	Position          int    `json:"position"`
+	EstimatedWaitMS   int    `json:"estimated_wait_ms"`
+	Tolerance         int    `json:"tolerance"`
+}
+
+// --- match ---
 type MatchFound struct {
-	MatchID     string      `json:"match_id"`
-	Rated       bool        `json:"rated"`
-	Color       string      `json:"color"`
-	You         User        `json:"you"`
-	Opponent    User        `json:"opponent"`
-	TimeControl TimeControl `json:"time_control"`
-	StartedAt   string      `json:"started_at"`
+	MatchID   string `json:"match_id"`
+	Opponent  OpponentInfo `json:"opponent"`
+	Color     string   `json:"color"`
+	Rated     bool     `json:"rated"`
 }
 
-type BoardStateSync struct {
-	MatchID    string              `json:"match_id"`
-	Fen        string              `json:"fen"`
-	Turn       string              `json:"turn"`
-	Status     string              `json:"status"`
-	Ply        int                 `json:"ply"`
-	Check      bool                `json:"check"`
-	LastMove   LastMove            `json:"last_move"`
-	LegalMoves []string            `json:"legal_moves"`
-	Clocks     Clocks              `json:"clocks"`
-	Captured   map[string][]string `json:"captured"`
-	History    []HistoryMove       `json:"history"`
-	Players    Players             `json:"players"`
-	CanDraw    bool                `json:"can_draw"`
-}
-
-type LastMove struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	San  string `json:"san"`
-	Uci  string `json:"uci"`
-}
-
-type Clocks struct {
-	WhiteMS      int    `json:"white_ms"`
-	BlackMS      int    `json:"black_ms"`
-	Active       string `json:"active"`
-	ServerTimeMS int64  `json:"server_time_ms"`
-}
-
-type HistoryMove struct {
-	Ply int    `json:"ply"`
-	San string `json:"san"`
-	Uci string `json:"uci"`
-	MS  int64  `json:"ms"`
-}
-
-type Players struct {
-	White Player `json:"white"`
-	Black Player `json:"black"`
-}
-
-type Player struct {
+type OpponentInfo struct {
 	UserID    string `json:"user_id"`
 	Username  string `json:"username"`
 	Rating    int    `json:"rating"`
-	Connected bool   `json:"connected"`
+	GamesPlayed int   `json:"games_played"`
+	IsBot     bool   `json:"is_bot,omitempty"`
+	LegendID  string `json:"legend_id,omitempty"`
+	StyleTag  string `json:"style_tag,omitempty"`
 }
 
+// --- board ---
+type BoardStateSync struct {
+	MatchID   string `json:"match_id"`
+	FEN       string `json:"fen"`
+	Turn      string `json:"turn"`
+	Status    string `json:"status"`
+	Clocks    Clocks `json:"clocks"`
+	LegalMoves []string `json:"legal_moves"`
+	LastMove  *string `json:"last_move,omitempty"`
+	InCheck   bool   `json:"in_check"`
+}
+
+type Clocks struct {
+	WhiteMS int `json:"white_ms"`
+	BlackMS int `json:"black_ms"`
+}
+
+// --- chat ---
 type ChatBroadcast struct {
-	MatchID      string `json:"match_id"`
-	From         string `json:"from"`
-	FromUsername string `json:"from_username"`
-	Text         string `json:"text"`
-	Seq          int    `json:"seq"`
-	At           string `json:"at"`
-	System       bool   `json:"system"`
+	MatchID  string `json:"match_id"`
+	UserID   string `json:"user_id"`
+	Username string `json:"username"`
+	Text     string `json:"text"`
+	Seq      int    `json:"seq"`
+	TS       int64  `json:"ts"`
 }
 
+// --- game over ---
 type GameOver struct {
-	MatchID     string         `json:"match_id"`
-	Result      string         `json:"result"`
-	Reason      string         `json:"reason"`
-	Winner      string         `json:"winner"`
-	RatingDelta map[string]int `json:"rating_delta"`
-	NewRatings  map[string]int `json:"new_ratings"`
-	FinalFen    string         `json:"final_fen"`
-	Pgn         string         `json:"pgn"`
-	EndedAt     string         `json:"ended_at"`
+	MatchID      string             `json:"match_id"`
+	Result       string             `json:"result"`
+	Reason       string             `json:"reason"`
+	FinalMove    *string            `json:"final_move,omitempty"`
+	RatingDelta  *RatingDelta       `json:"rating_delta,omitempty"`
+	FEN          string             `json:"fen"`
 }
 
-type ErrorEvent struct {
+type RatingDelta struct {
+	White int `json:"white"`
+	Black int `json:"black"`
+}
+
+// --- server notice ---
+type ServerNotice struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
-	MsgID   string `json:"msg_id,omitempty"`
-	Fatal   bool   `json:"fatal,omitempty"`
+	TS      int64  `json:"ts"`
 }
 
-type FriendRoomCreated struct {
-	Code        string      `json:"code"`
-	ExpiresAt   string      `json:"expires_at"`
-	ShareText   string      `json:"share_text"`
-	TimeControl TimeControl `json:"time_control"`
-}
-
-type FriendRoomJoined struct {
-	Code     string `json:"code"`
-	Opponent string `json:"opponent"`
-}
-
-type MoveApplied struct {
-	San        string `json:"san"`
-	Uci        string `json:"uci"`
-	Ply        int    `json:"ply"`
-	ClockAfter int    `json:"clock_after"`
-}
-
-type OpponentDisconnected struct {
-	GraceMS  int    `json:"grace_ms"`
-	Deadline string `json:"deadline"`
-}
-
+// --- opponent reconnected ---
 type OpponentReconnected struct {
-	UserID string `json:"user_id"`
+	MatchID  string `json:"match_id"`
+	UserID   string `json:"user_id"`
+	Username string `json:"username"`
+	GraceMS  int    `json:"grace_ms"`
 }
 
-type DrawOffer struct {
-	From        string `json:"from"`
-	ExpiresInMS int    `json:"expires_in_ms"`
-}
+// Known server event types.
+const (
+	TypeAuthOK             = "auth_ok"
+	TypeQueueStatus        = "queue_status"
+	TypeMatchFound         = "match_found"
+	TypeBoardStateSync     = "board_state_sync"
+	TypeChatBroadcast      = "chat_broadcast"
+	TypeGameOver           = "game_over"
+	TypeError              = "error"
+	TypeServerNotice       = "server_notice"
+	TypeOpponentReconnected = "opponent_reconnected"
+)
 
-type ServerNotice struct {
-	Level string `json:"level"`
-	Text  string `json:"text"`
-}
-
-type Pong struct {
-	EchoTS int64 `json:"echo_ts"`
-}
-
-type AuthOk struct {
-	User  User   `json:"user"`
-	Token string `json:"token,omitempty"`
-}
-
-// DecodeServerEvent parses a server frame, validates the protocol version, dispatches on
-// the type discriminator, and decodes the payload into the matching Go struct.
-func DecodeServerEvent(data []byte) (*ServerEvent, error) {
-	env, err := DecodeEnvelope(data)
-	if err != nil {
-		return nil, err
+// ServerTypes returns the set of all known server event type strings.
+func ServerTypes() []string {
+	return []string{
+		TypeAuthOK,
+		TypeQueueStatus,
+		TypeMatchFound,
+		TypeBoardStateSync,
+		TypeChatBroadcast,
+		TypeGameOver,
+		TypeError,
+		TypeServerNotice,
+		TypeOpponentReconnected,
 	}
-	if err := ValidateVersion(env); err != nil {
-		return nil, err
-	}
-	ev := &ServerEvent{Envelope: env}
-	switch env.Type {
-	case "auth_ok":
-		var p AuthOk
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("auth_ok payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "match_found":
-		var p MatchFound
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("match_found payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "board_state_sync":
-		var p BoardStateSync
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("board_state_sync payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "chat_broadcast":
-		var p ChatBroadcast
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("chat_broadcast payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "game_over":
-		var p GameOver
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("game_over payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "error":
-		var p ErrorEvent
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("error payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "friend_room_created":
-		var p FriendRoomCreated
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("friend_room_created payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "friend_room_joined":
-		var p FriendRoomJoined
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("friend_room_joined payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "move_applied":
-		var p MoveApplied
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("move_applied payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "opponent_disconnected":
-		var p OpponentDisconnected
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("opponent_disconnected payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "opponent_reconnected":
-		var p OpponentReconnected
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("opponent_reconnected payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "draw_offer":
-		var p DrawOffer
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("draw_offer payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "server_notice":
-		var p ServerNotice
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("server_notice payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	case "pong":
-		var p Pong
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return nil, &ProtocolError{Code: ErrBadRequest, Message: fmt.Sprintf("pong payload: %s", err), MsgID: env.ID}
-		}
-		ev.Payload = p
-	default:
-		return nil, UnknownType(env.Type, env.ID)
-	}
-	return ev, nil
 }
 
-// EncodeServerEvent re-marshals the server event back to wire bytes for byte-stable
-// round-trips. The payload is re-encoded from the decoded struct.
-func EncodeServerEvent(ev ServerEvent) ([]byte, error) {
-	payload, err := json.Marshal(ev.Payload)
-	if err != nil {
-		return nil, err
-	}
-	out := Envelope{
-		V:       ev.Envelope.V,
-		ID:      ev.Envelope.ID,
-		Type:    ev.Envelope.Type,
-		TS:      ev.Envelope.TS,
-		Payload: payload,
-	}
-	return out.Encode()
+// ParseServerEvent decodes a ServerEvent and type-asserts the payload into v.
+func ParseServerEvent(evt ServerEvent, v any) error {
+	return json.Unmarshal(evt.Payload, v)
 }

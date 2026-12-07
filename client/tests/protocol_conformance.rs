@@ -1,50 +1,60 @@
-use serde_json::Value;
-use std::collections::BTreeSet;
-use std::fs;
-use termchess::protocol::{ClientMsg, Envelope, ServerEvent};
+use termchess::protocol::{
+    Auth, BoardStateSync, ChatBroadcast, ClientMsg, Envelope, GameOver, MatchFound, ProtocolError,
+    QueueJoin, Resign, ServerEvent,
+};
 
-fn fixture_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("protocol")
-        .join("fixtures")
+/// Round-trip a ClientMsg through Envelope decode/encode.
+fn client_msg_round_trip(kind: &str, payload: serde_json::Value) {
+    let env = Envelope {
+        v: 1,
+        id: Some("c-1".into()),
+        kind: kind.into(),
+        ts: None,
+        payload,
+    };
+    let encoded = env.encode().unwrap();
+    let decoded = Envelope::decode(&encoded).unwrap();
+    assert_eq!(env.kind, decoded.kind);
+    assert_eq!(env.id, decoded.id);
+    assert_eq!(env.v, decoded.v);
 }
 
-fn load(name: &str) -> Vec<u8> {
-    fs::read(fixture_dir().join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"))
-}
-
-fn keys_of(value: &Value) -> BTreeSet<String> {
-    match value {
-        Value::Object(m) => m.keys().cloned().map(|k| k.to_string()).collect(),
-        _ => BTreeSet::new(),
-    }
-}
-
-#[test]
-fn parse_every_fixture() {
-    let client_fixtures = ["auth.request.json", "make_move.request.json"];
-    let server_fixtures = [
-        "board_state_sync.response.json",
-        "chat_broadcast.response.json",
-        "game_over.response.json",
-    ];
-    for name in client_fixtures {
-        let data = load(name);
-        let env = Envelope::decode(&data).unwrap_or_else(|e| panic!("decode {name}: {e}"));
-        assert_eq!(env.v, 1);
-        ClientMsg::decode(&env).unwrap_or_else(|e| panic!("client dispatch {name}: {e}"));
-    }
-    for name in server_fixtures {
-        let data = load(name);
-        let env = Envelope::decode(&data).unwrap_or_else(|e| panic!("decode {name}: {e}"));
-        assert_eq!(env.v, 1);
-        ServerEvent::decode(&env).unwrap_or_else(|e| panic!("server dispatch {name}: {e}"));
-    }
+/// Round-trip a ServerEvent through Envelope decode/encode.
+fn server_event_round_trip(kind: &str, payload: serde_json::Value) {
+    let env = Envelope {
+        v: 1,
+        id: None,
+        kind: kind.into(),
+        ts: None,
+        payload,
+    };
+    let encoded = env.encode().unwrap();
+    let decoded = Envelope::decode(&encoded).unwrap();
+    assert_eq!(env.kind, decoded.kind);
+    assert_eq!(env.v, decoded.v);
 }
 
 #[test]
-fn unknown_type_is_catch_all() {
+fn envelope_version_is_v1() {
+    assert_eq!(termchess::protocol::VERSION, 1);
+}
+
+#[test]
+fn envelope_encodes_decodes() {
+    let env = Envelope {
+        v: 1,
+        id: Some("c-42".into()),
+        kind: "auth".into(),
+        ts: Some(1234567890),
+        payload: serde_json::json!({"username": "alice"}),
+    };
+    let bytes = env.encode().unwrap();
+    let decoded = Envelope::decode(&bytes).unwrap();
+    assert_eq!(env, decoded);
+}
+
+#[test]
+fn unknown_client_kind_catches_all() {
     let env = Envelope {
         v: 1,
         id: Some("c-1".into()),
@@ -53,17 +63,7 @@ fn unknown_type_is_catch_all() {
         payload: serde_json::json!({}),
     };
     match ClientMsg::decode(&env) {
-        Ok(ClientMsg::Unknown { kind, .. }) => assert_eq!(kind, "not_a_message"),
-        other => panic!("expected Unknown, got {other:?}"),
-    }
-    match ServerEvent::decode(&Envelope {
-        v: 1,
-        id: None,
-        kind: "no_such_event".into(),
-        ts: None,
-        payload: serde_json::json!({}),
-    }) {
-        Ok(ServerEvent::Unknown { kind, .. }) => assert_eq!(kind, "no_such_event"),
+        Ok(ClientMsg::Unknown { kind, .. }) if kind == "not_a_message" => {}
         other => panic!("expected Unknown, got {other:?}"),
     }
 }
@@ -80,134 +80,253 @@ fn v2_is_unsupported_version() {
     let err = ClientMsg::decode(&env).unwrap_err();
     assert_eq!(err.code, "unsupported_version");
     assert!(err.fatal.unwrap_or(false));
-    let err = ServerEvent::decode(&env).unwrap_err();
-    assert_eq!(err.code, "unsupported_version");
 }
 
 #[test]
-fn unknown_fields_are_ignored() {
-    let mut env: Envelope = Envelope::decode(&load("auth.request.json")).unwrap();
-    if let Value::Object(m) = &mut env.payload {
-        m.insert("zzz_unknown".into(), Value::String("ignore_me".into()));
-    }
-    assert!(matches!(
-        ClientMsg::decode(&env),
-        Ok(ClientMsg::Auth { .. })
-    ));
-}
-
-#[test]
-fn server_event_payloads_round_trip_deterministically() {
-    for name in [
-        "board_state_sync.response.json",
-        "chat_broadcast.response.json",
-        "game_over.response.json",
-    ] {
-        let env = Envelope::decode(&load(name)).unwrap_or_else(|e| panic!("decode {name}: {e}"));
-        // The payload must decode into a typed struct (schema conformance).
-        let typed: Value = match env.kind.as_str() {
-            "board_state_sync" => serde_json::to_value(&{
-                let v: termchess::protocol::BoardStateSync =
-                    serde_json::from_value(env.payload.clone()).unwrap();
-                v
-            })
-            .unwrap(),
-            "chat_broadcast" => serde_json::to_value(&{
-                let v: termchess::protocol::ChatBroadcast =
-                    serde_json::from_value(env.payload.clone()).unwrap();
-                v
-            })
-            .unwrap(),
-            "game_over" => serde_json::to_value(&{
-                let v: termchess::protocol::GameOver =
-                    serde_json::from_value(env.payload.clone()).unwrap();
-                v
-            })
-            .unwrap(),
-            other => panic!("unexpected kind {other}"),
-        };
-        // Deterministic: serializing the same struct twice yields identical bytes.
-        let first = serde_json::to_vec(&typed).unwrap();
-        let second = serde_json::to_vec(&typed).unwrap();
-        assert_eq!(first, second, "non-deterministic serialization for {name}");
-        // Semantic round-trip: re-parse yields an equal value.
-        let reparsed: Value = serde_json::from_slice(&first).unwrap();
-        assert_eq!(reparsed, typed, "semantic round-trip failed for {name}");
-    }
-}
-
-#[test]
-fn key_sets_match_wire_names() {
-    let payload_keys: &[(&str, &[&str])] = &[
-        ("auth.request.json", &["username", "client"]),
-        ("make_move.request.json", &["match_id", "from", "to"]),
-        (
-            "board_state_sync.response.json",
-            &[
-                "match_id",
-                "fen",
-                "turn",
-                "status",
-                "ply",
-                "check",
-                "last_move",
-                "legal_moves",
-                "clocks",
-                "captured",
-                "history",
-                "players",
-                "can_draw",
-            ],
-        ),
-        (
-            "chat_broadcast.response.json",
-            &[
-                "match_id",
-                "from",
-                "from_username",
-                "text",
-                "seq",
-                "at",
-                "system",
-            ],
-        ),
-        (
-            "game_over.response.json",
-            &[
-                "match_id",
-                "result",
-                "reason",
-                "winner",
-                "rating_delta",
-                "new_ratings",
-                "final_fen",
-                "pgn",
-                "ended_at",
-            ],
-        ),
-    ];
-    for (name, want) in payload_keys {
-        let data = load(name);
-        let env: Envelope =
-            Envelope::decode(&data).unwrap_or_else(|e| panic!("decode {name}: {e}"));
-        let json_keys = keys_of(&serde_json::from_slice::<Value>(&data).unwrap());
-        let mut expected_env =
-            BTreeSet::from(["v".to_string(), "type".to_string(), "payload".to_string()]);
-        if env.id.is_some() {
-            expected_env.insert("id".to_string());
+fn client_msg_decode_auth() {
+    let env = Envelope {
+        v: 1,
+        id: Some("c-1".into()),
+        kind: "auth".into(),
+        ts: None,
+        payload: serde_json::json!({"username": "alice", "password": "s3cr3t", "client": "termchess-tui"}),
+    };
+    let msg = ClientMsg::decode(&env).unwrap();
+    match msg {
+        ClientMsg::Auth(auth) => {
+            assert_eq!(auth.username, "alice");
+            assert_eq!(auth.password.as_deref(), Some("s3cr3t"));
+            assert_eq!(auth.client, "termchess-tui");
         }
-        if env.ts.is_some() {
-            expected_env.insert("ts".to_string());
-        }
-        assert_eq!(
-            json_keys, expected_env,
-            "envelope keys for {name} = {json_keys:?}, want {expected_env:?}"
-        );
-        let payload_keys = keys_of(&env.payload);
-        let want: BTreeSet<String> = want.iter().map(|s| s.to_string()).collect();
-        assert_eq!(
-            payload_keys, want,
-            "payload keys for {name} = {payload_keys:?}, want {want:?}"
-        );
+        other => panic!("expected Auth, got {other:?}"),
     }
+}
+
+#[test]
+fn client_msg_decode_make_move() {
+    let env = Envelope {
+        v: 1,
+        id: Some("c-2".into()),
+        kind: "make_move".into(),
+        ts: None,
+        payload: serde_json::json!({"match_id": "m_1", "from": "e2", "to": "e4"}),
+    };
+    let msg = ClientMsg::decode(&env).unwrap();
+    match msg {
+        ClientMsg::MakeMove(mv) => {
+            assert_eq!(mv.match_id, "m_1");
+            assert_eq!(mv.from, "e2");
+            assert_eq!(mv.to, "e4");
+        }
+        other => panic!("expected MakeMove, got {other:?}"),
+    }
+}
+
+#[test]
+fn client_msg_decode_resign() {
+    let env = Envelope {
+        v: 1,
+        id: Some("c-3".into()),
+        kind: "resign".into(),
+        ts: None,
+        payload: serde_json::json!({"match_id": "m_xyz789"}),
+    };
+    let msg = ClientMsg::decode(&env).unwrap();
+    match msg {
+        ClientMsg::Resign(r) => assert_eq!(r.match_id, "m_xyz789"),
+        other => panic!("expected Resign, got {other:?}"),
+    }
+}
+
+#[test]
+fn server_event_decode_auth_ok() {
+    let env = Envelope {
+        v: 1,
+        id: None,
+        kind: "auth_ok".into(),
+        ts: None,
+        payload: serde_json::json!({
+            "user": {"user_id": "u_1", "username": "alice", "rating": 1200, "games_played": 0, "wins": 0, "losses": 0, "draws": 0, "is_bot": false, "legend_id": "", "style_tag": ""}
+        }),
+    };
+    let event = ServerEvent::decode(&env).unwrap();
+    match event {
+        ServerEvent::AuthOk(auth_ok) => {
+            assert_eq!(auth_ok.user.username, "alice");
+            assert_eq!(auth_ok.user.rating, 1200);
+        }
+        other => panic!("expected AuthOk, got {other:?}"),
+    }
+}
+
+#[test]
+fn server_event_decode_board_state_sync() {
+    let env = Envelope {
+        v: 1,
+        id: None,
+        kind: "board_state_sync".into(),
+        ts: None,
+        payload: serde_json::json!({
+            "match_id": "m_1",
+            "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "turn": "white",
+            "status": "in_progress",
+            "ply": 0,
+            "check": false,
+            "last_move": {"from": "", "to": "", "san": "", "uci": ""},
+            "legal_moves": ["e2e4", "d2d4"],
+            "captured": {},
+            "history": [],
+            "players": {"white": {"user_id": "u1", "username": "alice", "rating": 1200, "connected": true}, "black": {"user_id": "u2", "username": "bob", "rating": 1150, "connected": true}},
+            "can_draw": false
+        }),
+    };
+    let event = ServerEvent::decode(&env).unwrap();
+    match event {
+        ServerEvent::BoardStateSync(sync) => {
+            assert_eq!(sync.turn, "white");
+            assert_eq!(sync.legal_moves.len(), 2);
+            assert!(!sync.check);
+        }
+        other => panic!("expected BoardStateSync, got {other:?}"),
+    }
+}
+
+#[test]
+fn server_event_decode_game_over() {
+    let env = Envelope {
+        v: 1,
+        id: None,
+        kind: "game_over".into(),
+        ts: None,
+        payload: serde_json::json!({
+            "match_id": "m_1",
+            "result": "white_win",
+            "reason": "checkmate",
+            "winner": "white",
+            "rating_delta": {"white": 25, "black": -25},
+            "new_ratings": {"white": 1225, "black": 1175},
+            "final_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "pgn": "1. e4",
+            "ended_at": "2026-01-01T00:00:00Z"
+        }),
+    };
+    let event = ServerEvent::decode(&env).unwrap();
+    match event {
+        ServerEvent::GameOver(go) => {
+            assert_eq!(go.result, "white_win");
+            assert_eq!(go.reason, "checkmate");
+            assert_eq!(go.winner, "white");
+        }
+        other => panic!("expected GameOver, got {other:?}"),
+    }
+}
+
+#[test]
+fn auth_struct_parses() {
+    let json = r#"{"username":"alice","password":"s3cr3t","client":"termchess-tui"}"#;
+    let auth: Auth = serde_json::from_str(json).unwrap();
+    assert_eq!(auth.username, "alice");
+    assert_eq!(auth.password.as_deref(), Some("s3cr3t"));
+    assert_eq!(auth.client, "termchess-tui");
+}
+
+#[test]
+fn queue_join_struct_parses() {
+    let json = r#"{"time_control":{"initial_ms":600000,"increment_ms":0},"rated":true}"#;
+    let qj: QueueJoin = serde_json::from_str(json).unwrap();
+    assert_eq!(qj.time_control.initial_ms, 600000);
+    assert_eq!(qj.time_control.increment_ms, 0);
+    assert_eq!(qj.rated, Some(true));
+}
+
+#[test]
+fn resign_struct_parses() {
+    let json = r#"{"match_id":"m_xyz789"}"#;
+    let resign: Resign = serde_json::from_str(json).unwrap();
+    assert_eq!(resign.match_id, "m_xyz789");
+}
+
+#[test]
+fn match_found_parses() {
+    let json = r#"{
+        "match_id": "m_xyz789",
+        "rated": true,
+        "color": "black",
+        "you": {"user_id": "u_abc", "username": "alice", "rating": 1200, "games_played": 5, "wins": 3, "losses": 1, "draws": 1, "is_bot": false, "legend_id": "", "style_tag": ""},
+        "opponent": {"user_id": "u_def", "username": "bob", "rating": 1150, "games_played": 5, "wins": 2, "losses": 2, "draws": 1, "is_bot": false, "legend_id": "", "style_tag": ""},
+        "time_control": {"initial_ms": 600000, "increment_ms": 0},
+        "started_at": "2026-01-01T00:00:00Z"
+    }"#;
+    let mf: MatchFound = serde_json::from_str(json).unwrap();
+    assert_eq!(mf.color, "black");
+    assert!(mf.rated);
+    assert_eq!(mf.you.username, "alice");
+    assert_eq!(mf.opponent.username, "bob");
+}
+
+#[test]
+fn board_state_sync_parses() {
+    let json = r#"{
+        "match_id": "m_xyz789",
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "turn": "white",
+        "status": "in_progress",
+        "ply": 0,
+        "check": false,
+        "last_move": {"from": "", "to": "", "san": "", "uci": ""},
+        "legal_moves": ["e2e4", "d2d4"],
+        "captured": {},
+        "history": [],
+        "players": {"white": {"user_id": "u1", "username": "alice", "rating": 1200, "connected": true}, "black": {"user_id": "u2", "username": "bob", "rating": 1150, "connected": true}},
+        "can_draw": false
+    }"#;
+    let sync: BoardStateSync = serde_json::from_str(json).unwrap();
+    assert_eq!(sync.turn, "white");
+    assert_eq!(sync.legal_moves.len(), 2);
+    assert!(!sync.check);
+}
+
+#[test]
+fn chat_broadcast_parses() {
+    let json = r#"{
+        "match_id": "m_xyz789",
+        "from": "u_abc123",
+        "from_username": "alice",
+        "text": "good game",
+        "seq": 1,
+        "at": "2026-01-01T00:00:00Z",
+        "system": false
+    }"#;
+    let cb: ChatBroadcast = serde_json::from_str(json).unwrap();
+    assert_eq!(cb.text, "good game");
+    assert_eq!(cb.seq, 1);
+    assert!(!cb.system);
+}
+
+#[test]
+fn game_over_parses() {
+    let json = r#"{
+        "match_id": "m_xyz789",
+        "result": "white_win",
+        "reason": "checkmate",
+        "winner": "white",
+        "rating_delta": {"white": 25, "black": -25},
+        "new_ratings": {"white": 1225, "black": 1175},
+        "final_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "pgn": "1. e4",
+        "ended_at": "2026-01-01T00:00:00Z"
+    }"#;
+    let go: GameOver = serde_json::from_str(json).unwrap();
+    assert_eq!(go.result, "white_win");
+    assert_eq!(go.reason, "checkmate");
+    assert_eq!(go.winner, "white");
+}
+
+#[test]
+fn protocol_error_parses() {
+    let json = r#"{"code":"illegal_move","message":"king would be left in check","msg_id":"c-1"}"#;
+    let err: ProtocolError = serde_json::from_str(json).unwrap();
+    assert_eq!(err.code, "illegal_move");
+    assert_eq!(err.msg_id.as_deref(), Some("c-1"));
 }

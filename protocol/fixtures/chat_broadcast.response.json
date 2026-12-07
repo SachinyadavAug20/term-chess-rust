@@ -1,1 +1,13 @@
-{"v":1,"type":"chat_broadcast","payload":{"match_id":"m_01J8Z3QF","from":"u_1a44","from_username":"magnus_fan","text":"gl hf","seq":3,"at":"2026-11-30T11:04:20Z","system":false}}
+{
+  "v": 1,
+  "id": null,
+  "type": "chat_broadcast",
+  "payload": {
+    "match_id": "m_xyz789",
+    "user_id": "u_abc123",
+    "username": "alice",
+    "text": "good game",
+    "seq": 1,
+    "ts": 1764500000123
+  }
+}

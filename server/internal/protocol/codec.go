@@ -5,50 +5,57 @@ import (
 	"fmt"
 )
 
-// Version is the supported protocol major version.
-const Version = 1
+// Codec encodes and decodes protocol envelopes.
+type Codec struct{}
 
-// Envelope is the wire frame shared by clients and servers.
-//
-// Every frame is exactly: { "v": 1, "id": "...", "type": "...", "ts": ..., "payload": { } }
-// `id` and `ts` are optional; `id` is echoed by the server when replying to a client request.
-type Envelope struct {
-	V       int             `json:"v"`
-	ID      string          `json:"id,omitempty"`
-	Type    string          `json:"type"`
-	TS      int64           `json:"ts,omitempty"`
-	Payload json.RawMessage `json:"payload"`
+// NewCodec creates a new Codec.
+func NewCodec() *Codec {
+	return &Codec{}
 }
 
-// DecodeEnvelope parses a raw frame into an Envelope without interpreting the payload.
-func DecodeEnvelope(data []byte) (Envelope, error) {
-	var env Envelope
-	if err := json.Unmarshal(data, &env); err != nil {
-		return Envelope{}, fmt.Errorf("decode envelope: %w", err)
+// EncodeClientMsg marshals a ClientMsg to JSON bytes.
+func (c *Codec) EncodeClientMsg(msg ClientMsg) ([]byte, error) {
+	return json.Marshal(msg)
+}
+
+// DecodeClientMsg unmarshals JSON bytes into a ClientMsg.
+func (c *Codec) DecodeClientMsg(data []byte) (ClientMsg, error) {
+	var msg ClientMsg
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return ClientMsg{}, fmt.Errorf("decode client msg: %w", err)
 	}
-	return env, nil
+	return msg, nil
 }
 
-// Encode marshals the envelope back to wire bytes. Field order is deterministic, so
-// re-encoding a parsed envelope is byte-stable for fixtures authored in field order.
-func (env Envelope) Encode() ([]byte, error) {
-	return json.Marshal(env)
+// EncodeServerEvent marshals a ServerEvent to JSON bytes.
+func (c *Codec) EncodeServerEvent(evt ServerEvent) ([]byte, error) {
+	return json.Marshal(evt)
 }
 
-// ValidateVersion rejects any major version other than v1 with unsupported_version.
-func ValidateVersion(env Envelope) error {
-	if env.V != Version {
-		return UnsupportedVersionError(env.ID)
+// DecodeServerEvent unmarshals JSON bytes into a ServerEvent.
+func (c *Codec) DecodeServerEvent(data []byte) (ServerEvent, error) {
+	var evt ServerEvent
+	if err := json.Unmarshal(data, &evt); err != nil {
+		return ServerEvent{}, fmt.Errorf("decode server event: %w", err)
 	}
-	return nil
+	return evt, nil
 }
 
-// ReEncode decodes a frame and re-encodes it, returning the canonical bytes. Unknown
-// fields are dropped by the decoder, so re-encoding is idempotent.
-func ReEncode(data []byte) ([]byte, error) {
-	env, err := DecodeEnvelope(data)
-	if err != nil {
-		return nil, err
+// Dispatch routes a decoded ClientMsg to the appropriate handler based on type.
+// Unknown types return an error.
+func (c *Codec) Dispatch(msg ClientMsg) (string, error) {
+	switch msg.Type {
+	case TypeAuth, TypeQueueJoin, TypeQueueLeave,
+		TypeCreateFriendRoom, TypeJoinFriendRoom,
+		TypeMakeMove, TypeSendChat, TypeResign,
+		TypeResumeMatch, TypeRequestDraw, TypeAcceptDraw,
+		TypeDeclineDraw, TypeCreateBotMatch, TypePing,
+		TypeDrawOffer:
+		return msg.Type, nil
+	default:
+		return "", &ProtocolError{
+			Code:    ErrBadRequest,
+			Message: fmt.Sprintf("unknown message type: %q", msg.Type),
+		}
 	}
-	return env.Encode()
 }
