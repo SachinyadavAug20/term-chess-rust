@@ -45,7 +45,6 @@ pub fn apply_effects(model: &mut Model) {
 }
 
 /// Trigger helpers — called from update.rs when events happen.
-
 pub fn trigger_move_flash(model: &mut Model, from: Square, to: Square) {
     model.board.move_flash_from = Some(from);
     model.board.move_flash_to = Some(to);

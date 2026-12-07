@@ -46,7 +46,7 @@ e2e: ## run the end-to-end integration suite
 	fi
 
 dev: build ## build then run the server in the foreground
-	./$(SERVER_BIN) --addr 127.0.0.1:8080
+	./$(SERVER_BIN)
 
 smoke: ## run the deploy smoke suite against $(SERVER)
 	@if [ -f deploy/smoke/smoke.sh ]; then \
@@ -56,7 +56,7 @@ smoke: ## run the deploy smoke suite against $(SERVER)
 	fi
 
 play: build ## build and run a local server + client for manual play
-	./$(SERVER_BIN) --addr 127.0.0.1:8080 & \
+	./$(SERVER_BIN) & \
 	SERVER_PID=$$!; \
 	sleep 1; \
 	./$(CLIENT_BIN) --server ws://127.0.0.1:8080/ws --username "$${USER:-guest}"; \
