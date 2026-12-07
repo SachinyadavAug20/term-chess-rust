@@ -24,6 +24,7 @@ type Server struct {
 func New(cfg *config.Config, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthHandler)
+	mux.HandleFunc("/version", versionHandler)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -46,6 +47,13 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+// versionHandler returns the server version.
+func versionHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"version":"0.1.0"}`))
 }
 
 // ListenAndServe starts the HTTP server and blocks until shutdown.
