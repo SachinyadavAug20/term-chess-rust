@@ -78,9 +78,9 @@ fn base64_encode(bytes: &[u8]) -> String {
         let b = chunk.get(1).copied().unwrap_or(0);
         let c = chunk.get(2).copied().unwrap_or(0);
         out.push(B64_TABLE[(a >> 2) as usize] as char);
-        out.push(B64_TABLE[((a & 0x3) << 4 | (b >> 4)) as usize] as char);
+        out.push(B64_TABLE[(((a & 0x3) << 4) | (b >> 4)) as usize] as char);
         if chunk.len() > 1 {
-            out.push(B64_TABLE[((b & 0x0f) << 2 | (c >> 6)) as usize] as char);
+            out.push(B64_TABLE[(((b & 0x0f) << 2) | (c >> 6)) as usize] as char);
         } else {
             out.push('=');
         }

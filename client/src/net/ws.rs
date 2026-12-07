@@ -263,9 +263,9 @@ mod base64 {
             let b = chunk.get(1).unwrap_or(&0);
             let c = chunk.get(2).unwrap_or(&0);
             out.push(TABLE[(a >> 2) as usize] as char);
-            out.push(TABLE[((a & 0x3) << 4 | (b >> 4)) as usize] as char);
+            out.push(TABLE[(((a & 0x3) << 4) | (b >> 4)) as usize] as char);
             if chunk.len() > 1 {
-                out.push(TABLE[((b & 0x0f) << 2 | (c >> 6)) as usize] as char);
+                out.push(TABLE[(((b & 0x0f) << 2) | (c >> 6)) as usize] as char);
             } else {
                 out.push('=');
             }
