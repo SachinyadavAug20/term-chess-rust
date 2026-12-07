@@ -25,7 +25,7 @@ type SQLiteStore struct {
 // Open creates (or opens) the SQLite database at path, applies WAL settings,
 // runs migrations, and returns a Store.
 func Open(path, authSecret string) (*SQLiteStore, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", path+"?_busy_timeout=5000&_journal_mode=WAL")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
