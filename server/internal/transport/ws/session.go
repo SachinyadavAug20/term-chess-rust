@@ -221,7 +221,10 @@ func (s *session) sendEvent(typ string, payload any, id string) error {
 	if s.closed.Load() {
 		return errSessionClosed
 	}
-	env := protocol.Envelope{V: 1, ID: id, Type: typ, TS: time.Now().UnixMilli()}
+	ts := time.Now().UnixMilli()
+	env := protocol.ClientMsg{
+		Envelope: protocol.Envelope{V: 1, ID: &id, Type: typ, TS: &ts},
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -262,12 +265,12 @@ func (s *session) ReceiveMessage(from match.UserID, text string) {
 	}
 	mid := m.ID().String()
 	_ = s.sendEvent("chat_broadcast", protocol.ChatBroadcast{
-		MatchID:      mid,
-		From:         string(from),
-		FromUsername: string(from),
-		Text:         text,
-		Seq:          m.ChatSeq(),
-		At:           time.Now().Format(time.RFC3339),
+		MatchID: mid,
+		UserID:  string(from),
+		Username: string(from),
+		Text:    text,
+		Seq:     m.ChatSeq(),
+		TS:      time.Now().UnixMilli(),
 	}, "")
 }
 
@@ -287,16 +290,20 @@ func (s *session) handleMessage(data []byte) {
 	}
 	if err != nil {
 		if perr, ok := err.(*protocol.ProtocolError); ok {
-			_ = s.sendError(perr.Code, perr.Message, perr.MsgID)
+			msgID := ""
+			if perr.MsgID != nil {
+				msgID = *perr.MsgID
+			}
+			_ = s.sendError(perr.Code, perr.Message, msgID)
 		} else {
 			_ = s.sendError(protocol.ErrBadRequest, err.Error(), "")
 		}
 		return
 	}
-	id := msg.Envelope.ID
+	id := idStr(msg.ID)
 
 	// Auth gate: only the auth message is accepted before authentication.
-	if !s.authed && msg.Envelope.Type != "auth" {
+	if !s.authed && msg.Type != "auth" {
 		_ = s.sendError(protocol.ErrUnauthorized, "authentication required", id)
 		return
 	}
@@ -315,8 +322,8 @@ func (s *session) handleMessage(data []byte) {
 
 func (s *session) handleAuth(p protocol.Auth, id string) error {
 	var userID match.UserID
-	if p.Token != nil && *p.Token != "" {
-		uid, err := s.server.store.ValidateSession(*p.Token)
+	if p.Token != "" {
+		uid, err := s.server.store.ValidateSession(p.Token)
 		if err != nil {
 			_ = s.sendError(protocol.ErrUnauthorized, "expired or tampered token", id)
 			return nil
@@ -329,8 +336,8 @@ func (s *session) handleAuth(p protocol.Auth, id string) error {
 			return nil
 		}
 		userID = match.UserID(uid)
-		if p.Password != nil && *p.Password != "" {
-			ok, err := s.server.store.CheckPassword(string(userID), *p.Password)
+		if p.Password != "" {
+			ok, err := s.server.store.CheckPassword(string(userID), p.Password)
 			if err != nil || !ok {
 				_ = s.sendError(protocol.ErrBadCredentials, "bad credentials", id)
 				return nil

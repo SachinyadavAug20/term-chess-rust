@@ -8,6 +8,9 @@ import (
 // ErrorCode is a machine-readable error code.
 type ErrorCode string
 
+// ErrCode is an alias for ErrorCode, kept for compatibility with callers.
+type ErrCode = ErrorCode
+
 const (
 	ErrUnsupportedVersion ErrorCode = "unsupported_version"
 	ErrNotYourTurn        ErrorCode = "not_your_turn"
@@ -20,6 +23,10 @@ const (
 	ErrRoomExpired        ErrorCode = "room_expired"
 	ErrCannotJoinOwnRoom  ErrorCode = "cannot_join_own_room"
 	ErrChatRateLimited    ErrorCode = "chat_rate_limited"
+	ErrInternal           ErrorCode = "internal"
+	ErrBadCredentials     ErrorCode = "bad_credentials"
+	ErrMatchNotFound      ErrorCode = "match_not_found"
+	ErrMatchOver          ErrorCode = "match_over"
 )
 
 // ProtocolError is a typed protocol error.

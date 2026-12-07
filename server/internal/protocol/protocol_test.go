@@ -8,10 +8,12 @@ import (
 // TestEnvelopeRoundTrip verifies that a v1 envelope round-trips through JSON.
 func TestEnvelopeRoundTrip(t *testing.T) {
 	orig := ClientMsg{
-		V:     1,
-		ID:    strPtr("c-000001"),
-		Type:  TypeAuth,
-		TS:    int64Ptr(1764500000123),
+		Envelope: Envelope{
+			V:     1,
+			ID:    strPtr("c-000001"),
+			Type:  TypeAuth,
+			TS:    int64Ptr(1764500000123),
+		},
 		Payload: json.RawMessage(`{"username":"alice","password":"s3cr3t"}`),
 	}
 
@@ -64,6 +66,7 @@ func TestServerTypes(t *testing.T) {
 		TypeAuthOK, TypeQueueStatus, TypeMatchFound,
 		TypeBoardStateSync, TypeChatBroadcast, TypeGameOver,
 		TypeError, TypeServerNotice, TypeOpponentReconnected,
+		TypePong, TypeFriendRoomCreated, TypeFriendRoomJoined,
 	}
 	if len(types) != len(expected) {
 		t.Errorf("got %d server types, want %d", len(types), len(expected))
@@ -78,7 +81,7 @@ func TestServerTypes(t *testing.T) {
 // TestDispatchUnknownType returns an error for unknown message types.
 func TestDispatchUnknownType(t *testing.T) {
 	codec := NewCodec()
-	_, err := codec.Dispatch(ClientMsg{Type: "unknown_type"})
+	_, err := codec.Dispatch(ClientMsg{Envelope: Envelope{Type: "unknown_type"}})
 	if err == nil {
 		t.Fatal("expected error for unknown type")
 	}
@@ -91,7 +94,7 @@ func TestDispatchUnknownType(t *testing.T) {
 func TestDispatchKnownTypes(t *testing.T) {
 	codec := NewCodec()
 	for _, typ := range ClientTypes() {
-		_, err := codec.Dispatch(ClientMsg{Type: typ})
+		_, err := codec.Dispatch(ClientMsg{Envelope: Envelope{Type: typ}})
 		if err != nil {
 			t.Errorf("Dispatch(%q) failed: %v", typ, err)
 		}

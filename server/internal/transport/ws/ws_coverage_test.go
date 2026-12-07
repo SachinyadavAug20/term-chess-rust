@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/termchess/chess/server/internal/protocol"
@@ -22,10 +23,13 @@ func TestCreateBotMatch(t *testing.T) {
 		Rated:       boolPtr(false),
 	})
 	ev := ca.readEvent()
-	if ev.Envelope.Type != "match_found" {
-		t.Fatalf("expected match_found, got %s: %+v", ev.Envelope.Type, ev.Payload)
+	if ev.Type != "match_found" {
+		t.Fatalf("expected match_found, got %s: %+v", ev.Type, ev.Payload)
 	}
-	mf := ev.Payload.(protocol.MatchFound)
+	var mf protocol.MatchFound
+	if err := json.Unmarshal(ev.Payload, &mf); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if mf.MatchID == "" {
 		t.Fatalf("empty match id")
 	}
@@ -44,8 +48,10 @@ func TestCreateBotMatch(t *testing.T) {
 	var bs protocol.BoardStateSync
 	for i := 0; i < 10; i++ {
 		ev := ca.readEvent()
-		if ev.Envelope.Type == "board_state_sync" {
-			bs = ev.Payload.(protocol.BoardStateSync)
+		if ev.Type == "board_state_sync" {
+			if err := json.Unmarshal(ev.Payload, &bs); err != nil {
+				t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+			}
 			if bs.Ply >= 2 {
 				break
 			}
@@ -59,8 +65,11 @@ func TestCreateBotMatch(t *testing.T) {
 	ca.send("resign", protocol.Resign{MatchID: mf.MatchID})
 	for i := 0; i < 10; i++ {
 		ev := ca.readEvent()
-		if ev.Envelope.Type == "game_over" {
-			goEv := ev.Payload.(protocol.GameOver)
+		if ev.Type == "game_over" {
+			var goEv protocol.GameOver
+			if err := json.Unmarshal(ev.Payload, &goEv); err != nil {
+				t.Fatalf("failed to unmarshal game_over: %v", err)
+			}
 			if goEv.Reason != "resignation" {
 				t.Fatalf("expected resignation, got %s", goEv.Reason)
 			}
@@ -83,8 +92,8 @@ func TestCreateBotMatchUnknownLegend(t *testing.T) {
 		Rated:       boolPtr(false),
 	})
 	ev := ca.readEvent()
-	if ev.Envelope.Type != "error" {
-		t.Fatalf("expected error, got %s: %+v", ev.Envelope.Type, ev.Payload)
+	if ev.Type != "error" {
+		t.Fatalf("expected error, got %s: %+v", ev.Type, ev.Payload)
 	}
 }
 
@@ -101,11 +110,14 @@ func TestCreateFriendRoom(t *testing.T) {
 		Rated:       boolPtr(false),
 	})
 	ev := ca.readEvent()
-	if ev.Envelope.Type != "friend_room_created" {
-		t.Fatalf("expected friend_room_created, got %s: %+v", ev.Envelope.Type, ev.Payload)
+	if ev.Type != "friend_room_created" {
+		t.Fatalf("expected friend_room_created, got %s: %+v", ev.Type, ev.Payload)
 	}
-	p := ev.Payload.(protocol.FriendRoomCreated)
-	if p.Code == "" {
+	var frc protocol.FriendRoomCreated
+	if err := json.Unmarshal(ev.Payload, &frc); err != nil {
+		t.Fatalf("failed to unmarshal friend_room_created: %v", err)
+	}
+	if frc.Code == "" {
 		t.Fatalf("empty room code")
 	}
 }
@@ -126,17 +138,24 @@ func TestJoinFriendRoom(t *testing.T) {
 		Rated:       &[]bool{false}[0],
 	})
 	ev := ca.readEvent()
-	if ev.Envelope.Type != "friend_room_created" {
-		t.Fatalf("expected friend_room_created, got %s", ev.Envelope.Type)
+	if ev.Type != "friend_room_created" {
+		t.Fatalf("expected friend_room_created, got %s", ev.Type)
 	}
-	code := ev.Payload.(protocol.FriendRoomCreated).Code
+	var frc2 protocol.FriendRoomCreated
+	if err := json.Unmarshal(ev.Payload, &frc2); err != nil {
+		t.Fatalf("failed to unmarshal friend_room_created: %v", err)
+	}
+	code := frc2.Code
 
 	cb.send("join_friend_room", protocol.JoinFriendRoom{Code: code})
 	evB := cb.readEvent()
-	if evB.Envelope.Type != "match_found" {
-		t.Fatalf("expected match_found for bob, got %s: %+v", evB.Envelope.Type, evB.Payload)
+	if evB.Type != "match_found" {
+		t.Fatalf("expected match_found for bob, got %s: %+v", evB.Type, evB.Payload)
 	}
-	mfB := evB.Payload.(protocol.MatchFound)
+	var mfB protocol.MatchFound
+	if err := json.Unmarshal(evB.Payload, &mfB); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if mfB.MatchID == "" {
 		t.Fatalf("empty match id for bob")
 	}

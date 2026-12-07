@@ -48,7 +48,10 @@ func (c *wsConn) close() { _ = c.conn.Close() }
 
 func (c *wsConn) send(typ string, payload any) {
 	c.t.Helper()
-	env := protocol.Envelope{V: 1, Type: typ, TS: time.Now().UnixMilli()}
+	ts := time.Now().UnixMilli()
+	env := protocol.ClientMsg{
+		Envelope: protocol.Envelope{V: 1, Type: typ, TS: &ts},
+	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		c.t.Fatalf("marshal: %v", err)
@@ -79,10 +82,18 @@ func (c *wsConn) readEvent() protocol.ServerEvent {
 }
 
 func (c *wsConn) auth(username string, password *string, token *string) {
-	c.send("auth", protocol.Auth{Username: username, Password: password, Token: token, Client: "test"})
+	pw := ""
+	if password != nil {
+		pw = *password
+	}
+	tok := ""
+	if token != nil {
+		tok = *token
+	}
+	c.send("auth", protocol.Auth{Username: username, Password: pw, Token: tok, Client: "test"})
 	ev := c.readEvent()
-	if ev.Envelope.Type != "auth_ok" {
-		c.t.Fatalf("expected auth_ok, got %s: %+v", ev.Envelope.Type, ev)
+	if ev.Type != "auth_ok" {
+		c.t.Fatalf("expected auth_ok, got %s: %+v", ev.Type, ev)
 	}
 }
 
@@ -124,12 +135,15 @@ func TestAuthTokenExpiredTampered(t *testing.T) {
 	}
 	c := dialWS(t, hs)
 	defer c.close()
-	c.send("auth", protocol.Auth{Username: "carol", Token: ptr("tampered.token.value"), Client: "test"})
+	c.send("auth", protocol.Auth{Username: "carol", Token: "tampered.token.value", Client: "test"})
 	ev := c.readEvent()
-	if ev.Envelope.Type != "error" {
-		c.t.Fatalf("expected error for tampered token, got %s", ev.Envelope.Type)
+	if ev.Type != "error" {
+		c.t.Fatalf("expected error for tampered token, got %s", ev.Type)
 	}
-	p := ev.Payload.(protocol.ErrorEvent)
+	var p protocol.ErrorEvent
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		c.t.Fatalf("failed to unmarshal error: %v", err)
+	}
 	if p.Code != string(protocol.ErrUnauthorized) {
 		c.t.Fatalf("expected unauthorized, got %v", p.Code)
 	}
@@ -142,10 +156,13 @@ func TestUnknownTypeBadRequest(t *testing.T) {
 	c.auth("dave", nil, nil)
 	c.send("not_a_type", nil)
 	ev := c.readEvent()
-	if ev.Envelope.Type != "error" {
-		c.t.Fatalf("expected error, got %s", ev.Envelope.Type)
+	if ev.Type != "error" {
+		c.t.Fatalf("expected error, got %s", ev.Type)
 	}
-	p := ev.Payload.(protocol.ErrorEvent)
+	var p protocol.ErrorEvent
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		c.t.Fatalf("failed to unmarshal error: %v", err)
+	}
 	if p.Code != string(protocol.ErrBadRequest) {
 		c.t.Fatalf("expected bad_request, got %v", p.Code)
 	}
@@ -169,7 +186,7 @@ func TestFrameCap(t *testing.T) {
 	c := dialWS(t, hs)
 	defer c.close()
 	big := strings.Repeat("x", 9000)
-	env := protocol.Envelope{V: 1, Type: "ping", Payload: json.RawMessage(big)}
+	env := protocol.ClientMsg{Envelope: protocol.Envelope{V: 1, Type: "ping"}, Payload: json.RawMessage(big)}
 	data, _ := env.Encode()
 	if err := c.conn.WriteMessage(websocket.TextMessage, data); err != nil {
 		if strings.Contains(err.Error(), "1009") {
@@ -230,8 +247,8 @@ func TestMakeMoveLegalIllegalWrongTurn(t *testing.T) {
 	ca.send("make_move", protocol.MakeMove{From: "e2", To: "e4"})
 	evA := ca.readEvent()
 	evB := cb.readEvent()
-	if evA.Envelope.Type != "board_state_sync" || evB.Envelope.Type != "board_state_sync" {
-		t.Fatalf("expected board_state_sync to both, got %s %s", evA.Envelope.Type, evB.Envelope.Type)
+	if evA.Type != "board_state_sync" || evB.Type != "board_state_sync" {
+		t.Fatalf("expected board_state_sync to both, got %s %s", evA.Type, evB.Type)
 	}
 	if m.Front() != match.Black {
 		t.Fatalf("expected black to move")
@@ -240,10 +257,13 @@ func TestMakeMoveLegalIllegalWrongTurn(t *testing.T) {
 	// White plays out of turn -> not_your_turn.
 	ca.send("make_move", protocol.MakeMove{From: "e4", To: "e5"})
 	ev := ca.readEvent()
-	if ev.Envelope.Type != "error" {
-		t.Fatalf("expected error for white out of turn, got %s", ev.Envelope.Type)
+	if ev.Type != "error" {
+		t.Fatalf("expected error for white out of turn, got %s", ev.Type)
 	}
-	p := ev.Payload.(protocol.ErrorEvent)
+	var p protocol.ErrorEvent
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		t.Fatalf("failed to unmarshal error: %v", err)
+	}
 	if p.Code != string(protocol.ErrNotYourTurn) {
 		t.Fatalf("expected not_your_turn, got %v", p.Code)
 	}
@@ -255,11 +275,14 @@ func TestMakeMoveLegalIllegalWrongTurn(t *testing.T) {
 	// Black plays illegal move -> sender-only illegal_move, FEN unchanged.
 	cb.send("make_move", protocol.MakeMove{From: "e7", To: "e3"})
 	ev = cb.readEvent()
-	if ev.Envelope.Type != "error" {
-		t.Fatalf("expected error, got %s", ev.Envelope.Type)
+	if ev.Type != "error" {
+		t.Fatalf("expected error, got %s", ev.Type)
 	}
-	p = ev.Payload.(protocol.ErrorEvent)
-	if p.Code != string(protocol.ErrIllegalMove) {
+	var p2 protocol.ErrorEvent
+	if err := json.Unmarshal(ev.Payload, &p2); err != nil {
+		t.Fatalf("failed to unmarshal error: %v", err)
+	}
+	if p2.Code != string(protocol.ErrIllegalMove) {
 		t.Fatalf("expected illegal_move, got %v", p.Code)
 	}
 	if m.FEN() != "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1" {
@@ -279,11 +302,14 @@ func TestChatBroadcast(t *testing.T) {
 
 	ca.send("send_chat", protocol.SendChat{MatchID: "1", Text: "hello bob"})
 	ev := cb.readEvent()
-	if ev.Envelope.Type != "chat_broadcast" {
-		t.Fatalf("expected chat_broadcast, got %s", ev.Envelope.Type)
+	if ev.Type != "chat_broadcast" {
+		t.Fatalf("expected chat_broadcast, got %s", ev.Type)
 	}
-	p := ev.Payload.(protocol.ChatBroadcast)
-	if p.Text != "hello bob" || p.From == "" || p.From != p.FromUsername {
+	var p protocol.ChatBroadcast
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		t.Fatalf("failed to unmarshal chat_broadcast: %v", err)
+	}
+	if p.Text != "hello bob" || p.UserID == "" || p.UserID != p.Username {
 		t.Fatalf("bad chat: %+v", p)
 	}
 }
@@ -304,16 +330,19 @@ func TestResign(t *testing.T) {
 		found := false
 		for i := 0; i < 5; i++ {
 			ev := c.readEvent()
-			if ev.Envelope.Type == "game_over" {
+			if ev.Type == "game_over" {
 				goEv = ev
 				found = true
 				break
 			}
 		}
 		if !found {
-			t.Fatalf("expected game_over, got last type %s", c.readEvent().Envelope.Type)
+			t.Fatalf("expected game_over, got last type %s", c.readEvent().Type)
 		}
-		p := goEv.Payload.(protocol.GameOver)
+		var p protocol.GameOver
+		if err := json.Unmarshal(goEv.Payload, &p); err != nil {
+			t.Fatalf("failed to unmarshal game_over: %v", err)
+		}
 		if p.Reason != "resignation" {
 			t.Fatalf("expected resignation, got %v", p.Reason)
 		}
@@ -331,10 +360,13 @@ func TestDisconnectNotifiesOpponent(t *testing.T) {
 
 	ca.close()
 	ev := cb.readEvent()
-	if ev.Envelope.Type != "opponent_disconnected" {
-		t.Fatalf("expected opponent_disconnected, got %s", ev.Envelope.Type)
+	if ev.Type != "opponent_disconnected" {
+		t.Fatalf("expected opponent_disconnected, got %s", ev.Type)
 	}
-	p := ev.Payload.(protocol.OpponentDisconnected)
+	var p protocol.OpponentDisconnected
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		t.Fatalf("failed to unmarshal opponent_disconnected: %v", err)
+	}
 	if p.GraceMS != 30000 {
 		t.Fatalf("expected grace_ms 30000, got %v", p.GraceMS)
 	}
@@ -358,21 +390,23 @@ func TestScholarsMate(t *testing.T) {
 		}
 		mm := protocol.MakeMove{From: uci[:2], To: uci[2:4]}
 		if len(uci) == 5 {
-			promo := uci[4:]
-			mm.Promotion = &promo
+			mm.Promotion = uci[4:]
 		}
 		c.send("make_move", mm)
 		evA := ca.readEvent()
 		evB := cb.readEvent()
-		if evA.Envelope.Type != "board_state_sync" || evB.Envelope.Type != "board_state_sync" {
-			t.Fatalf("move %s: expected sync both, got %s %s", uci, evA.Envelope.Type, evB.Envelope.Type)
+		if evA.Type != "board_state_sync" || evB.Type != "board_state_sync" {
+			t.Fatalf("move %s: expected sync both, got %s %s", uci, evA.Type, evB.Type)
 		}
 	}
 	ev := cb.readEvent()
-	if ev.Envelope.Type != "game_over" {
-		t.Fatalf("expected final game_over, got %s", ev.Envelope.Type)
+	if ev.Type != "game_over" {
+		t.Fatalf("expected final game_over, got %s", ev.Type)
 	}
-	p := ev.Payload.(protocol.GameOver)
+	var p protocol.GameOver
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		t.Fatalf("failed to unmarshal game_over: %v", err)
+	}
 	if p.Reason != "checkmate" {
 		t.Fatalf("expected checkmate, got %v", p.Reason)
 	}

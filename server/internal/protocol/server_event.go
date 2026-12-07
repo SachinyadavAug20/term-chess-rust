@@ -4,11 +4,18 @@ import "encoding/json"
 
 // ServerEvent is the discriminated union of all server→client events.
 type ServerEvent struct {
-	V     int         `json:"v"`
-	ID    *string     `json:"id,omitempty"`
-	Type  string      `json:"type"`
-	TS    *int64      `json:"ts,omitempty"`
+	V       int             `json:"v"`
+	ID      *string         `json:"id,omitempty"`
+	Type    string          `json:"type"`
+	TS      *int64          `json:"ts,omitempty"`
 	Payload json.RawMessage `json:"payload"`
+}
+
+// ErrorEvent is the wire representation of a protocol error.
+type ErrorEvent struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	MsgID   string `json:"msg_id,omitempty"`
 }
 
 // --- auth ---
@@ -19,46 +26,99 @@ type AuthOK struct {
 	GamesPlayed int    `json:"games_played"`
 }
 
+// AuthOk (capital Ok) is used by the WebSocket session for auth responses.
+type AuthOk struct {
+	User  User  `json:"user"`
+	Token string `json:"token,omitempty"`
+}
+
+// User is an authenticated user.
+type User struct {
+	UserID        string `json:"user_id"`
+	Username      string `json:"username"`
+	Rating        int    `json:"rating"`
+	GamesPlayed   int    `json:"games_played"`
+}
+
 // --- queue ---
 type QueueStatus struct {
-	Position          int    `json:"position"`
-	EstimatedWaitMS   int    `json:"estimated_wait_ms"`
-	Tolerance         int    `json:"tolerance"`
+	Position        int `json:"position"`
+	EstimatedWaitMS int `json:"estimated_wait_ms"`
+	Tolerance       int `json:"tolerance"`
 }
 
 // --- match ---
 type MatchFound struct {
-	MatchID   string `json:"match_id"`
-	Opponent  OpponentInfo `json:"opponent"`
-	Color     string   `json:"color"`
-	Rated     bool     `json:"rated"`
+	MatchID     string       `json:"match_id"`
+	You         User         `json:"you"`
+	Opponent    OpponentInfo `json:"opponent"`
+	Color       string       `json:"color"`
+	Rated       bool         `json:"rated"`
+	TimeControl TimeControl  `json:"time_control"`
+	StartedAt   string       `json:"started_at"`
 }
 
 type OpponentInfo struct {
-	UserID    string `json:"user_id"`
-	Username  string `json:"username"`
-	Rating    int    `json:"rating"`
-	GamesPlayed int   `json:"games_played"`
-	IsBot     bool   `json:"is_bot,omitempty"`
-	LegendID  string `json:"legend_id,omitempty"`
-	StyleTag  string `json:"style_tag,omitempty"`
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	Rating      int    `json:"rating"`
+	GamesPlayed int    `json:"games_played"`
+	IsBot       bool   `json:"is_bot,omitempty"`
+	LegendID    string `json:"legend_id,omitempty"`
+	StyleTag    string `json:"style_tag,omitempty"`
+}
+
+// --- friend rooms ---
+type FriendRoomCreated struct {
+	Code        string      `json:"code"`
+	ExpiresAt   string      `json:"expires_at"`
+	ShareText   string      `json:"share_text"`
+	TimeControl TimeControl `json:"time_control"`
+}
+
+type FriendRoomJoined struct {
+	Code     string `json:"code"`
+	Opponent string `json:"opponent"`
+}
+
+type OpponentDisconnected struct {
+	GraceMS int `json:"grace_ms"`
 }
 
 // --- board ---
+type LastMove struct {
+	Uci string `json:"uci"`
+}
+
+type Player struct {
+	UserID    string `json:"user_id"`
+	Rating    int    `json:"rating"`
+	Connected bool   `json:"connected"`
+}
+
+type Players struct {
+	White Player `json:"white"`
+	Black Player `json:"black"`
+}
+
 type BoardStateSync struct {
-	MatchID   string `json:"match_id"`
-	FEN       string `json:"fen"`
-	Turn      string `json:"turn"`
-	Status    string `json:"status"`
-	Clocks    Clocks `json:"clocks"`
+	MatchID    string   `json:"match_id"`
+	Fen        string   `json:"fen"`
+	Turn       string   `json:"turn"`
+	Status     string   `json:"status"`
+	Ply        int      `json:"ply"`
+	Check      bool     `json:"check"`
+	LastMove   LastMove `json:"last_move"`
+	Clocks     Clocks   `json:"clocks"`
 	LegalMoves []string `json:"legal_moves"`
-	LastMove  *string `json:"last_move,omitempty"`
-	InCheck   bool   `json:"in_check"`
+	Players    Players  `json:"players"`
 }
 
 type Clocks struct {
-	WhiteMS int `json:"white_ms"`
-	BlackMS int `json:"black_ms"`
+	WhiteMS      int    `json:"white_ms"`
+	BlackMS      int    `json:"black_ms"`
+	Active       string `json:"active"`
+	ServerTimeMS int64  `json:"server_time_ms"`
 }
 
 // --- chat ---
@@ -73,12 +133,12 @@ type ChatBroadcast struct {
 
 // --- game over ---
 type GameOver struct {
-	MatchID      string             `json:"match_id"`
-	Result       string             `json:"result"`
-	Reason       string             `json:"reason"`
-	FinalMove    *string            `json:"final_move,omitempty"`
-	RatingDelta  *RatingDelta       `json:"rating_delta,omitempty"`
-	FEN          string             `json:"fen"`
+	MatchID     string       `json:"match_id"`
+	Result      string       `json:"result"`
+	Reason      string       `json:"reason"`
+	FinalMove   *string      `json:"final_move,omitempty"`
+	RatingDelta *RatingDelta `json:"rating_delta,omitempty"`
+	FEN         string       `json:"fen"`
 }
 
 type RatingDelta struct {
@@ -101,17 +161,23 @@ type OpponentReconnected struct {
 	GraceMS  int    `json:"grace_ms"`
 }
 
+// Pong is a heartbeat response.
+type Pong struct{}
+
 // Known server event types.
 const (
-	TypeAuthOK             = "auth_ok"
-	TypeQueueStatus        = "queue_status"
-	TypeMatchFound         = "match_found"
-	TypeBoardStateSync     = "board_state_sync"
-	TypeChatBroadcast      = "chat_broadcast"
-	TypeGameOver           = "game_over"
-	TypeError              = "error"
-	TypeServerNotice       = "server_notice"
+	TypeAuthOK              = "auth_ok"
+	TypeQueueStatus         = "queue_status"
+	TypeMatchFound          = "match_found"
+	TypeBoardStateSync      = "board_state_sync"
+	TypeChatBroadcast       = "chat_broadcast"
+	TypeGameOver            = "game_over"
+	TypeError               = "error"
+	TypeServerNotice        = "server_notice"
 	TypeOpponentReconnected = "opponent_reconnected"
+	TypePong                = "pong"
+	TypeFriendRoomCreated   = "friend_room_created"
+	TypeFriendRoomJoined    = "friend_room_joined"
 )
 
 // ServerTypes returns the set of all known server event type strings.
@@ -126,10 +192,22 @@ func ServerTypes() []string {
 		TypeError,
 		TypeServerNotice,
 		TypeOpponentReconnected,
+		TypePong,
+		TypeFriendRoomCreated,
+		TypeFriendRoomJoined,
 	}
 }
 
 // ParseServerEvent decodes a ServerEvent and type-asserts the payload into v.
 func ParseServerEvent(evt ServerEvent, v any) error {
 	return json.Unmarshal(evt.Payload, v)
+}
+
+// DecodeServerEvent decodes raw JSON bytes into a ServerEvent.
+func DecodeServerEvent(data []byte) (*ServerEvent, error) {
+	var evt ServerEvent
+	if err := json.Unmarshal(data, &evt); err != nil {
+		return nil, err
+	}
+	return &evt, nil
 }

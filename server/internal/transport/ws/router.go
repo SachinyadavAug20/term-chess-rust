@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -10,12 +11,23 @@ import (
 	"github.com/termchess/chess/server/internal/protocol"
 )
 
+// idStr dereferences a *string, returning "" if nil.
+func idStr(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
 // Route dispatches a decoded client message to the appropriate handler.
 func Route(s *session, msg *protocol.ClientMsg) error {
-	id := msg.Envelope.ID
-	switch msg.Envelope.Type {
+	id := idStr(msg.ID)
+	switch msg.Type {
 	case "auth":
-		p, _ := msg.Payload.(protocol.Auth)
+		var p protocol.Auth
+		if err := json.Unmarshal(msg.Payload, &p); err != nil {
+			return s.sendError(protocol.ErrBadRequest, err.Error(), id)
+		}
 		return s.handleAuth(p, id)
 	case "queue_join":
 		return s.handleQueueJoin(msg)
@@ -46,7 +58,10 @@ func (s *session) handleQueueJoin(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.QueueJoin)
+	var p protocol.QueueJoin
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	rated := false
 	if p.Rated != nil {
 		rated = *p.Rated
@@ -58,7 +73,7 @@ func (s *session) handleQueueJoin(msg *protocol.ClientMsg) error {
 	tc := matchmaking.TimeControl{InitialMS: p.TimeControl.InitialMS, IncrementMS: p.TimeControl.IncrementMS}
 	matchObj, err := s.server.manager.Enqueue(s.userID, tc, rated, 1500, allowBotFallback)
 	if err != nil {
-		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
 	}
 	if matchObj != nil {
 		// A match was formed: notify both players with their respective colours.
@@ -99,7 +114,7 @@ func (s *session) notifyOpponentMatchFound(m *match.Match) error {
 		Rated:       true,
 		Color:       color,
 		You:         protocol.User{UserID: string(opponent), Username: osess.username, Rating: youRating, GamesPlayed: 0},
-		Opponent:    protocol.User{UserID: string(s.userID), Username: s.username, Rating: oppRating, GamesPlayed: 0},
+		Opponent:    protocol.OpponentInfo{UserID: string(s.userID), Username: s.username, Rating: oppRating, GamesPlayed: 0},
 		TimeControl: protocol.TimeControl{InitialMS: 60000, IncrementMS: 0},
 		StartedAt:   time.Now().Format(time.RFC3339),
 	}, "")
@@ -109,7 +124,10 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.CreateBotMatch)
+	var p protocol.CreateBotMatch
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	tc := matchmaking.TimeControl{InitialMS: p.TimeControl.InitialMS, IncrementMS: p.TimeControl.IncrementMS}
 	rated := false
 	if p.Rated != nil {
@@ -117,7 +135,7 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 	}
 	legend := bot.ByID(p.LegendID)
 	if legend == nil {
-		return s.sendError(protocol.ErrMatchNotFound, "unknown legend", msg.Envelope.ID)
+		return s.sendError(protocol.ErrMatchNotFound, "unknown legend", idStr(msg.ID))
 	}
 	scaled := legend.ScaleForRating(1500)
 	botID := match.UserID("bot:" + p.LegendID)
@@ -125,7 +143,7 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 	// matches.white_id/black_id is satisfied.
 	botUserID, _, err := s.server.store.CreateOrGetUser(string(botID))
 	if err != nil {
-		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
 	}
 	botDBID := match.UserID(botUserID)
 	var whiteUID, blackUID, botUID match.UserID
@@ -147,7 +165,7 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 	bc := bot.NewBotColleague(botDBID, botColor, scaled)
 	matchObj, err := s.server.manager.CreateBotMatch(whiteUID, blackUID, botUID, botColor, bc, tc, rated)
 	if err != nil {
-		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
 	}
 	bc.SetMatch(matchObj)
 	matchObj.AddColleague(s.userID, s)
@@ -157,7 +175,7 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 		Rated:       rated,
 		Color:       humanColor,
 		You:         protocol.User{UserID: string(s.userID), Username: s.username, Rating: 1500, GamesPlayed: 0},
-		Opponent:    protocol.User{UserID: string(botID), Username: legend.Name, Rating: 1500, GamesPlayed: 0, IsBot: true, LegendID: legend.ID, StyleTag: legend.Tag},
+		Opponent:    protocol.OpponentInfo{UserID: string(botID), Username: legend.Name, Rating: 1500, GamesPlayed: 0, IsBot: true, LegendID: legend.ID, StyleTag: legend.Tag},
 		TimeControl: protocol.TimeControl{InitialMS: tc.InitialMS, IncrementMS: tc.IncrementMS},
 		StartedAt:   time.Now().Format(time.RFC3339),
 	}, "")
@@ -166,7 +184,10 @@ func (s *session) handleCreateFriendRoom(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.CreateFriendRoom)
+	var p protocol.CreateFriendRoom
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	rated := false
 	if p.Rated != nil {
 		rated = *p.Rated
@@ -174,24 +195,27 @@ func (s *session) handleCreateFriendRoom(msg *protocol.ClientMsg) error {
 	tc := matchmaking.TimeControl{InitialMS: p.TimeControl.InitialMS, IncrementMS: p.TimeControl.IncrementMS}
 	code, err := s.server.manager.CreateFriendRoom(s.userID, tc, rated, p.ColorPref)
 	if err != nil {
-		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
 	}
 	return s.sendEvent("friend_room_created", protocol.FriendRoomCreated{
 		Code:        code,
 		ExpiresAt:   time.Now().Add(15 * time.Minute).Format(time.RFC3339),
 		ShareText:   fmt.Sprintf("Join my room: %s", code),
 		TimeControl: p.TimeControl,
-	}, msg.Envelope.ID)
+	}, idStr(msg.ID))
 }
 
 func (s *session) handleJoinFriendRoom(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.JoinFriendRoom)
+	var p protocol.JoinFriendRoom
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	matchObj, err := s.server.manager.JoinFriendRoom(p.Code, s.userID)
 	if err != nil {
-		return s.sendError(protocol.ErrInternal, err.Error(), msg.Envelope.ID)
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
 	}
 	return s.sendMatchFound(matchObj)
 }
@@ -215,7 +239,7 @@ func (s *session) sendMatchFound(m *match.Match) error {
 		Rated:       true,
 		Color:       color,
 		You:         protocol.User{UserID: string(s.userID), Username: s.username, Rating: wr, GamesPlayed: 0},
-		Opponent:    protocol.User{UserID: string(opponent), Username: "", Rating: br, GamesPlayed: 0},
+		Opponent:    protocol.OpponentInfo{UserID: string(opponent), Username: "", Rating: br, GamesPlayed: 0},
 		TimeControl: protocol.TimeControl{InitialMS: 60000, IncrementMS: 0},
 		StartedAt:   time.Now().Format(time.RFC3339),
 	}, "")
@@ -225,27 +249,30 @@ func (s *session) handleMakeMove(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.MakeMove)
+	var p protocol.MakeMove
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	m := s.currentMatch()
 	if m == nil {
-		return s.sendError(protocol.ErrMatchNotFound, "no active match", msg.Envelope.ID)
+		return s.sendError(protocol.ErrMatchNotFound, "no active match", idStr(msg.ID))
 	}
 	uci := p.From + p.To
-	if p.Promotion != nil {
-		uci += *p.Promotion
+	if p.Promotion != "" {
+		uci += p.Promotion
 	}
-	ev, err := m.ApplyMove(string(s.userID), uci, msg.Envelope.ID)
+	ev, err := m.ApplyMove(string(s.userID), uci, idStr(msg.ID))
 	if err != nil {
 		switch err {
 		case match.ErrNotYourTurn:
-			return s.sendError(protocol.ErrNotYourTurn, "not your turn", msg.Envelope.ID)
+			return s.sendError(protocol.ErrNotYourTurn, "not your turn", idStr(msg.ID))
 		case match.ErrIllegalMove:
 			// sender-only illegal move, FEN unchanged
-			return s.sendError(protocol.ErrIllegalMove, "illegal move", msg.Envelope.ID)
+			return s.sendError(protocol.ErrIllegalMove, "illegal move", idStr(msg.ID))
 		case match.ErrGameOver:
-			return s.sendError(protocol.ErrMatchOver, "game over", msg.Envelope.ID)
+			return s.sendError(protocol.ErrMatchOver, "game over", idStr(msg.ID))
 		default:
-			return s.sendError(protocol.ErrBadRequest, err.Error(), msg.Envelope.ID)
+			return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
 		}
 	}
 	// Legal move: broadcast board_state_sync to both players.
@@ -261,10 +288,13 @@ func (s *session) handleSendChat(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.SendChat)
+	var p protocol.SendChat
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	m := s.currentMatch()
 	if m == nil {
-		return s.sendError(protocol.ErrMatchNotFound, "no active match", msg.Envelope.ID)
+		return s.sendError(protocol.ErrMatchNotFound, "no active match", idStr(msg.ID))
 	}
 	m.SendMessage(s.userID, p.Text)
 	return nil
@@ -274,14 +304,17 @@ func (s *session) handleResign(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	_ = msg.Payload.(protocol.Resign)
+	var p protocol.Resign
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	m := s.currentMatch()
 	if m == nil {
-		return s.sendError(protocol.ErrMatchNotFound, "no active match", msg.Envelope.ID)
+		return s.sendError(protocol.ErrMatchNotFound, "no active match", idStr(msg.ID))
 	}
-	ev, err := m.Resign(string(s.userID), msg.Envelope.ID)
+	ev, err := m.Resign(string(s.userID), idStr(msg.ID))
 	if err != nil {
-		return s.sendError(protocol.ErrMatchOver, "game over", msg.Envelope.ID)
+		return s.sendError(protocol.ErrMatchOver, "game over", idStr(msg.ID))
 	}
 	bs := boardStateSync(m, ev)
 	_ = s.broadcastSync(bs)
@@ -301,12 +334,15 @@ func (s *session) handleResumeMatch(msg *protocol.ClientMsg) error {
 	if !s.requireAuth() {
 		return nil
 	}
-	p := msg.Payload.(protocol.ResumeMatch)
+	var p protocol.ResumeMatch
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
 	mid := match.MatchID(0)
 	fmt.Sscanf(p.MatchID, "%d", &mid)
 	m, ok := s.server.manager.GetMatch(mid)
 	if !ok {
-		return s.sendError(protocol.ErrMatchNotFound, "match not found", msg.Envelope.ID)
+		return s.sendError(protocol.ErrMatchNotFound, "match not found", idStr(msg.ID))
 	}
 	s.setMatch(m)
 	s.cancelAbandonTimer()

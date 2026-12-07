@@ -6,11 +6,16 @@ import "encoding/json"
 // The `type` field selects the variant; unknown types are caught by
 // decoder.Dispatch.
 type ClientMsg struct {
-	V     int         `json:"v"`
-	ID    *string     `json:"id,omitempty"`
-	Type  string      `json:"type"`
-	TS    *int64      `json:"ts,omitempty"`
+	Envelope
 	Payload json.RawMessage `json:"payload"`
+}
+
+// Envelope is the wire envelope shared by clients and servers.
+type Envelope struct {
+	V     int      `json:"v"`
+	ID    *string  `json:"id,omitempty"`
+	Type  string   `json:"type"`
+	TS    *int64   `json:"ts,omitempty"`
 }
 
 // --- auth ---
@@ -21,18 +26,25 @@ type Auth struct {
 	Client   string `json:"client,omitempty"`
 }
 
+// --- shared ---
+type TimeControl struct {
+	InitialMS   int `json:"initial_ms"`
+	IncrementMS int `json:"increment_ms"`
+}
+
 // --- queue ---
 type QueueJoin struct {
-	TimeControl string `json:"time_control"`
-	Rated       *bool  `json:"rated,omitempty"`
+	TimeControl       TimeControl `json:"time_control"`
+	Rated             *bool       `json:"rated,omitempty"`
+	AllowBotFallback  *bool       `json:"allow_bot_fallback,omitempty"`
 }
 type QueueLeave struct{}
 
 // --- friend rooms ---
 type CreateFriendRoom struct {
-	TimeControl string `json:"time_control"`
-	ColorPref   string `json:"color_pref,omitempty"`
-	Rated       *bool  `json:"rated,omitempty"`
+	TimeControl TimeControl `json:"time_control"`
+	ColorPref   string      `json:"color_pref,omitempty"`
+	Rated       *bool       `json:"rated,omitempty"`
 }
 type JoinFriendRoom struct {
 	Code string `json:"code"`
@@ -75,10 +87,10 @@ type DeclineDraw struct {
 
 // --- bot ---
 type CreateBotMatch struct {
-	LegendID    string `json:"legend_id"`
-	TimeControl string `json:"time_control"`
-	ColorPref   string `json:"color_pref,omitempty"`
-	Rated       *bool  `json:"rated,omitempty"`
+	LegendID    string       `json:"legend_id"`
+	TimeControl TimeControl  `json:"time_control"`
+	ColorPref   string       `json:"color_pref,omitempty"`
+	Rated       *bool        `json:"rated,omitempty"`
 }
 
 // --- ping ---
@@ -134,4 +146,18 @@ func ClientTypes() []string {
 // ParseClientMsg decodes a ClientMsg and type-asserts the payload into v.
 func ParseClientMsg(msg ClientMsg, v any) error {
 	return json.Unmarshal(msg.Payload, v)
+}
+
+// Encode marshals the ClientMsg to JSON bytes.
+func (m ClientMsg) Encode() ([]byte, error) {
+	return json.Marshal(m)
+}
+
+// DecodeClientMsg decodes raw JSON bytes into a ClientMsg envelope.
+func DecodeClientMsg(data []byte) (*ClientMsg, error) {
+	var msg ClientMsg
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return nil, err
+	}
+	return &msg, nil
 }
