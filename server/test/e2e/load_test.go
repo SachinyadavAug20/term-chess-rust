@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"testing"
@@ -35,8 +36,13 @@ func TestConcurrentMoveBroadcastLatency(t *testing.T) {
 		b.send("queue_join", protocol.QueueJoin{TimeControl: protocol.TimeControl{InitialMS: 60000, IncrementMS: 0}, Rated: boolPtr(true)})
 		evA := a.readEventOfType("match_found", 120*time.Second)
 		evB := b.readEventOfType("match_found", 120*time.Second)
-		mfA := evA.Payload.(protocol.MatchFound)
-		mfB := evB.Payload.(protocol.MatchFound)
+		var mfA, mfB protocol.MatchFound
+		if err := json.Unmarshal(evA.Payload, &mfA); err != nil {
+			t.Fatalf("failed to unmarshal match_found: %v", err)
+		}
+		if err := json.Unmarshal(evB.Payload, &mfB); err != nil {
+			t.Fatalf("failed to unmarshal match_found: %v", err)
+		}
 		if mfA.MatchID != mfB.MatchID {
 			t.Fatalf("match id mismatch: %s vs %s", mfA.MatchID, mfB.MatchID)
 		}

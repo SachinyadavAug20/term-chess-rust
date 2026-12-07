@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -24,7 +25,10 @@ func TestBotMatchEndToEnd(t *testing.T) {
 		Rated:       boolPtr(false),
 	})
 	ev := alice.readEventOfType("match_found", 15*time.Second)
-	mf := ev.Payload.(protocol.MatchFound)
+	var mf protocol.MatchFound
+	if err := json.Unmarshal(ev.Payload, &mf); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if mf.MatchID == "" {
 		t.Fatalf("expected match_found, got %+v", ev.Payload)
 	}
@@ -48,7 +52,9 @@ func TestBotMatchEndToEnd(t *testing.T) {
 	var bs protocol.BoardStateSync
 	for i := 0; i < 10; i++ {
 		ev := alice.readEventOfType("board_state_sync", 15*time.Second)
-		bs = ev.Payload.(protocol.BoardStateSync)
+		if err := json.Unmarshal(ev.Payload, &bs); err != nil {
+			t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+		}
 		if bs.Ply >= 2 {
 			break
 		}
@@ -60,7 +66,10 @@ func TestBotMatchEndToEnd(t *testing.T) {
 	// Alice resigns; the game ends.
 	alice.send("resign", protocol.Resign{MatchID: mf.MatchID})
 	ev = alice.readEventOfType("game_over", 15*time.Second)
-	goEv := ev.Payload.(protocol.GameOver)
+	var goEv protocol.GameOver
+	if err := json.Unmarshal(ev.Payload, &goEv); err != nil {
+		t.Fatalf("failed to unmarshal game_over: %v", err)
+	}
 	if goEv.Reason != "resignation" {
 		t.Fatalf("expected resignation, got %s", goEv.Reason)
 	}
@@ -93,8 +102,8 @@ func TestBotRejectsUnknownLegend(t *testing.T) {
 		Rated:       boolPtr(false),
 	})
 	ev := alice.readEventOfType("error", 15*time.Second)
-	if ev.Envelope.Type != "error" {
-		t.Fatalf("expected error, got %s: %+v", ev.Envelope.Type, ev.Payload)
+	if ev.Type != "error" {
+		t.Fatalf("expected error, got %s: %+v", ev.Type, ev.Payload)
 	}
 
 	alice.close()

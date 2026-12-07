@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -31,8 +32,11 @@ func TestChatIsolationAcrossMatches(t *testing.T) {
 	clientMatchID := make(map[*E2EClient]string)
 	readMatch := func(c *E2EClient) string {
 		ev := c.readEvent(120 * time.Second)
-		mid := ev.Payload.(protocol.MatchFound).MatchID
-		return mid
+		var mf protocol.MatchFound
+		if err := json.Unmarshal(ev.Payload, &mf); err != nil {
+			t.Fatalf("failed to unmarshal match_found: %v", err)
+		}
+		return mf.MatchID
 	}
 	for _, c := range clients {
 		mid := readMatch(c)
@@ -57,10 +61,13 @@ func TestChatIsolationAcrossMatches(t *testing.T) {
 	// expectChat reads the next chat_broadcast and checks seq/text.
 	expectChat := func(c *E2EClient, wantSeq int, wantText string) {
 		ev := c.readEvent(120 * time.Second)
-		if ev.Envelope.Type != "chat_broadcast" {
-			t.Fatalf("expected chat_broadcast, got %s: %+v", ev.Envelope.Type, ev.Payload)
+		if ev.Type != "chat_broadcast" {
+			t.Fatalf("expected chat_broadcast, got %s: %+v", ev.Type, ev.Payload)
 		}
-		p := ev.Payload.(protocol.ChatBroadcast)
+		var p protocol.ChatBroadcast
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatalf("failed to unmarshal chat_broadcast: %v", err)
+		}
 		if p.Seq != wantSeq {
 			t.Fatalf("expected seq %d, got %d: %+v", wantSeq, p.Seq, p)
 		}
@@ -73,8 +80,8 @@ func TestChatIsolationAcrossMatches(t *testing.T) {
 	drainEchoes := func(c *E2EClient, n int) {
 		for i := 0; i < n; i++ {
 			ev := c.readEvent(120 * time.Second)
-			if ev.Envelope.Type != "chat_broadcast" {
-				t.Fatalf("expected chat_broadcast echo, got %s: %+v", ev.Envelope.Type, ev.Payload)
+			if ev.Type != "chat_broadcast" {
+				t.Fatalf("expected chat_broadcast echo, got %s: %+v", ev.Type, ev.Payload)
 			}
 		}
 	}

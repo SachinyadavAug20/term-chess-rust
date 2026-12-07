@@ -33,7 +33,10 @@ func (c *E2EClient) close() { _ = c.conn.Close() }
 
 func (c *E2EClient) send(typ string, payload any) {
 	c.t.Helper()
-	env := protocol.Envelope{V: 1, Type: typ, TS: time.Now().UnixMilli()}
+	ts := time.Now().UnixMilli()
+	env := protocol.ClientMsg{
+		Envelope: protocol.Envelope{V: 1, Type: typ, TS: &ts},
+	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		c.t.Fatalf("marshal: %v", err)
@@ -83,10 +86,10 @@ func (c *E2EClient) readEventOfType(want string, timeout time.Duration) protocol
 		if err != nil {
 			c.t.Fatalf("decode: %v", err)
 		}
-		if ev.Envelope.Type == want {
+		if ev.Type == want {
 			return *ev
 		}
-		if ev.Envelope.Type == "error" {
+		if ev.Type == "error" {
 			c.t.Fatalf("unexpected error while waiting for %s: %+v", want, ev.Payload)
 		}
 	}
@@ -98,11 +101,15 @@ func (c *E2EClient) auth(username string) {
 	c.t.Helper()
 	c.send("auth", protocol.Auth{Username: username, Client: "e2e"})
 	ev := c.readEvent(120 * time.Second)
-	if ev.Envelope.Type != "auth_ok" {
-		c.t.Fatalf("expected auth_ok, got %s: %+v", ev.Envelope.Type, ev)
+	if ev.Type != "auth_ok" {
+		c.t.Fatalf("expected auth_ok, got %s: %+v", ev.Type, ev)
 	}
 	// auth_ok payload is AuthOk; User.UserID is the server-assigned id.
-	if p, ok := ev.Payload.(protocol.AuthOk); ok && p.User.UserID != "" {
+	var p protocol.AuthOk
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		c.t.Fatalf("failed to unmarshal auth_ok: %v", err)
+	}
+	if p.User.UserID != "" {
 		c.userID = p.User.UserID
 	} else {
 		c.userID = username

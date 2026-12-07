@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -19,8 +20,13 @@ func TestDisconnectReconnectWithinGrace(t *testing.T) {
 	cb.send("queue_join", protocol.QueueJoin{TimeControl: tc, Rated: boolPtr(true)})
 	evA := ca.readEventOfType("match_found", 120*time.Second)
 	evB := cb.readEventOfType("match_found", 120*time.Second)
-	pA := evA.Payload.(protocol.MatchFound)
-	pB := evB.Payload.(protocol.MatchFound)
+	var pA, pB protocol.MatchFound
+	if err := json.Unmarshal(evA.Payload, &pA); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
+	if err := json.Unmarshal(evB.Payload, &pB); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if pA.MatchID != pB.MatchID {
 		t.Fatalf("match id mismatch")
 	}
@@ -42,7 +48,11 @@ func TestDisconnectReconnectWithinGrace(t *testing.T) {
 	// Alice disconnects: bob must see opponent_disconnected.
 	ca.close()
 	ev := cb.readEventOfType("opponent_disconnected", 120*time.Second)
-	if ev.Payload.(protocol.OpponentDisconnected).GraceMS != 30000 {
+	var od protocol.OpponentDisconnected
+	if err := json.Unmarshal(ev.Payload, &od); err != nil {
+		t.Fatalf("failed to unmarshal opponent_disconnected: %v", err)
+	}
+	if od.GraceMS != 30000 {
 		t.Fatalf("expected 30s grace, got %+v", ev.Payload)
 	}
 
@@ -56,7 +66,11 @@ func TestDisconnectReconnectWithinGrace(t *testing.T) {
 	}
 	ca.send("resume_match", protocol.ResumeMatch{MatchID: matchID})
 	// Resuming client gets the current board state backfilled.
-	bs := ca.readEventOfType("board_state_sync", 120*time.Second).Payload.(protocol.BoardStateSync)
+	ev = ca.readEventOfType("board_state_sync", 120*time.Second)
+	var bs protocol.BoardStateSync
+	if err := json.Unmarshal(ev.Payload, &bs); err != nil {
+		t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+	}
 	if bs.MatchID != matchID || bs.Ply != 1 || bs.Fen == "" {
 		t.Fatalf("expected backfilled board state, got %+v", bs)
 	}
@@ -65,15 +79,27 @@ func TestDisconnectReconnectWithinGrace(t *testing.T) {
 	}
 	// Opponent is notified of the reconnection.
 	ev = cb.readEventOfType("opponent_reconnected", 120*time.Second)
-	if ev.Payload.(protocol.OpponentReconnected).UserID != aliceID {
+	var or protocol.OpponentReconnected
+	if err := json.Unmarshal(ev.Payload, &or); err != nil {
+		t.Fatalf("failed to unmarshal opponent_reconnected: %v", err)
+	}
+	if or.UserID != aliceID {
 		t.Fatalf("expected opponent_reconnected for %s, got %+v", aliceID, ev.Payload)
 	}
 
 	// Game continues after resume: black's clock is now active and a legal
 	// reply is accepted.
 	blackClient.send("make_move", protocol.MakeMove{MatchID: matchID, From: "e7", To: "e5"})
-	bsB := cb.readEventOfType("board_state_sync", 120*time.Second).Payload.(protocol.BoardStateSync)
-	bsA := ca.readEventOfType("board_state_sync", 120*time.Second).Payload.(protocol.BoardStateSync)
+	ev = cb.readEventOfType("board_state_sync", 120*time.Second)
+	var bsB protocol.BoardStateSync
+	if err := json.Unmarshal(ev.Payload, &bsB); err != nil {
+		t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+	}
+	ev = ca.readEventOfType("board_state_sync", 120*time.Second)
+	var bsA protocol.BoardStateSync
+	if err := json.Unmarshal(ev.Payload, &bsA); err != nil {
+		t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+	}
 	if bsA.Ply != 2 || bsB.Ply != 2 || bsA.Fen != bsB.Fen {
 		t.Fatalf("game did not resume correctly: %s/%d vs %s/%d", bsA.Fen, bsA.Ply, bsB.Fen, bsB.Ply)
 	}

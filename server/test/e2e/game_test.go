@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -23,8 +24,13 @@ func TestScholarsMateEndToEnd(t *testing.T) {
 	cb.send("queue_join", protocol.QueueJoin{TimeControl: tc, Rated: boolPtr(true)})
 	evA := ca.readEventOfType("match_found", 120*time.Second)
 	evB := cb.readEventOfType("match_found", 120*time.Second)
-	pA := evA.Payload.(protocol.MatchFound)
-	pB := evB.Payload.(protocol.MatchFound)
+	var pA, pB protocol.MatchFound
+	if err := json.Unmarshal(evA.Payload, &pA); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
+	if err := json.Unmarshal(evB.Payload, &pB); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if pA.MatchID != pB.MatchID {
 		t.Fatalf("match id mismatch")
 	}
@@ -44,7 +50,11 @@ func TestScholarsMateEndToEnd(t *testing.T) {
 	}
 	readSync := func(c *E2EClient) protocol.BoardStateSync {
 		ev := c.readEventOfType("board_state_sync", 120*time.Second)
-		return ev.Payload.(protocol.BoardStateSync)
+		var bs protocol.BoardStateSync
+		if err := json.Unmarshal(ev.Payload, &bs); err != nil {
+			t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+		}
+		return bs
 	}
 
 	for i, uci := range scholarsMate {
@@ -68,11 +78,11 @@ func TestScholarsMateEndToEnd(t *testing.T) {
 
 	readGameOver := func(c *E2EClient) protocol.GameOver {
 		ev := c.readEventOfType("game_over", 120*time.Second)
-		p, ok := ev.Payload.(protocol.GameOver)
-		if !ok {
-			t.Fatalf("game_over payload not GameOver: %+v", ev.Payload)
+		var goEv protocol.GameOver
+		if err := json.Unmarshal(ev.Payload, &goEv); err != nil {
+			t.Fatalf("game_over payload not GameOver: %v", err)
 		}
-		return p
+		return goEv
 	}
 	if goA := readGameOver(ca); goA.Reason != "checkmate" || goA.MatchID != pA.MatchID {
 		t.Fatalf("expected checkmate game_over, got %s/%s", goA.Reason, goA.MatchID)
@@ -121,8 +131,13 @@ func TestIllegalMoveRejectedSenderOnly(t *testing.T) {
 	cb.send("queue_join", protocol.QueueJoin{TimeControl: tc, Rated: boolPtr(true)})
 	evA := ca.readEventOfType("match_found", 120*time.Second)
 	evB := cb.readEventOfType("match_found", 120*time.Second)
-	pA := evA.Payload.(protocol.MatchFound)
-	pB := evB.Payload.(protocol.MatchFound)
+	var pA, pB protocol.MatchFound
+	if err := json.Unmarshal(evA.Payload, &pA); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
+	if err := json.Unmarshal(evB.Payload, &pB); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if pA.MatchID != pB.MatchID {
 		t.Fatalf("match id mismatch")
 	}
@@ -136,7 +151,12 @@ func TestIllegalMoveRejectedSenderOnly(t *testing.T) {
 	}
 
 	syncFrom := func(c *E2EClient) protocol.BoardStateSync {
-		return c.readEventOfType("board_state_sync", 120*time.Second).Payload.(protocol.BoardStateSync)
+		ev := c.readEventOfType("board_state_sync", 120*time.Second)
+		var bs protocol.BoardStateSync
+		if err := json.Unmarshal(ev.Payload, &bs); err != nil {
+			t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+		}
+		return bs
 	}
 
 	// White plays e2e4, then black replies e7e5: ply is 2 and it is white's
@@ -152,7 +172,11 @@ func TestIllegalMoveRejectedSenderOnly(t *testing.T) {
 	// move is illegal, so ErrIllegalMove goes to the sender only.
 	whiteClient.send("make_move", protocol.MakeMove{MatchID: matchID, From: "e2", To: "e3"})
 	ev := whiteClient.readEventOfType("error", 120*time.Second)
-	if ev.Payload.(protocol.ErrorEvent).Code != "illegal_move" {
+	var pErr protocol.ErrorEvent
+	if err := json.Unmarshal(ev.Payload, &pErr); err != nil {
+		t.Fatalf("failed to unmarshal error: %v", err)
+	}
+	if pErr.Code != "illegal_move" {
 		t.Fatalf("expected illegal_move error to sender, got %+v", ev.Payload)
 	}
 
@@ -181,8 +205,13 @@ func TestWrongTurnRejectedSenderOnly(t *testing.T) {
 	cb.send("queue_join", protocol.QueueJoin{TimeControl: tc, Rated: boolPtr(true)})
 	evA := ca.readEventOfType("match_found", 120*time.Second)
 	evB := cb.readEventOfType("match_found", 120*time.Second)
-	pA := evA.Payload.(protocol.MatchFound)
-	pB := evB.Payload.(protocol.MatchFound)
+	var pA, pB protocol.MatchFound
+	if err := json.Unmarshal(evA.Payload, &pA); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
+	if err := json.Unmarshal(evB.Payload, &pB); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if pA.MatchID != pB.MatchID {
 		t.Fatalf("match id mismatch")
 	}
@@ -196,7 +225,12 @@ func TestWrongTurnRejectedSenderOnly(t *testing.T) {
 	}
 
 	syncFrom := func(c *E2EClient) protocol.BoardStateSync {
-		return c.readEventOfType("board_state_sync", 120*time.Second).Payload.(protocol.BoardStateSync)
+		ev := c.readEventOfType("board_state_sync", 120*time.Second)
+		var bs protocol.BoardStateSync
+		if err := json.Unmarshal(ev.Payload, &bs); err != nil {
+			t.Fatalf("failed to unmarshal board_state_sync: %v", err)
+		}
+		return bs
 	}
 
 	// White plays e2e4 (legal), ply becomes 1, now black's turn.
@@ -208,7 +242,11 @@ func TestWrongTurnRejectedSenderOnly(t *testing.T) {
 	// only, board unchanged.
 	whiteClient.send("make_move", protocol.MakeMove{MatchID: matchID, From: "d2", To: "d4"})
 	ev := whiteClient.readEventOfType("error", 120*time.Second)
-	if ev.Payload.(protocol.ErrorEvent).Code != "not_your_turn" {
+	var pErr protocol.ErrorEvent
+	if err := json.Unmarshal(ev.Payload, &pErr); err != nil {
+		t.Fatalf("failed to unmarshal error: %v", err)
+	}
+	if pErr.Code != "not_your_turn" {
 		t.Fatalf("expected not_your_turn error to sender, got %+v", ev.Payload)
 	}
 

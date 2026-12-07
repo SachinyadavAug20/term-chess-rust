@@ -25,12 +25,15 @@ type smokeClient struct {
 }
 
 func (c *smokeClient) send(typ string, payload any) {
-	env := protocol.Envelope{
-		V:       1,
-		Type:    typ,
-		TS:      time.Now().UnixMilli(),
-		Payload: mustMarshal(payload),
+	ts := time.Now().UnixMilli()
+	env := protocol.ClientMsg{
+		Envelope: protocol.Envelope{V: 1, Type: typ, TS: &ts},
 	}
+	payloadBytes, err := json.Marshal(payload)
+	if err != nil {
+		log.Fatalf("marshal: %v", err)
+	}
+	env.Payload = payloadBytes
 	data, err := env.Encode()
 	if err != nil {
 		log.Fatalf("encode %s: %v", typ, err)
@@ -66,10 +69,10 @@ func (c *smokeClient) readEventOfType(want string, timeout time.Duration) protoc
 		if err != nil {
 			log.Fatalf("decode: %v", err)
 		}
-		if ev.Envelope.Type == want {
+		if ev.Type == want {
 			return *ev
 		}
-		if ev.Envelope.Type == "error" {
+		if ev.Type == "error" {
 			log.Fatalf("unexpected error while waiting for %s: %+v", want, ev.Payload)
 		}
 	}
@@ -81,11 +84,16 @@ func (c *smokeClient) auth(username string) {
 		Client:   "smokeclient",
 	})
 	ev := c.readEvent(30 * time.Second)
-	if ev.Envelope.Type != "auth_ok" {
-		log.Fatalf("expected auth_ok, got %s: %+v", ev.Envelope.Type, ev)
+	if ev.Type != "auth_ok" {
+		log.Fatalf("expected auth_ok, got %s: %+v", ev.Type, ev)
 	}
-	if p, ok := ev.Payload.(protocol.MatchFound); ok && p.You.UserID != "" {
-		c.userID = p.You.UserID
+	// auth_ok payload is AuthOk; User.UserID is the server-assigned id.
+	var p protocol.AuthOk
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		log.Fatalf("failed to unmarshal auth_ok: %v", err)
+	}
+	if p.User.UserID != "" {
+		c.userID = p.User.UserID
 	} else {
 		c.userID = username
 	}
@@ -132,8 +140,13 @@ func main() {
 
 		evA := ca.readEventOfType("match_found", 30*time.Second)
 		evB := cb.readEventOfType("match_found", 30*time.Second)
-		pA := evA.Payload.(protocol.MatchFound)
-		pB := evB.Payload.(protocol.MatchFound)
+		var pA, pB protocol.MatchFound
+		if err := json.Unmarshal(evA.Payload, &pA); err != nil {
+			log.Fatalf("failed to unmarshal match_found: %v", err)
+		}
+		if err := json.Unmarshal(evB.Payload, &pB); err != nil {
+			log.Fatalf("failed to unmarshal match_found: %v", err)
+		}
 		if pA.MatchID != pB.MatchID {
 			log.Fatalf("match id mismatch: %s vs %s", pA.MatchID, pB.MatchID)
 		}
@@ -173,12 +186,4 @@ func main() {
 
 	fmt.Println("smoke ok")
 	os.Exit(0)
-}
-
-func mustMarshal(v any) json.RawMessage {
-	b, err := json.Marshal(v)
-	if err != nil {
-		log.Fatalf("marshal: %v", err)
-	}
-	return b
 }

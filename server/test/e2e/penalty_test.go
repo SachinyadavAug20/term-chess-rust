@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -19,8 +20,13 @@ func TestAbandonmentAfterGraceExpiry(t *testing.T) {
 	cb.send("queue_join", protocol.QueueJoin{TimeControl: tc, Rated: boolPtr(true)})
 	evA := ca.readEventOfType("match_found", 120*time.Second)
 	evB := cb.readEventOfType("match_found", 120*time.Second)
-	pA := evA.Payload.(protocol.MatchFound)
-	pB := evB.Payload.(protocol.MatchFound)
+	var pA, pB protocol.MatchFound
+	if err := json.Unmarshal(evA.Payload, &pA); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
+	if err := json.Unmarshal(evB.Payload, &pB); err != nil {
+		t.Fatalf("failed to unmarshal match_found: %v", err)
+	}
 	if pA.MatchID != pB.MatchID {
 		t.Fatalf("match id mismatch")
 	}
@@ -43,7 +49,10 @@ func TestAbandonmentAfterGraceExpiry(t *testing.T) {
 
 	// After the 30s grace window expires, black gets game_over{abandonment}.
 	ev := blackClient.readEventOfType("game_over", 90*time.Second)
-	goEv := ev.Payload.(protocol.GameOver)
+	var goEv protocol.GameOver
+	if err := json.Unmarshal(ev.Payload, &goEv); err != nil {
+		t.Fatalf("failed to unmarshal game_over: %v", err)
+	}
 	if goEv.Reason != "abandonment" {
 		t.Fatalf("expected abandonment reason, got %s: %+v", goEv.Reason, goEv)
 	}
