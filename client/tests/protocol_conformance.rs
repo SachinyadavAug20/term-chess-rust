@@ -4,6 +4,7 @@ use termchess::protocol::{
 };
 
 /// Round-trip a ClientMsg through Envelope decode/encode.
+#[allow(dead_code)]
 fn client_msg_round_trip(kind: &str, payload: serde_json::Value) {
     let env = Envelope {
         v: 1,
@@ -20,6 +21,7 @@ fn client_msg_round_trip(kind: &str, payload: serde_json::Value) {
 }
 
 /// Round-trip a ServerEvent through Envelope decode/encode.
+#[allow(dead_code)]
 fn server_event_round_trip(kind: &str, payload: serde_json::Value) {
     let env = Envelope {
         v: 1,
