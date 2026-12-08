@@ -680,26 +680,30 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 KeyCode::Char('K') => {
                     return crate::update::update_board(model, BoardMsg::CyclePiece('k'));
                 }
-                // Cursor movement: arrow keys only (h/l are files for square typing).
+                // Cursor movement: arrow keys and vim-style jkl (h is reserved for
+                // square-typing file entry). Rank 0 = '1' is at the bottom of the screen,
+                // rank 7 = '8' at the top, so increasing rank moves visually UP. Down arrow
+                // (and j) must decrease rank to move visually down; Up arrow (and k) must
+                // increase rank to move up.
                 KeyCode::Left => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: -1, dy: 0 },
                     );
                 }
-                KeyCode::Down => {
-                    return crate::update::update_board(
-                        model,
-                        BoardMsg::MoveCursor { dx: 0, dy: 1 },
-                    );
-                }
-                KeyCode::Up => {
+                KeyCode::Down | KeyCode::Char('j') => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 0, dy: -1 },
                     );
                 }
-                KeyCode::Right => {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::MoveCursor { dx: 0, dy: 1 },
+                    );
+                }
+                KeyCode::Right | KeyCode::Char('l') => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: 1, dy: 0 },
@@ -714,13 +718,13 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 KeyCode::Char('J') => {
                     return crate::update::update_board(
                         model,
-                        BoardMsg::JumpCursor { dx: 0, dy: 4 },
+                        BoardMsg::JumpCursor { dx: 0, dy: -4 },
                     );
                 }
                 KeyCode::Char('U') => {
                     return crate::update::update_board(
                         model,
-                        BoardMsg::JumpCursor { dx: 0, dy: -4 },
+                        BoardMsg::JumpCursor { dx: 0, dy: 4 },
                     );
                 }
                 KeyCode::Char('L') => {
@@ -1465,11 +1469,31 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             None
         }
         BoardMsg::Rematch => {
-            let b = &mut model.board;
-            // Fully reset the game-over model so a fresh game never shows a
-            // stale loss / win / rating delta from the previous game.
-            b.game_over = GameOverModel::default();
-            b.focus = FocusMode::Board;
+            // Reset the board to the starting position so a fresh game is
+            // playable. Preserve bot/colour settings for bot/offline rematches.
+            let my_color = model.board.my_color;
+            let opponent_is_bot = model.board.opponent_is_bot;
+            let opponent_name = model.board.opponent_name.clone();
+            let opponent_style = model.board.opponent_style.clone();
+            let local_bot_active = model.board.local_bot_active;
+            let local_bot_legend = model.board.local_bot_legend.clone();
+            let bot_thinking =
+                model.board.local_bot_active && model.board.my_color == Some(Color::White);
+
+            model.board = BoardModel::new();
+            let tc = model.lobby.time_control();
+            model.board.clocks_white_ms = tc.initial_ms;
+            model.board.clocks_black_ms = tc.initial_ms;
+            model.board.clocks_active = Color::White;
+            model.board.my_color = my_color;
+            model.board.side_to_move = Color::White;
+            model.board.opponent_is_bot = opponent_is_bot;
+            model.board.opponent_name = opponent_name;
+            model.board.opponent_style = opponent_style;
+            model.board.local_bot_active = local_bot_active;
+            model.board.local_bot_legend = local_bot_legend;
+            model.board.bot_thinking = bot_thinking;
+            model.board.focus = FocusMode::Board;
             None
         }
         BoardMsg::LobbyFromGameOver => {
