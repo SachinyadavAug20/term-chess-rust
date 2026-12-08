@@ -62,9 +62,9 @@ impl std::fmt::Display for ColorChoice {
 /// Piece rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PieceStyle {
-    #[default]
     Braille,
     Unicode,
+    #[default]
     Block,
     Ascii,
 }
@@ -228,7 +228,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
-    let piece_style = cli.pieces.unwrap_or(PieceStyle::Braille);
+    let piece_style = cli.pieces.unwrap_or_default();
 
     let username = cli.username.unwrap_or_else(|| {
         std::env::var("USER")
