@@ -2,7 +2,7 @@
 //! Render-only: never mutates `Model`.
 
 use crate::model::{ChatMessage, Model};
-use crate::ui::theme::{Role, Theme};
+use crate::ui::theme::{Role, UiPalette};
 use crate::ui::widgets::{wrap, GlyphSet};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -14,7 +14,7 @@ const CHAT_DRAFT_HEIGHT: u16 = 3;
 pub struct ChatWidget;
 
 impl ChatWidget {
-    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, focused: bool) {
+    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, focused: bool) {
         let glyphs = GlyphSet::from_config(model.config.ascii);
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -74,7 +74,7 @@ impl ChatWidget {
     }
 }
 
-fn render_chat_message<'a>(msg: &'a ChatMessage, theme: &'a Theme) -> Line<'a> {
+fn render_chat_message<'a>(msg: &'a ChatMessage, theme: &'a UiPalette) -> Line<'a> {
     let ts = format_timestamp(msg.timestamp);
     let user_part = if let Some(u) = &msg.user {
         let color = user_color_hash(u);

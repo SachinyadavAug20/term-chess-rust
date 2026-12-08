@@ -8,7 +8,7 @@ use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
 use crate::config::PieceStyle;
 use crate::model::Model;
 use crate::ui::pieces::{render_block_piece, render_piece_to_square};
-use crate::ui::theme::{BoardPalette, Role, Theme};
+use crate::ui::theme::{BoardPalette, Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color as RtColor, Modifier};
@@ -132,7 +132,7 @@ pub fn square_at(panel: Rect, model: &Model, col: u16, row: u16) -> Option<Squar
     Some(Square((display_rank * 8 + display_file) as u8))
 }
 
-fn rgb(theme: &Theme, triple: (u8, u8, u8)) -> RtColor {
+fn rgb(theme: &UiPalette, triple: (u8, u8, u8)) -> RtColor {
     theme.rgb(triple)
 }
 
@@ -150,7 +150,7 @@ fn king_square(model: &Model) -> Option<Square> {
 pub struct BoardWidget;
 
 impl BoardWidget {
-    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         let flipped = !model.board.orientation_white_bottom;
         let cursor = model.board.cursor_square;
         let selection = model.board.selected_square;
@@ -293,7 +293,7 @@ impl BoardWidget {
                         PieceStyle::Braille if use_braille => {
                             render_piece_to_square(buf, cell_rect, &piece, bg);
                         }
-                        PieceStyle::Block if g.cell_w >= 4 && g.cell_h >= 2 => {
+                        PieceStyle::Block if g.cell_w >= 8 && g.cell_h >= 4 => {
                             render_block_piece(buf, cell_rect, &piece, bg);
                         }
                         PieceStyle::Block => {
@@ -409,7 +409,7 @@ impl BoardWidget {
                 .render(rect, buf);
         }
 
-        // 1-column material advantage bar, toggled with `e`.
+        // 1-column material advantage bar, toggled with `E`.
         if model.board.show_material {
             render_material_bar(buf, inner, g, model, theme, &palette);
         }
@@ -451,7 +451,7 @@ fn render_material_bar(
     inner: Rect,
     g: BoardGeometry,
     model: &Model,
-    theme: &Theme,
+    theme: &UiPalette,
     palette: &BoardPalette,
 ) {
     use crate::chess::engine::Engine;
@@ -493,23 +493,25 @@ fn render_glyph(
     cell_rect: Rect,
     piece: &Piece,
     bg: RtColor,
-    theme: &Theme,
+    theme: &UiPalette,
     style: PieceStyle,
 ) {
+    // ASCII uses bracketed letters (`[K]` / `[q]`) so pieces read clearly in
+    // terminals without Unicode or Braille fonts. Unicode keeps single glyphs.
     let glyph = match style {
         PieceStyle::Ascii => match (piece.kind, piece.color) {
-            (PieceKind::King, ChessColor::White) => "K",
-            (PieceKind::Queen, ChessColor::White) => "Q",
-            (PieceKind::Rook, ChessColor::White) => "R",
-            (PieceKind::Bishop, ChessColor::White) => "B",
-            (PieceKind::Knight, ChessColor::White) => "N",
-            (PieceKind::Pawn, ChessColor::White) => "P",
-            (PieceKind::King, ChessColor::Black) => "k",
-            (PieceKind::Queen, ChessColor::Black) => "q",
-            (PieceKind::Rook, ChessColor::Black) => "r",
-            (PieceKind::Bishop, ChessColor::Black) => "b",
-            (PieceKind::Knight, ChessColor::Black) => "n",
-            (PieceKind::Pawn, ChessColor::Black) => "p",
+            (PieceKind::King, ChessColor::White) => "[K]",
+            (PieceKind::Queen, ChessColor::White) => "[Q]",
+            (PieceKind::Rook, ChessColor::White) => "[R]",
+            (PieceKind::Bishop, ChessColor::White) => "[B]",
+            (PieceKind::Knight, ChessColor::White) => "[N]",
+            (PieceKind::Pawn, ChessColor::White) => "[P]",
+            (PieceKind::King, ChessColor::Black) => "[k]",
+            (PieceKind::Queen, ChessColor::Black) => "[q]",
+            (PieceKind::Rook, ChessColor::Black) => "[r]",
+            (PieceKind::Bishop, ChessColor::Black) => "[b]",
+            (PieceKind::Knight, ChessColor::Black) => "[n]",
+            (PieceKind::Pawn, ChessColor::Black) => "[p]",
         },
         _ => match (piece.kind, piece.color) {
             (PieceKind::King, ChessColor::White) => "♔",
@@ -533,7 +535,8 @@ fn render_glyph(
     } else {
         RtColor::Rgb(0x11, 0x11, 0x11)
     };
-    let px = cell_rect.left() + cell_rect.width / 2;
+    let glyph_w = glyph.chars().count() as u16;
+    let px = cell_rect.left() + cell_rect.width.saturating_sub(glyph_w) / 2;
     let py = cell_rect.top() + cell_rect.height / 2;
     let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
     style = style.add_modifier(Modifier::BOLD);
@@ -541,7 +544,7 @@ fn render_glyph(
         Rect {
             x: px,
             y: py,
-            width: 1,
+            width: glyph_w.max(1),
             height: 1,
         },
         buf,
@@ -553,7 +556,7 @@ fn render_block_fallback(
     cell_rect: Rect,
     piece: &Piece,
     bg: RtColor,
-    theme: &Theme,
+    theme: &UiPalette,
 ) {
     // Very small tiles: a centred bold glyph rather than half-block art.
     render_glyph(buf, cell_rect, piece, bg, theme, PieceStyle::Unicode);

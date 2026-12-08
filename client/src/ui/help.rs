@@ -1,6 +1,6 @@
 //! Help overlay widget listing key bindings.
 
-use crate::ui::theme::{Role, Theme};
+use crate::ui::theme::{Role, UiPalette};
 use crate::ui::widgets::{frame, wrap};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -10,7 +10,7 @@ use ratatui::widgets::{Paragraph, Widget};
 pub struct HelpOverlay;
 
 impl HelpOverlay {
-    pub fn render(buf: &mut Buffer, area: Rect, theme: &Theme) {
+    pub fn render(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
         let inner = frame(buf, area, Some("help"), theme.style(Role::Accent));
         let width = inner.width as usize;
         let mut lines: Vec<Line> = Vec::new();

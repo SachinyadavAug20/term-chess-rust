@@ -8,7 +8,7 @@ use std::time::Duration;
 use termchess::chess::board::Square;
 use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, LobbyMsg, Msg};
-use termchess::model::{Model, Screen};
+use termchess::model::{LobbyMode, Model, PlayColor, Screen};
 use termchess::ui::anim::Effects;
 use termchess::ui::board as board_ui;
 use termchess::ui::theme::BoardSkin;
@@ -45,6 +45,10 @@ fn offline_model() -> Model {
     config.piece_style = PieceStyle::Block;
     let mut model = Model::new(config);
     model.screen = Screen::Match;
+    model.lobby.mode = LobbyMode::LegendSelect {
+        selected_idx: 0,
+        play_as: PlayColor::White,
+    };
     update(&mut model, Msg::Lobby(LobbyMsg::StartBotMatch));
     model
 }
@@ -536,4 +540,216 @@ fn keyboard_typing_e2_then_e4_plays_the_move() {
     update(&mut model, press('4'));
     assert_eq!(model.board.move_history, vec!["e4".to_string()]);
     assert_eq!(model.board.square_typing_file, None);
+}
+
+#[test]
+fn skins_use_the_specified_presets() {
+    let expected = [
+        (
+            BoardSkin::TournamentGreen,
+            "Tournament Green",
+            (0xD2, 0xBC, 0x96),
+            (0x4E, 0x6E, 0x4A),
+            (0xFA, 0xCC, 0x15),
+        ),
+        (
+            BoardSkin::WalnutWood,
+            "Walnut Wood",
+            (0xE8, 0xC9, 0x9B),
+            (0x8B, 0x5A, 0x2B),
+            (0xF5, 0x9E, 0x0B),
+        ),
+        (
+            BoardSkin::MidnightSlate,
+            "Midnight Slate",
+            (0x94, 0xA3, 0xB8),
+            (0x33, 0x41, 0x55),
+            (0x38, 0xBD, 0xF8),
+        ),
+        (
+            BoardSkin::HighContrastMono,
+            "High-Contrast Mono",
+            (0xE4, 0xE4, 0xE7),
+            (0x52, 0x52, 0x5B),
+            (0xFA, 0xCC, 0x15),
+        ),
+    ];
+    assert_eq!(BoardSkin::ALL.len(), expected.len());
+    let mut skin = BoardSkin::default();
+    for (want_skin, name, light, dark, highlight) in expected {
+        assert_eq!(skin, want_skin, "cycle order");
+        assert_eq!(skin.name(), name);
+        let palette = skin.palette();
+        assert_eq!(palette.light, light, "{name} light square");
+        assert_eq!(palette.dark, dark, "{name} dark square");
+        assert_eq!(palette.cursor, highlight, "{name} highlight");
+        skin = skin.next();
+    }
+    assert_eq!(skin, BoardSkin::TournamentGreen, "cycling wraps");
+}
+
+#[test]
+fn ascii_style_renders_bracketed_letters() {
+    let model = match_model(PieceStyle::Ascii);
+    let buf = render_buffer(&model, 120, 40);
+    let text = buffer_text(&buf);
+    for label in [
+        "[K]", "[Q]", "[R]", "[B]", "[N]", "[P]", "[q]", "[r]", "[b]", "[n]", "[p]",
+    ] {
+        assert!(text.contains(label), "ASCII board missing {label}");
+    }
+}
+
+#[test]
+fn block_style_keeps_a_one_pixel_margin() {
+    let model = match_model(PieceStyle::Block);
+    let buf = render_buffer(&model, 120, 40);
+    let screen = Rect {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 40,
+    };
+    let panel = view::board_panel_rect(screen, &model);
+    for square in [
+        Square::from_alg("a1").unwrap(),
+        Square::from_alg("h8").unwrap(),
+        Square::from_alg("e1").unwrap(),
+    ] {
+        let rect = board_ui::square_rect(panel, &model, square).unwrap();
+        assert_eq!(rect.width, 8, "block art needs an 8-wide tile");
+        assert_eq!(rect.height, 4, "block art needs a 4-tall tile");
+        // Outer pixel ring is transparent: the first cell row may only show
+        // the lower half (`▄`), the last row only the upper half (`▀`).
+        for x in rect.left()..rect.right() {
+            let top = buf[(x, rect.top())].symbol();
+            let bottom = buf[(x, rect.bottom() - 1)].symbol();
+            assert!(
+                matches!(top, " " | "▄"),
+                "top margin polluted with {top:?} on {square}"
+            );
+            assert!(
+                matches!(bottom, " " | "▀"),
+                "bottom margin polluted with {bottom:?} on {square}"
+            );
+        }
+        for y in rect.top()..rect.bottom() {
+            let left = buf[(rect.left(), y)].symbol();
+            let right = buf[(rect.right() - 1, y)].symbol();
+            assert_eq!(left, " ", "left margin polluted on {square}");
+            assert_eq!(right, " ", "right margin polluted on {square}");
+        }
+    }
+}
+
+#[test]
+fn effects_expire_and_leave_a_clean_frame() {
+    use termchess::model::AnimEvent;
+
+    let model = match_model(PieceStyle::Block);
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 32,
+    };
+    let baseline = style_signature(&render_buffer(&model, 100, 32), area);
+
+    let mut effects = Effects::new();
+    effects.spawn(
+        &[
+            AnimEvent::Move {
+                from: Square::from_alg("e2").unwrap(),
+                to: Square::from_alg("e4").unwrap(),
+            },
+            AnimEvent::Capture {
+                sq: Square::from_alg("d5").unwrap(),
+            },
+            AnimEvent::Check {
+                sq: Square::from_alg("e1").unwrap(),
+            },
+        ],
+        area,
+        &model,
+    );
+
+    // Animate past every effect duration (longest leg is the 400ms pulse).
+    let mut buf = render_buffer(&model, 100, 32);
+    effects.process(Duration::from_millis(16), &mut buf, area);
+    assert_ne!(style_signature(&buf, area), baseline, "effect should draw");
+
+    let mut buf = render_buffer(&model, 100, 32);
+    effects.process(Duration::from_secs(2), &mut buf, area);
+    assert_eq!(
+        style_signature(&buf, area),
+        baseline,
+        "expired effects must not linger or panic"
+    );
+}
+
+#[test]
+fn capture_sets_a_brief_material_badge() {
+    use termchess::chess::board::{Color, PieceKind};
+
+    let mut model = offline_model();
+    model.board.my_color = Some(Color::White);
+    model.board.side_to_move = Color::Black;
+    model.board.clocks_active = Color::Black;
+    model.board.fen = "3r2k1/5ppp/8/3Q4/8/8/5PPP/6K1 b - - 0 1".to_string();
+
+    update(&mut model, Msg::Tick);
+    update(&mut model, Msg::Tick);
+
+    let (by, value, _) = model
+        .board
+        .capture_badge
+        .expect("a capture should arm the material badge");
+    assert_eq!(by, Color::Black, "capturing side owns the badge");
+    assert_eq!(value, 9, "queen is worth 9");
+    assert!(model.board.captured_white.contains(&PieceKind::Queen));
+}
+
+#[test]
+fn offline_two_turn_loop_ticks_only_the_active_clock() {
+    let mut model = offline_model();
+    model.board.my_color = Some(termchess::chess::board::Color::White);
+    model.board.side_to_move = termchess::chess::board::Color::White;
+    model.board.clocks_active = termchess::chess::board::Color::White;
+    model.board.clocks_white_ms = 60_000;
+    model.board.clocks_black_ms = 60_000;
+
+    model.board.cursor_square = Square::from_alg("e2").unwrap();
+    update(&mut model, Msg::Board(BoardMsg::Enter));
+    update(
+        &mut model,
+        Msg::Board(BoardMsg::MoveCursor { dx: 0, dy: 2 }),
+    );
+    update(&mut model, Msg::Board(BoardMsg::Enter));
+    assert_eq!(
+        model.board.side_to_move,
+        termchess::chess::board::Color::Black
+    );
+
+    let white_before = model.board.clocks_white_ms;
+    let black_before = model.board.clocks_black_ms;
+    update(&mut model, Msg::Tick);
+    assert_eq!(
+        model.board.clocks_white_ms, white_before,
+        "White clock frozen"
+    );
+    assert!(
+        model.board.clocks_black_ms < black_before,
+        "Black clock ticks"
+    );
+    assert_eq!(
+        model.board.clocks_active,
+        termchess::chess::board::Color::Black
+    );
+
+    update(&mut model, Msg::Tick);
+    assert_eq!(model.board.move_history.len(), 2, "bot replied");
+    assert_eq!(
+        model.board.clocks_active,
+        termchess::chess::board::Color::White
+    );
 }

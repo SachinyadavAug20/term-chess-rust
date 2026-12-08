@@ -6,11 +6,12 @@ use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
 use crate::model::{
-    ChatMessage, ConnState, FocusMode, FriendRoom, GameOverModel, LobbyItem, Mode, Model, Screen,
+    ChatMessage, ConnStatus, FocusMode, GameOverModel, LobbyItem, LobbyMode, Mode, Model,
+    PlayColor, Screen,
 };
 use crate::protocol::{ClientMsg, QueueLeave};
 use crossterm::event::Event;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const TICK_MS: u64 = 250;
 const ERROR_FLASH_MS: u64 = 600;
@@ -23,13 +24,14 @@ const CLOCK_TIMEOUT_MS: i32 = 0;
 pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
     match msg {
         Msg::Tick => {
-            if model.lobby.queued {
+            // Advance the quick-match search elapsed time while searching.
+            if let LobbyMode::SearchingQuickMatch {
+                ref mut elapsed_s, ..
+            } = model.lobby.mode
+            {
                 if let Some(start) = model.lobby.queue_start {
-                    model.lobby.queue_elapsed_ms = start.elapsed().as_millis() as u64;
+                    *elapsed_s = start.elapsed().as_secs();
                 }
-            }
-            if let Some(remaining) = model.lobby.retry_countdown_ms {
-                model.lobby.retry_countdown_ms = Some(remaining.saturating_sub(TICK_MS));
             }
             if let Some(at) = model.error_at {
                 if at.elapsed() > Duration::from_millis(ERROR_FLASH_MS) {
@@ -160,7 +162,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             None
         }
         Msg::Connect => {
-            model.conn = ConnState::Connecting;
+            model.conn = ConnStatus::Connecting;
             model.screen = Screen::Lobby;
             Some(Cmd::Connect {
                 url: model.config.server_url.clone(),
@@ -168,16 +170,22 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             })
         }
         Msg::Connected { user } => {
-            model.conn = ConnState::Connected;
             model.user = user.clone();
-            if let Some(u) = user {
+            if let Some(u) = user.as_ref() {
                 model.lobby.rating = u.rating;
                 model.lobby.wins = u.wins;
                 model.lobby.losses = u.losses;
                 model.lobby.draws = u.draws;
+                model.conn = ConnStatus::Online {
+                    username: u.username.clone(),
+                    rating: u.rating,
+                };
+            } else {
+                model.conn = ConnStatus::Online {
+                    username: model.config.username.clone(),
+                    rating: 0,
+                };
             }
-            model.lobby.disconnected = false;
-            model.lobby.retry_countdown_ms = None;
             // Offline mode: user is already set in Model::new, no Auth needed.
             if model.config.offline {
                 return None;
@@ -195,17 +203,16 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             None
         }
         Msg::Disconnected => {
-            model.conn = ConnState::Disconnected;
-            model.lobby.disconnected = true;
+            model.conn = ConnStatus::Disconnected;
             None
         }
         Msg::Reconnecting {
             attempt,
             retry_in_ms,
         } => {
-            model.conn = ConnState::Reconnecting {
+            model.conn = ConnStatus::Reconnecting {
                 attempt,
-                retry_in_ms,
+                retry_in_s: retry_in_ms / 1000,
             };
             None
         }
@@ -264,6 +271,7 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
     let next_engine = Engine {
         pos: applied.next.clone(),
     };
+    model.board.capture_badge = None;
 
     // Captured piece bookkeeping (keyed by the colour of the captured piece).
     if let Some(kind) = applied.capture {
@@ -271,6 +279,14 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
             Color::White => model.board.captured_black.push(kind),
             Color::Black => model.board.captured_white.push(kind),
         }
+        let value = match kind {
+            PieceKind::Pawn => 1,
+            PieceKind::Knight | PieceKind::Bishop => 3,
+            PieceKind::Rook => 5,
+            PieceKind::Queen => 9,
+            PieceKind::King => 0,
+        };
+        model.board.capture_badge = Some((mover, value, Instant::now()));
         model
             .board
             .anim_events
@@ -422,43 +438,35 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         if e.modifiers.contains(KeyModifiers::CONTROL) {
             return None;
         }
-        let legend_picker_open = model.lobby.legend_picker_open;
-        let selected = model.lobby.selected;
-        let queued = model.lobby.queued;
-        let join_input = model.lobby.join_input;
 
-        // Join-code text input takes absolute priority over shortcuts so that
-        // typing any alphanumeric character never triggers a lobby shortcut.
-        if join_input {
+        // Friend-room join input takes absolute priority over shortcuts.
+        if let LobbyMode::FriendRoomJoin { ref mut input, .. } = model.lobby.mode {
             match e.code {
                 KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
-                    if model.lobby.join_code.len() < 6 {
-                        model.lobby.join_code.push(c.to_ascii_uppercase());
+                    if input.len() < 6 {
+                        input.push(c.to_ascii_uppercase());
                     }
                     return None;
                 }
                 KeyCode::Backspace => {
-                    model.lobby.join_code.pop();
+                    input.pop();
                     return None;
                 }
                 KeyCode::Enter => {
-                    let code = model.lobby.join_code.clone();
+                    let code = input.clone();
                     return Some(Cmd::Send(crate::protocol::ClientMsg::JoinFriendRoom(
                         crate::protocol::JoinFriendRoom { code },
                     )));
                 }
                 KeyCode::Esc => {
-                    model.lobby.join_input = false;
-                    model.mode = Mode::Normal;
-                    return None;
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CancelToBrowse));
                 }
                 _ => return None,
             }
         }
 
-        // Legend picker takes priority when open.
-        if legend_picker_open {
-            match e.code {
+        match model.lobby.mode {
+            LobbyMode::LegendSelect { .. } => match e.code {
                 KeyCode::Char('j') | KeyCode::Down => {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::LegendNext));
                 }
@@ -466,25 +474,55 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::LegendPrev));
                 }
                 KeyCode::Char('h') | KeyCode::Left | KeyCode::Char('l') | KeyCode::Right => {
-                    return crate::update::update(model, Msg::Lobby(LobbyMsg::ToggleLegendColor));
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::TogglePlayColor));
                 }
                 KeyCode::Enter => {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::StartBotMatch));
                 }
                 KeyCode::Esc => {
-                    model.lobby.legend_picker_open = false;
-                    model.mode = Mode::Normal;
-                    return None;
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CancelToBrowse));
                 }
-                _ => {}
-            }
+                _ => return None,
+            },
+            LobbyMode::SearchingQuickMatch { .. } => match e.code {
+                KeyCode::Esc => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CancelToBrowse));
+                }
+                _ => return None,
+            },
+            LobbyMode::FriendRoomHost { .. } => match e.code {
+                KeyCode::Esc => {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::CancelToBrowse));
+                }
+                _ => return None,
+            },
+            LobbyMode::Browse => {}
+            LobbyMode::FriendRoomJoin { .. } => {}
         }
+
+        let selected = model.lobby.selected;
         match e.code {
             KeyCode::Char('?') => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::ShowHelp));
             }
             KeyCode::Char('q') => {
                 model.should_quit = true;
+                return None;
+            }
+            KeyCode::Char('1') => {
+                model.lobby.selected = LobbyItem::QuickMatch;
+                return None;
+            }
+            KeyCode::Char('2') => {
+                model.lobby.selected = LobbyItem::PlayVsLegend;
+                return None;
+            }
+            KeyCode::Char('3') => {
+                model.lobby.selected = LobbyItem::CreateFriendRoom;
+                return None;
+            }
+            KeyCode::Char('4') => {
+                model.lobby.selected = LobbyItem::JoinFriendRoom;
                 return None;
             }
             KeyCode::Char('j') | KeyCode::Down => {
@@ -506,71 +544,29 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             KeyCode::Char('r') => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::ToggleRated));
             }
-            KeyCode::Char('c') => {
-                return crate::update::update(model, Msg::Lobby(LobbyMsg::CreateFriendRoom));
-            }
-            KeyCode::Char('/') => {
-                if selected == LobbyItem::JoinFriendRoom {
-                    model.lobby.join_input = true;
-                    model.mode = Mode::Insert;
-                }
-                return None;
-            }
             KeyCode::Enter => match selected {
-                LobbyItem::QuickMatch => {
-                    if queued {
+                LobbyItem::QuickMatch => match model.lobby.mode {
+                    LobbyMode::SearchingQuickMatch { .. } => {
                         return crate::update::update(model, Msg::Lobby(LobbyMsg::QueueLeave));
-                    } else {
+                    }
+                    _ => {
                         return crate::update::update(model, Msg::Lobby(LobbyMsg::QueueJoin));
                     }
-                }
+                },
                 LobbyItem::PlayVsLegend => {
-                    model.lobby.legend_picker_open = true;
-                    model.lobby.legend_idx = 0;
-                    return None;
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::EnterLegendSelect));
                 }
                 LobbyItem::CreateFriendRoom => {
                     return crate::update::update(model, Msg::Lobby(LobbyMsg::CreateFriendRoom));
                 }
                 LobbyItem::JoinFriendRoom => {
-                    if join_input {
-                        return crate::update::update(model, Msg::Lobby(LobbyMsg::JoinFriendRoom));
-                    } else {
-                        model.lobby.join_input = true;
-                        model.mode = Mode::Insert;
-                        return None;
-                    }
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::EnterFriendRoomJoin));
                 }
             },
             KeyCode::Esc => {
-                model.lobby.error = None;
-                model.lobby.error_at = None;
-                if join_input {
-                    model.lobby.join_input = false;
-                    model.mode = Mode::Normal;
-                } else {
-                    model.lobby.selected = LobbyItem::QuickMatch;
-                }
-                return None;
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::CancelToBrowse));
             }
             _ => {}
-        }
-    }
-    // Text input while in join-code mode (fallback for non-key events).
-    if model.lobby.join_input {
-        if let Event::Key(e) = event {
-            if e.kind == KeyEventKind::Press && e.modifiers.is_empty() {
-                if let KeyCode::Char(c) = e.code {
-                    if c.is_ascii_alphanumeric() && model.lobby.join_code.len() < 6 {
-                        model.lobby.join_code.push(c.to_ascii_uppercase());
-                    }
-                    return None;
-                }
-                if let KeyCode::Backspace = e.code {
-                    model.lobby.join_code.pop();
-                    return None;
-                }
-            }
         }
     }
     None
@@ -610,7 +606,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
             KeyCode::Char(':') => {
-                if !game_over && !matches!(model.conn, ConnState::Reconnecting { .. }) {
+                if !game_over && !matches!(model.conn, ConnStatus::Reconnecting { .. }) {
                     return crate::update::update_board(model, BoardMsg::CommandOpen);
                 }
             }
@@ -921,8 +917,10 @@ fn handle_lobby_click(model: &mut Model, _col: u16, row: u16) {
             }
             3 => {
                 model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
-                model.lobby.join_input = true;
-                model.mode = crate::model::Mode::Insert;
+                model.lobby.mode = crate::model::LobbyMode::FriendRoomJoin {
+                    input: String::new(),
+                    error: None,
+                };
             }
             _ => {}
         }
@@ -942,9 +940,8 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             None
         }
         LobbyMsg::QueueJoin => {
-            model.lobby.queued = true;
+            model.lobby.mode = LobbyMode::SearchingQuickMatch { elapsed_s: 0 };
             model.lobby.queue_start = Some(Instant::now());
-            model.lobby.queue_elapsed_ms = 0;
             Some(Cmd::Send(ClientMsg::QueueJoin(
                 crate::protocol::QueueJoin {
                     time_control: model.lobby.time_control().clone(),
@@ -953,62 +950,51 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             )))
         }
         LobbyMsg::QueueLeave => {
-            model.lobby.queued = false;
+            model.lobby.mode = LobbyMode::Browse;
             model.lobby.queue_start = None;
-            model.lobby.queue_elapsed_ms = 0;
             Some(Cmd::Send(ClientMsg::QueueLeave(QueueLeave)))
         }
         LobbyMsg::CreateFriendRoom => {
             let tc = model.lobby.time_control().clone();
             let code = util::friend_code();
-            let share = format!(
-                "Join my termchess friend room: {} ({})",
-                code,
-                tc.initial_ms / 60_000
-            );
-            model.lobby.friend_room = Some(FriendRoom {
-                code: code.clone(),
-                share_text: share,
-                expires_at: SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    .saturating_add(900)
-                    .to_string(),
-            });
+            model.lobby.mode = LobbyMode::FriendRoomHost { code: code.clone() };
             Some(Cmd::Send(ClientMsg::CreateFriendRoom(
                 crate::protocol::CreateFriendRoom {
-                    time_control: tc.clone(),
+                    time_control: tc,
                     color_pref: "random".into(),
                     rated: Some(model.lobby.rated),
                 },
             )))
         }
-        LobbyMsg::JoinFriendRoom => {
-            let code = model.lobby.join_code.trim().to_string();
-            if code.is_empty() {
-                model.error = Some("enter a friend-room code".into());
-                model.error_at = Some(Instant::now());
-                return None;
+        LobbyMsg::JoinFriendRoom => match &model.lobby.mode {
+            LobbyMode::FriendRoomJoin { input, .. } => {
+                let code = input.trim().to_string();
+                if code.is_empty() {
+                    model.error = Some("enter a friend-room code".into());
+                    model.error_at = Some(Instant::now());
+                    return None;
+                }
+                model.lobby.mode = LobbyMode::Browse;
+                Some(Cmd::Send(ClientMsg::JoinFriendRoom(
+                    crate::protocol::JoinFriendRoom { code },
+                )))
             }
-            Some(Cmd::Send(ClientMsg::JoinFriendRoom(
-                crate::protocol::JoinFriendRoom { code },
-            )))
-        }
-        LobbyMsg::EditJoinCode(text) => {
-            model.lobby.join_code = text;
-            None
-        }
+            _ => None,
+        },
         LobbyMsg::SetLiveMatches(n) => {
             model.lobby.live_matches = n;
             None
         }
         LobbyMsg::SelectNext => {
-            model.lobby.selected = model.lobby.selected.next();
+            if matches!(model.lobby.mode, LobbyMode::Browse) {
+                model.lobby.selected = model.lobby.selected.next();
+            }
             None
         }
         LobbyMsg::SelectPrev => {
-            model.lobby.selected = model.lobby.selected.prev();
+            if matches!(model.lobby.mode, LobbyMode::Browse) {
+                model.lobby.selected = model.lobby.selected.prev();
+            }
             None
         }
         LobbyMsg::CycleTCNext => {
@@ -1025,73 +1011,97 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             model.lobby.time_control_idx = n;
             None
         }
-        LobbyMsg::ToggleJoinInput => {
-            model.lobby.join_input = !model.lobby.join_input;
-            None
-        }
         LobbyMsg::ShowHelp => {
             model.show_help = !model.show_help;
             None
         }
-        LobbyMsg::LegendNext => {
-            let n = model
-                .lobby
-                .legend_idx
-                .saturating_add(1)
-                .rem_euclid(crate::model::LEGENDS.len());
-            model.lobby.legend_idx = n;
-            None
-        }
-        LobbyMsg::LegendPrev => {
-            model.lobby.legend_idx = model.lobby.legend_idx.saturating_sub(1);
-            model.lobby.legend_idx = model
-                .lobby
-                .legend_idx
-                .rem_euclid(crate::model::LEGENDS.len());
-            None
-        }
-        LobbyMsg::ToggleLegendColor => {
-            model.lobby.legend_color = if model.lobby.legend_color == "white" {
-                "black".to_string()
-            } else {
-                "white".to_string()
+        LobbyMsg::EnterLegendSelect => {
+            model.lobby.mode = LobbyMode::LegendSelect {
+                selected_idx: 0,
+                play_as: PlayColor::default(),
             };
             None
         }
-        LobbyMsg::StartBotMatch => {
-            let legend =
-                crate::model::LEGENDS[model.lobby.legend_idx % crate::model::LEGENDS.len()];
-            // Offline mode or disconnected from server: start a local bot match immediately.
-            if model.config.offline || model.lobby.disconnected {
-                let bot_color = if model.lobby.legend_color == "black" {
-                    Color::Black
-                } else {
-                    Color::White
-                };
-                model.board.my_color = Some(match bot_color {
-                    Color::White => Color::Black,
-                    Color::Black => Color::White,
-                });
-                model.board.side_to_move = Color::White;
-                model.board.clocks_active = Color::White;
-                model.board.opponent_is_bot = true;
-                model.board.opponent_name = legend.1.to_string();
-                model.board.opponent_style = legend.2.to_string();
-                model.board.local_bot_active = true;
-                model.board.local_bot_legend = legend.0.to_string();
-                model.board.bot_thinking = bot_color == Color::White;
-                model.screen = Screen::Match;
-                return None;
+        LobbyMsg::CancelToBrowse => {
+            model.lobby.mode = LobbyMode::Browse;
+            model.lobby.selected = LobbyItem::QuickMatch;
+            model.lobby.queue_start = None;
+            model.lobby.error = None;
+            model.lobby.error_at = None;
+            None
+        }
+        LobbyMsg::LegendNext => {
+            if let LobbyMode::LegendSelect {
+                ref mut selected_idx,
+                ..
+            } = model.lobby.mode
+            {
+                let n = (*selected_idx + 1).rem_euclid(crate::model::LEGENDS.len());
+                *selected_idx = n;
             }
-            let tc = model.lobby.time_control().clone();
-            Some(Cmd::Send(ClientMsg::CreateBotMatch(
-                crate::protocol::CreateBotMatch {
-                    legend_id: legend.0.to_string(),
-                    time_control: tc.clone(),
-                    color_pref: model.lobby.legend_color.clone(),
-                    rated: Some(model.lobby.rated),
-                },
-            )))
+            None
+        }
+        LobbyMsg::LegendPrev => {
+            if let LobbyMode::LegendSelect {
+                ref mut selected_idx,
+                ..
+            } = model.lobby.mode
+            {
+                let n = selected_idx
+                    .saturating_sub(1)
+                    .rem_euclid(crate::model::LEGENDS.len());
+                *selected_idx = n;
+            }
+            None
+        }
+        LobbyMsg::TogglePlayColor => {
+            if let LobbyMode::LegendSelect {
+                ref mut play_as, ..
+            } = model.lobby.mode
+            {
+                *play_as = match play_as {
+                    PlayColor::White => PlayColor::Random,
+                    PlayColor::Random => PlayColor::Black,
+                    PlayColor::Black => PlayColor::White,
+                };
+            }
+            None
+        }
+        LobbyMsg::StartBotMatch => {
+            let (legend_idx, play_as) = match model.lobby.mode {
+                LobbyMode::LegendSelect {
+                    selected_idx,
+                    play_as,
+                } => (selected_idx, play_as),
+                _ => return None,
+            };
+            let legend = crate::model::LEGENDS[legend_idx % crate::model::LEGENDS.len()];
+            let bot_color = match play_as {
+                PlayColor::White => Color::Black,
+                PlayColor::Black => Color::White,
+                PlayColor::Random => Color::Black,
+            };
+            model.board.my_color = Some(match bot_color {
+                Color::White => Color::Black,
+                Color::Black => Color::White,
+            });
+            model.board.side_to_move = Color::White;
+            model.board.clocks_active = Color::White;
+            model.board.opponent_is_bot = true;
+            model.board.opponent_name = legend.1.to_string();
+            model.board.opponent_style = legend.2.to_string();
+            model.board.local_bot_active = true;
+            model.board.local_bot_legend = legend.0.to_string();
+            model.board.bot_thinking = bot_color == Color::White;
+            model.screen = Screen::Match;
+            return None;
+        }
+        LobbyMsg::EnterFriendRoomJoin => {
+            model.lobby.mode = LobbyMode::FriendRoomJoin {
+                input: String::new(),
+                error: None,
+            };
+            None
         }
         LobbyMsg::SetUser(user) => {
             model.user = Some(user.clone());
@@ -1559,10 +1569,14 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
     use crate::protocol::ServerEvent::*;
     match event {
         MatchFound(mf) => {
-            model.lobby.queued = false;
+            model.lobby.mode = LobbyMode::Browse;
             model.lobby.queue_start = None;
             model.user = Some(mf.you.clone());
             model.lobby.rating = mf.you.rating;
+            model.conn = ConnStatus::Online {
+                username: mf.you.username.clone(),
+                rating: mf.you.rating,
+            };
             model.screen = Screen::Match;
             model.board.my_color = Some(match mf.color.as_str() {
                 "white" => Color::White,
@@ -1610,6 +1624,7 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             // Captured pieces
             b.captured_white.clear();
             b.captured_black.clear();
+            b.capture_badge = None;
             for (color, pieces) in &sync.captured {
                 let kind = if color == "white" {
                     Color::White
@@ -1671,23 +1686,25 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             None
         }
         FriendRoomCreated(frc) => {
-            model.lobby.friend_room = Some(FriendRoom {
-                code: frc.code,
-                share_text: frc.share_text,
-                expires_at: frc.expires_at,
-            });
+            model.lobby.mode = LobbyMode::FriendRoomHost { code: frc.code };
             None
         }
         FriendRoomJoined(_) => None,
         MoveApplied(_) => None,
         OpponentDisconnected(_) => {
-            model.lobby.disconnected = true;
-            model.lobby.retry_countdown_ms = Some(30_000);
+            model.conn = ConnStatus::Reconnecting {
+                attempt: 1,
+                retry_in_s: 30,
+            };
             None
         }
         OpponentReconnected(_) => {
-            model.lobby.disconnected = false;
-            model.lobby.retry_countdown_ms = None;
+            if let Some(u) = &model.user {
+                model.conn = ConnStatus::Online {
+                    username: u.username.clone(),
+                    rating: u.rating,
+                };
+            }
             None
         }
         DrawOffer(_) => None,
@@ -1703,7 +1720,10 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             model.lobby.wins = auth_ok.user.wins;
             model.lobby.losses = auth_ok.user.losses;
             model.lobby.draws = auth_ok.user.draws;
-            model.lobby.disconnected = false;
+            model.conn = ConnStatus::Online {
+                username: auth_ok.user.username.clone(),
+                rating: auth_ok.user.rating,
+            };
             None
         }
         Unknown { kind, .. } => {
@@ -1763,7 +1783,7 @@ mod tests {
         assert!(!model.connected());
         let _cmd = update(&mut model, Msg::Connect);
         assert_eq!(model.screen, Screen::Lobby);
-        matches!(model.conn, ConnState::Connecting);
+        assert!(matches!(model.conn, ConnStatus::Connecting));
     }
 
     #[test]
@@ -1797,7 +1817,7 @@ mod tests {
         let mut model = base_model();
         let _ = update(&mut model, Msg::Connect);
         let _ = update(&mut model, Msg::Disconnected);
-        assert!(model.lobby.disconnected);
+        assert!(matches!(model.conn, ConnStatus::Disconnected));
         assert!(!model.connected());
     }
 
@@ -1806,10 +1826,14 @@ mod tests {
         let mut model = base_model();
         let _ = update(&mut model, Msg::Connect);
         let cmd = update(&mut model, Msg::Lobby(LobbyMsg::QueueJoin));
-        assert!(model.lobby.queued);
+        assert!(
+            matches!(model.lobby.mode, LobbyMode::SearchingQuickMatch { .. }),
+            "expected SearchingQuickMatch, got {:?}",
+            model.lobby.mode
+        );
         assert!(cmd.is_some());
         let cmd = update(&mut model, Msg::Lobby(LobbyMsg::QueueLeave));
-        assert!(!model.lobby.queued);
+        assert!(matches!(model.lobby.mode, LobbyMode::Browse));
         assert!(cmd.is_some());
     }
 
@@ -1905,7 +1929,7 @@ mod tests {
         // Override username to simulate --username alice.
         model.config.username = "alice".into();
         model.screen = Screen::Lobby;
-        model.conn = crate::model::ConnState::Connecting;
+        model.conn = ConnStatus::Connecting;
 
         let cmd = update(&mut model, Msg::Connected { user: None });
 
@@ -1921,7 +1945,10 @@ mod tests {
     fn lobby_cycles_through_all_four_items() {
         let mut model = base_model();
         model.screen = Screen::Lobby;
-        model.conn = crate::model::ConnState::Connected;
+        model.conn = crate::model::ConnStatus::Online {
+            username: "alice".into(),
+            rating: 1200,
+        };
         assert_eq!(model.lobby.selected, crate::model::LobbyItem::QuickMatch);
 
         let _ = update(&mut model, Msg::Lobby(crate::message::LobbyMsg::SelectNext));
@@ -1947,7 +1974,10 @@ mod tests {
 
         let mut model = base_model();
         model.screen = Screen::Lobby;
-        model.conn = crate::model::ConnState::Connected;
+        model.conn = crate::model::ConnStatus::Online {
+            username: "alice".into(),
+            rating: 1200,
+        };
         model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
 
         let event = crossterm::event::Event::Key(crossterm::event::KeyEvent {
@@ -1957,8 +1987,10 @@ mod tests {
             state: crossterm::event::KeyEventState::NONE,
         });
         let _ = update(&mut model, Msg::Input(event));
-        assert!(model.lobby.join_input);
-        assert_eq!(model.mode, Mode::Insert);
+        assert!(matches!(
+            model.lobby.mode,
+            LobbyMode::FriendRoomJoin { ref input, .. } if input.is_empty()
+        ));
     }
 
     #[test]
@@ -1967,7 +1999,10 @@ mod tests {
 
         let mut model = base_model();
         model.screen = Screen::Lobby;
-        model.conn = crate::model::ConnState::Connected;
+        model.conn = crate::model::ConnStatus::Online {
+            username: "alice".into(),
+            rating: 1200,
+        };
         model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
 
         // Open join-code input mode.
@@ -1978,7 +2013,10 @@ mod tests {
             state: crossterm::event::KeyEventState::NONE,
         });
         let _ = update(&mut model, Msg::Input(open));
-        assert!(model.lobby.join_input);
+        assert!(matches!(
+            model.lobby.mode,
+            LobbyMode::FriendRoomJoin { ref input, .. } if input.is_empty()
+        ));
 
         // Type "328g7m" — should be uppercased and capped at 6 chars.
         for c in "328g7m".chars() {
@@ -1990,7 +2028,10 @@ mod tests {
             });
             let _ = update(&mut model, Msg::Input(ev));
         }
-        assert_eq!(model.lobby.join_code, "328G7M");
+        assert!(matches!(
+            model.lobby.mode,
+            LobbyMode::FriendRoomJoin { ref input, .. } if input == "328G7M"
+        ));
 
         // Enter submits the join command.
         let submit = crossterm::event::Event::Key(crossterm::event::KeyEvent {
@@ -2012,7 +2053,10 @@ mod tests {
     fn auth_ok_updates_model_user() {
         let mut model = base_model();
         model.screen = Screen::Lobby;
-        model.conn = crate::model::ConnState::Connected;
+        model.conn = crate::model::ConnStatus::Online {
+            username: "alice".into(),
+            rating: 1200,
+        };
         assert!(model.user.is_none());
         assert_eq!(model.lobby.rating, 0);
 

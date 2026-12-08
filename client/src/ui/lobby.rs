@@ -1,200 +1,901 @@
-//! Lobby screen widget: centered card layout, minimal header, 4-item menu.
-//! Render-only: never mutates `Model`.
+//! Lobby dashboard: centered master–detail layout with mutually exclusive
+//! `LobbyMode` states. Render-only: never mutates `Model`.
 
-use crate::model::{LobbyItem, Model};
-use crate::ui::theme::{Role, Theme, LEGEND_COLORS};
-use crate::ui::widgets::GlyphSet;
+use crate::model::{ConnStatus, LobbyItem, LobbyMode, Model, PlayColor};
+use crate::ui::components::{card_block, meter_bar};
+use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::Color;
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
-/// Render the lobby screen as a centered card.
-pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: u64) {
-    let lobby = &model.lobby;
-    let menu_height = if lobby.legend_picker_open {
-        crate::model::LEGENDS.len() as u16
-    } else {
-        4
+/// The six legend champions with ELO and one-word style tag.
+#[allow(clippy::type_complexity)]
+const LEGEND_ENTRIES: &[(&str, &str, i32, &str, &str, u8, u8, u8, u8)] = &[
+    (
+        "carlsen",
+        "Magnus Carlsen",
+        2850,
+        "The Universal Grinder",
+        "Tactics",
+        9,
+        8,
+        9,
+        7,
+    ),
+    (
+        "tal",
+        "Mikhail Tal",
+        2790,
+        "The Magician from Riga",
+        "Tactics",
+        10,
+        5,
+        10,
+        4,
+    ),
+    (
+        "karpov",
+        "Anatoly Karpov",
+        2780,
+        "The Boa Constrictor",
+        "Positional",
+        6,
+        10,
+        6,
+        9,
+    ),
+    (
+        "fischer",
+        "Bobby Fischer",
+        2785,
+        "Classical Precision",
+        "Positional",
+        8,
+        9,
+        7,
+        8,
+    ),
+    (
+        "anand",
+        "Viswanathan Anand",
+        2770,
+        "The Lightning Kid",
+        "Tactics",
+        9,
+        7,
+        8,
+        7,
+    ),
+    (
+        "morphy",
+        "Paul Morphy",
+        2690,
+        "The Pride of New Orleans",
+        "Aggression",
+        8,
+        6,
+        9,
+        5,
+    ),
+];
+
+const LORE: &[(&str, &str)] = &[
+    (
+        "Magnus Carlsen",
+        "The world's highest-rated player. A universal grinder who squeezes wins from drawn positions.",
+    ),
+    (
+        "Mikhail Tal",
+        "The Magician from Riga. Sacrificial wizard who creates chaos on the board.",
+    ),
+    (
+        "Anatoly Karpov",
+        "The Boa Constrictor. Positional master who slowly suffocates the opponent.",
+    ),
+    (
+        "Bobby Fischer",
+        "Classical precision. Deep preparation and relentless endgame technique.",
+    ),
+    (
+        "Viswanathan Anand",
+        "The Lightning Kid. Extremely fast, sharp calculation and opening preparation.",
+    ),
+    (
+        "Paul Morphy",
+        "The Pride of New Orleans. 19th-century attacking genius with open-game flair.",
+    ),
+];
+
+/// Render the lobby screen.
+pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, tick: u64) {
+    // Centered dashboard container: max 104x32, flex-centered.
+    let dashboard_w = u16::min(104, area.width.saturating_sub(2));
+    let dashboard_h = u16::min(32, area.height.saturating_sub(2));
+    let dashboard = Rect {
+        x: area.left() + (area.width.saturating_sub(dashboard_w)) / 2,
+        y: area.top() + (area.height.saturating_sub(dashboard_h)) / 2,
+        width: dashboard_w,
+        height: dashboard_h,
     };
 
-    // Card dimensions: centered, ~52 chars wide.
-    let card_w = u16::min(52, area.width.saturating_sub(4));
-    let card_x = area.left() + (area.width.saturating_sub(card_w)) / 2;
-    let card_y = area.top() + 1;
-    let card_h = area.height.saturating_sub(2);
+    // Clear the full canvas so no dead void bleeds through.
+    Block::default()
+        .style(theme.style(Role::Bg))
+        .render(area, buf);
 
-    let card_rect = Rect {
-        x: card_x,
-        y: card_y,
-        width: card_w,
-        height: card_h,
-    };
-    let card_inner = Block::default()
-        .borders(Borders::ALL)
-        .border_style(theme.style(Role::Border))
-        .title(Span::styled(" termchess ", theme.style(Role::Accent)))
-        .title_style(theme.style(Role::Accent));
-    let inner = card_inner.inner(card_rect);
-    card_inner.render(card_rect, buf);
+    let card = card_block(Some(" TERMCHESS "), true, theme);
+    let inner = card.inner(dashboard);
+    card.render(dashboard, buf);
 
-    // Vertical chunks inside card: header, menu, footer.
+    // Vertical: header (5), body (min), footer hints handled by status.rs.
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(menu_height),
-            Constraint::Length(1),
-        ])
+        .constraints([Constraint::Length(5), Constraint::Min(0)])
         .split(inner);
 
-    // Header: username · rating · status
+    render_header(buf, chunks[0], model, theme);
+    render_body(buf, chunks[1], model, theme, tick);
+
+    // Quit confirm overlay.
+    if model.lobby.show_quit_confirm {
+        render_confirm(buf, dashboard, theme);
+    }
+    if model.lobby.show_help || model.show_help {
+        super::help::HelpOverlay::render(buf, area, theme);
+    }
+}
+
+/// Top header bar: wordmark + profile/status pill.
+fn render_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    let chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(area);
+
+    // Left: TERMCHESS wordmark.
+    let wordmark = vec![
+        Line::from(Span::styled(
+            "TERMCHESS",
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            "terminal chess client",
+            theme.style(Role::Muted),
+        )),
+        Line::from(""),
+    ];
+    Paragraph::new(wordmark).render(chunks[0], buf);
+
+    // Right: profile & status pill.
     let username = model
         .user
         .as_ref()
         .map(|u| u.username.as_str())
         .unwrap_or("guest");
-    let status = if model.config.offline {
-        " ● offline".to_string()
-    } else {
-        " ● online".to_string()
-    };
-    let header = Line::from(vec![
-        Span::styled(
-            format!(" {} · {} ", username, lobby.rating),
-            theme.style(Role::Fg),
+    let rating = model.lobby.rating;
+    let pill_lines = vec![
+        Line::from(vec![
+            Span::styled(username, theme.style(Role::Fg).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  · ELO {rating}"), theme.style(Role::Secondary)),
+        ]),
+        conn_status_line(model, theme),
+    ];
+    let pill = Paragraph::new(pill_lines)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(theme.style(Role::Border)),
+        )
+        .alignment(Alignment::Right);
+    pill.render(chunks[1], buf);
+}
+
+/// Single honest connection badge.
+fn conn_status_line(model: &Model, theme: &UiPalette) -> Line<'static> {
+    let (text, style) = match &model.conn {
+        ConnStatus::Online { username, rating } => (
+            format!("● Online  {username} · ELO {rating}"),
+            theme.style(Role::Success),
         ),
-        Span::styled(&status, theme.style(Role::Success)),
-    ]);
-    Paragraph::new(header).render(chunks[0], buf);
-
-    // Error banner inside card (rendered above menu when present).
-    if let Some(err) = &lobby.error {
-        let err_rect = Rect {
-            x: chunks[1].left(),
-            y: chunks[1].top(),
-            width: chunks[1].width,
-            height: 1,
-        };
-        let err_line = Line::from(Span::styled(
-            format!(" error: {err} "),
-            theme.style(Role::Error),
-        ));
-        let _clear = Clear;
-        err_line.render(err_rect, buf);
-    }
-
-    // Menu rows.
-    let menu_area = if lobby.error.is_some() {
-        Rect {
-            x: chunks[1].left(),
-            y: chunks[1].top() + 1,
-            width: chunks[1].width,
-            height: chunks[1].height.saturating_sub(1),
-        }
-    } else {
-        chunks[1]
+        ConnStatus::Reconnecting {
+            attempt: _,
+            retry_in_s,
+        } => (
+            format!("◌ Reconnecting ({retry_in_s}s)"),
+            theme.style(Role::Warn),
+        ),
+        ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Error)),
+        ConnStatus::Connecting => ("  connecting...  ".to_string(), theme.style(Role::Warn)),
+        ConnStatus::Disconnected => ("  ○ disconnected  ".to_string(), theme.style(Role::Muted)),
     };
-    if lobby.legend_picker_open {
-        let mut lines: Vec<Line> = Vec::with_capacity(crate::model::LEGENDS.len());
-        for (i, (_id, name, tag)) in crate::model::LEGENDS.iter().enumerate() {
-            let selected = lobby.legend_idx == i;
-            let prefix = if selected { "▸ " } else { "  " };
-            let color = Color::Rgb(
-                LEGEND_COLORS[i % 6].0,
-                LEGEND_COLORS[i % 6].1,
-                LEGEND_COLORS[i % 6].2,
-            );
-            let body = format!("{} {}  {}", prefix, name, tag);
-            let style = if selected {
-                theme
-                    .style(Role::Highlight)
-                    .bg(Color::Rgb(0x2A, 0x2A, 0x33))
-            } else {
-                theme.style(Role::Fg).fg(color)
-            };
-            lines.push(Line::from(Span::styled(body, style)));
-        }
-        Paragraph::new(lines).render(menu_area, buf);
-    } else {
-        let tc = lobby.time_control();
-        let mins = tc.initial_ms / 60_000;
-        let inc = tc.increment_ms / 1000;
-        let mut lines: Vec<Line> = Vec::with_capacity(4);
-        for item in LobbyItem::ALL {
-            let selected = lobby.selected == item;
-            let prefix = if selected { "▸ " } else { "  " };
-            let body = match item {
-                LobbyItem::QuickMatch => {
-                    let mut s = format!("{} {} {mins}m+{inc}s  rated", prefix, item.label());
-                    if !lobby.rated {
-                        s.push_str(" · unrated");
-                    }
-                    if lobby.queued {
-                        s.push_str(&format!(
-                            "  Searching... {}",
-                            GlyphSet::Unicode.spinner(tick)
-                        ));
-                    } else {
-                        s.push_str("  idle");
-                    }
-                    s
-                }
-                LobbyItem::PlayVsLegend => {
-                    format!("{} {}", prefix, item.label())
-                }
-                LobbyItem::CreateFriendRoom => {
-                    if let Some(room) = &lobby.friend_room {
-                        format!("{} {}  (room: {})", prefix, item.label(), room.code)
-                    } else {
-                        format!("{} {}", prefix, item.label())
-                    }
-                }
-                LobbyItem::JoinFriendRoom => {
-                    if lobby.join_input {
-                        format!("{} {} >{}", prefix, item.label(), lobby.join_code)
-                    } else {
-                        format!("{} {}", prefix, item.label())
-                    }
-                }
-            };
-            let style = if selected {
-                theme
-                    .style(Role::Highlight)
-                    .bg(Color::Rgb(0x2A, 0x2A, 0x33))
-            } else {
-                theme.style(Role::Fg)
-            };
-            lines.push(Line::from(Span::styled(body, style)));
-        }
-        Paragraph::new(lines).render(menu_area, buf);
-    }
+    Line::from(Span::styled(text, style))
+}
 
-    // Footer hint.
-    let hint = if lobby.join_input {
-        " Enter join · Esc cancel"
-    } else if lobby.disconnected {
-        " disconnected · retrying · Play vs Legend → offline bot · Esc"
+/// Main body: left menu + right inspector.
+fn render_body(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, tick: u64) {
+    let wide = area.width >= 96;
+    let (menu_w, inspector_w) = if wide {
+        (Constraint::Percentage(44), Constraint::Percentage(56))
     } else {
-        " j/k or ↑↓ move · Enter select · ? help · q quit"
+        (Constraint::Percentage(100), Constraint::Percentage(0))
     };
-    let hint_line = Line::from(Span::styled(hint, theme.style(Role::Muted)));
-    Paragraph::new(hint_line).render(chunks[2], buf);
+    let chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([menu_w, inspector_w])
+        .split(area);
 
-    // Clear error on next user action is handled in update.rs via ClearError.
-    // Quit confirm overlay.
-    if model.screen == crate::model::Screen::Lobby && lobby.show_quit_confirm {
-        render_confirm(buf, area, theme, "quit?", "y = yes  n = no");
-    }
-
-    // Help overlay.
-    if lobby.show_help || model.show_help {
-        super::help::HelpOverlay::render(buf, area, theme);
+    render_menu(buf, chunks[0], model, theme, tick);
+    if wide {
+        render_inspector(buf, chunks[1], model, theme, tick);
+    } else {
+        // Narrow: stack inspector below menu.
+        let narrow = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(12), Constraint::Min(0)])
+            .split(chunks[0]);
+        render_menu(buf, narrow[0], model, theme, tick);
+        render_inspector(buf, narrow[1], model, theme, tick);
     }
 }
 
-fn render_confirm(buf: &mut Buffer, area: Rect, theme: &Theme, title: &str, hint: &str) {
+/// Left menu panel — 4 items.
+fn render_menu(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, tick: u64) {
+    let focused = matches!(model.lobby.mode, LobbyMode::Browse);
+    let block = card_block(Some(" play "), focused, theme);
+    let inner = block.inner(area);
+    block.render(area, buf);
+
+    let online_only = matches!(
+        model.conn,
+        ConnStatus::Disconnected | ConnStatus::Reconnecting { .. } | ConnStatus::Offline
+    );
+
+    let mut lines: Vec<Line> = Vec::with_capacity(8);
+
+    for item in LobbyItem::ALL {
+        let selected = model.lobby.selected == item;
+        let disabled = online_only
+            && matches!(
+                item,
+                LobbyItem::QuickMatch | LobbyItem::CreateFriendRoom | LobbyItem::JoinFriendRoom
+            );
+
+        let prefix = if selected { "▸ " } else { "  " };
+        let (title, subtitle, tag) = match item {
+            LobbyItem::QuickMatch => {
+                let tc = model.lobby.time_control();
+                let mins = tc.initial_ms / 60_000;
+                let inc = tc.increment_ms / 1000;
+                let rated = if model.lobby.rated { "Rated" } else { "Casual" };
+                let state = match model.lobby.mode {
+                    LobbyMode::SearchingQuickMatch { elapsed_s } => {
+                        let spinner = super::widgets::GlyphSet::Unicode.spinner(tick);
+                        format!(" {spinner} Searching… {elapsed_s}s")
+                    }
+                    _ => " idle".to_string(),
+                };
+                (
+                    format!("{prefix}Quick Match"),
+                    format!("  {mins}m+{inc}s · {rated} · Online matchmaking{state}"),
+                    if disabled { " [requires server]" } else { "" },
+                )
+            }
+            LobbyItem::PlayVsLegend => (
+                format!("{prefix}Play vs Legend"),
+                "  6 historical grandmaster styles · Offline ready".to_string(),
+                "",
+            ),
+            LobbyItem::CreateFriendRoom => (
+                format!("{prefix}Create Friend Room"),
+                "  Generate a 6-char private invite code".to_string(),
+                if disabled { " [requires server]" } else { "" },
+            ),
+            LobbyItem::JoinFriendRoom => (
+                format!("{prefix}Join Friend Room"),
+                "  Enter a friend's room code".to_string(),
+                if disabled { " [requires server]" } else { "" },
+            ),
+        };
+
+        let row_style = if selected {
+            theme.style(Role::Fg).bg(theme.bg_highlight)
+        } else if disabled {
+            theme.style(Role::Muted)
+        } else {
+            theme.style(Role::Fg)
+        };
+
+        let mut title_spans: Vec<Span> = vec![Span::styled(title, row_style)];
+        if !tag.is_empty() {
+            title_spans.push(Span::styled(tag, theme.style(Role::Muted)));
+        }
+        lines.push(Line::from(title_spans));
+
+        // Subtitle row.
+        if !subtitle.is_empty() {
+            let sub_line = Line::from(Span::styled(subtitle, theme.style(Role::Secondary)));
+            lines.push(sub_line);
+        }
+
+        // Breathing row.
+        lines.push(Line::from(""));
+    }
+
+    let paragraph = Paragraph::new(lines);
+    paragraph.render(inner, buf);
+}
+
+/// Right inspector panel — dynamic contextual content.
+fn render_inspector(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, tick: u64) {
+    let block = card_block(Some(" inspector "), true, theme);
+    let inner = block.inner(area);
+    block.render(area, buf);
+
+    match &model.lobby.mode {
+        LobbyMode::Browse => {
+            render_inspector_for_item(buf, inner, model.lobby.selected, model, theme, tick);
+        }
+        LobbyMode::SearchingQuickMatch { .. } => {
+            render_inspector_for_item(buf, inner, LobbyItem::QuickMatch, model, theme, tick);
+        }
+        LobbyMode::LegendSelect { .. } => {
+            // Handled by full-screen legend selector? No—legend select replaces body.
+            render_legend_dossier(buf, inner, model, theme);
+        }
+        LobbyMode::FriendRoomHost { code } => {
+            render_friend_host(buf, inner, code, theme);
+        }
+        LobbyMode::FriendRoomJoin { input, error } => {
+            render_friend_join(buf, inner, input, error.as_deref(), theme);
+        }
+    }
+}
+
+/// Inspector content for a highlighted menu item.
+fn render_inspector_for_item(
+    buf: &mut Buffer,
+    area: Rect,
+    item: LobbyItem,
+    model: &Model,
+    theme: &UiPalette,
+    tick: u64,
+) {
+    match item {
+        LobbyItem::QuickMatch => {
+            render_time_controls(buf, area, model, theme);
+            if matches!(model.lobby.mode, LobbyMode::SearchingQuickMatch { .. }) {
+                render_searching(buf, area, model, theme, tick);
+            }
+        }
+        LobbyItem::PlayVsLegend => {
+            render_legend_preview(buf, area, theme);
+        }
+        LobbyItem::CreateFriendRoom => {
+            render_create_hint(buf, area, theme);
+        }
+        LobbyItem::JoinFriendRoom => {
+            render_join_hint(buf, area, theme);
+        }
+    }
+}
+
+/// Quick Match: time control selector + rated toggle.
+fn render_time_controls(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    let tcs = ["1+0", "3+0", "5+0", "10+0"];
+    let idx = model.lobby.time_control_idx;
+    let mut items: Vec<(&str, &str)> = Vec::new();
+    for (i, tc) in tcs.iter().enumerate() {
+        let label = if i == idx { "selected" } else { "" };
+        items.push((tc, label));
+    }
+    // Build a single line of pills.
+    let mut spans: Vec<Span> = vec![Span::styled("Time control  ", theme.style(Role::Secondary))];
+    for (i, tc) in tcs.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("  ", theme.style(Role::Muted)));
+        }
+        let active = i == idx;
+        spans.push(Span::styled(
+            format!("[ {tc} ]"),
+            if active {
+                theme.style(Role::Accent).add_modifier(Modifier::BOLD)
+            } else {
+                theme.style(Role::Secondary)
+            },
+        ));
+    }
+    let line = Line::from(spans);
+    let rect = Rect {
+        x: area.left(),
+        y: area.top(),
+        width: area.width.min(line.width() as u16),
+        height: 1,
+    };
+    line.render(rect, buf);
+
+    // Rated / Casual toggle.
+    let rated = model.lobby.rated;
+    let toggle = Line::from(vec![
+        Span::styled("Rated/Casual  ", theme.style(Role::Secondary)),
+        Span::styled(
+            if rated { "[ Rated ]" } else { "[ Casual ]" },
+            if rated {
+                theme.style(Role::Success).add_modifier(Modifier::BOLD)
+            } else {
+                theme.style(Role::Secondary)
+            },
+        ),
+        Span::styled("  (r)", theme.style(Role::Muted)),
+    ]);
+    let rect = Rect {
+        x: area.left(),
+        y: area.top() + 1,
+        width: area.width.min(toggle.width() as u16),
+        height: 1,
+    };
+    toggle.render(rect, buf);
+}
+
+/// Searching state: spinner + timer + cancel hint.
+fn render_searching(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, tick: u64) {
+    let elapsed = match model.lobby.mode {
+        LobbyMode::SearchingQuickMatch { elapsed_s } => elapsed_s,
+        _ => 0,
+    };
+    let spinner = super::widgets::GlyphSet::Unicode.spinner(tick);
+    let line = Line::from(vec![
+        Span::styled(
+            format!("{spinner} Searching for opponent…  {elapsed:02}s"),
+            theme.style(Role::Warn),
+        ),
+        Span::styled("  [Esc] Cancel Search", theme.style(Role::Muted)),
+    ]);
+    let rect = Rect {
+        x: area.left(),
+        y: area.top() + 3,
+        width: area.width.min(line.width() as u16),
+        height: 1,
+    };
+    line.render(rect, buf);
+}
+
+/// Legend preview table.
+fn render_legend_preview(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
+    let mut y = area.top();
+    let title = Line::from(Span::styled(
+        "Grandmaster styles",
+        theme.style(Role::Secondary),
+    ));
+    let title_rect = Rect {
+        x: area.left(),
+        y,
+        width: area.width,
+        height: 1,
+    };
+    title.render(title_rect, buf);
+    y += 1;
+
+    for (_, name, elo, tag, _, _, _, _, _) in LEGEND_ENTRIES {
+        let line = Line::from(vec![
+            Span::styled(format!("  {name}"), theme.style(Role::Fg)),
+            Span::styled(format!("  {elo}"), theme.style(Role::Muted)),
+            Span::styled(format!("  {tag}"), theme.style(Role::Secondary)),
+        ]);
+        let rect = Rect {
+            x: area.left(),
+            y,
+            width: area.width,
+            height: 1,
+        };
+        line.render(rect, buf);
+        y += 1;
+    }
+
+    let cta = Line::from(Span::styled(
+        "  Press Enter to choose opponent →",
+        theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+    ));
+    let rect = Rect {
+        x: area.left(),
+        y,
+        width: area.width,
+        height: 1,
+    };
+    cta.render(rect, buf);
+}
+
+/// Create friend room hint.
+fn render_create_hint(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
+    let lines = [
+        Line::from(Span::styled(
+            "Create a private 6-char invite code for a friend.",
+            theme.style(Role::Secondary),
+        )),
+        Line::from(Span::styled(
+            "  Press Enter to open room   [Esc] Back",
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+        )),
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        let rect = Rect {
+            x: area.left(),
+            y: area.top() + i as u16,
+            width: area.width,
+            height: 1,
+        };
+        line.render(rect, buf);
+    }
+}
+
+/// Join friend room hint.
+fn render_join_hint(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
+    let lines = [
+        Line::from(Span::styled(
+            "Enter your friend's 6-char room code.",
+            theme.style(Role::Secondary),
+        )),
+        Line::from(Span::styled(
+            "  Press Enter to type code   [Esc] Back",
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+        )),
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        let rect = Rect {
+            x: area.left(),
+            y: area.top() + i as u16,
+            width: area.width,
+            height: 1,
+        };
+        line.render(rect, buf);
+    }
+}
+
+/// Full-screen legend selector dossier (replaces body when LegendSelect).
+fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    let (idx, _) = match model.lobby.mode {
+        LobbyMode::LegendSelect { selected_idx, .. } => (selected_idx, PlayColor::White),
+        _ => (0, PlayColor::White),
+    };
+    let (_id, name, elo, tag, _, tactics, positional, aggression, endgame) =
+        LEGEND_ENTRIES[idx % LEGEND_ENTRIES.len()];
+
+    let (_lore_name, lore) = LORE[idx % LORE.len()];
+
+    let mut y = area.top();
+    // Breadcrumb.
+    let breadcrumb = Line::from(vec![
+        Span::styled("Lobby › Play vs Legend", theme.style(Role::Secondary)),
+        Span::styled("   [Esc] Back", theme.style(Role::Muted)),
+    ]);
+    let rect = Rect {
+        x: area.left(),
+        y,
+        width: area.width,
+        height: 1,
+    };
+    breadcrumb.render(rect, buf);
+    y += 1;
+
+    let inner_w = area.width.saturating_sub(2);
+    let half = inner_w as usize / 2;
+
+    // Left: legend list.
+    for (i, (_id, n, e, _t, _, _, _, _, _)) in LEGEND_ENTRIES.iter().enumerate() {
+        let selected = i == idx;
+        let prefix = if selected { "▸ " } else { "  " };
+        let name_col = format!("{prefix}{n}");
+        let elo_col = format!("{e}");
+        let pad = half.saturating_sub(name_col.len() + elo_col.len() + 2);
+        let line = if selected {
+            Line::from(vec![
+                Span::styled(
+                    name_col,
+                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" ".repeat(pad), theme.style(Role::Muted)),
+                Span::styled(elo_col, theme.style(Role::Muted)),
+            ])
+        } else {
+            Line::from(vec![
+                Span::styled(name_col, theme.style(Role::Fg)),
+                Span::styled(" ".repeat(pad), theme.style(Role::Muted)),
+                Span::styled(elo_col, theme.style(Role::Muted)),
+            ])
+        };
+        let rect = Rect {
+            x: area.left(),
+            y,
+            width: area.width,
+            height: 1,
+        };
+        line.render(rect, buf);
+        y += 1;
+    }
+
+    // Right: dossier.
+    let name_line = Line::from(Span::styled(
+        name,
+        theme.style(Role::Fg).add_modifier(Modifier::BOLD),
+    ));
+    let rect = Rect {
+        x: area.left() + half as u16 + 2,
+        y: area.top(),
+        width: area.width.saturating_sub(half as u16 + 2),
+        height: 1,
+    };
+    name_line.render(rect, buf);
+
+    let tag_line = Line::from(Span::styled(tag, theme.style(Role::Secondary)));
+    let rect = Rect {
+        x: area.left() + half as u16 + 2,
+        y: area.top() + 1,
+        width: area.width.saturating_sub(half as u16 + 2),
+        height: 1,
+    };
+    tag_line.render(rect, buf);
+
+    let elo_line = Line::from(Span::styled(
+        format!("ELO {elo}"),
+        theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+    ));
+    let rect = Rect {
+        x: area.left() + half as u16 + 2,
+        y: area.top() + 2,
+        width: area.width.saturating_sub(half as u16 + 2),
+        height: 1,
+    };
+    elo_line.render(rect, buf);
+
+    let lore_y = area.top() + 4;
+    for (i, ln) in wrap_text(lore, (area.width.saturating_sub(half as u16 + 2)) as usize)
+        .iter()
+        .enumerate()
+        .take(2)
+    {
+        let rect = Rect {
+            x: area.left() + half as u16 + 2,
+            y: lore_y + i as u16,
+            width: area.width.saturating_sub(half as u16 + 2),
+            height: 1,
+        };
+        Line::from(Span::styled(ln, theme.style(Role::Secondary))).render(rect, buf);
+    }
+
+    // Skill meters.
+    let meter_y = lore_y + 2;
+    let meters = [
+        ("Tactics", tactics),
+        ("Positional", positional),
+        ("Aggression", aggression),
+        ("Endgame", endgame),
+    ];
+    for (i, (label, val)) in meters.iter().enumerate() {
+        let bar = meter_bar(*val, 10, 10, theme);
+        let line = Line::from(vec![
+            Span::styled(format!("{label:<11}"), theme.style(Role::Fg)),
+            Span::styled(" ", theme.style(Role::Muted)),
+            bar,
+        ]);
+        let rect = Rect {
+            x: area.left() + half as u16 + 2,
+            y: meter_y + i as u16,
+            width: area.width.saturating_sub(half as u16 + 2),
+            height: 1,
+        };
+        line.render(rect, buf);
+    }
+
+    // Side selector + CTA.
+    let side_y = meter_y + meters.len() as u16 + 1;
+    let side = Line::from(vec![
+        Span::styled("Play as:  ", theme.style(Role::Secondary)),
+        Span::styled("[ White ]", theme.style(Role::Fg)),
+        Span::styled("  [ Random ]", theme.style(Role::Fg)),
+        Span::styled("  [ Black ]", theme.style(Role::Fg)),
+        Span::styled("  (←/→)", theme.style(Role::Muted)),
+    ]);
+    let rect = Rect {
+        x: area.left() + half as u16 + 2,
+        y: side_y,
+        width: area.width.saturating_sub(half as u16 + 2),
+        height: 1,
+    };
+    side.render(rect, buf);
+
+    let cta_y = side_y + 1;
+    let cta = Line::from(Span::styled(
+        "  [ Enter ] Start Match",
+        theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+    ));
+    let rect = Rect {
+        x: area.left() + half as u16 + 2,
+        y: cta_y,
+        width: area.width.saturating_sub(half as u16 + 2),
+        height: 1,
+    };
+    cta.render(rect, buf);
+}
+
+/// Friend room host: spaced room code box.
+fn render_friend_host(buf: &mut Buffer, area: Rect, code: &str, theme: &UiPalette) {
+    let spaced: String = code.chars().flat_map(|c| [' ', c, ' ']).collect();
+    let box_w = u16::min(30, spaced.len() as u16 + 4);
+    let box_x = area.left() + (area.width.saturating_sub(box_w)) / 2;
+    let box_y = area.top() + (area.height.saturating_sub(6)) / 2;
+
+    let inner = Block::default()
+        .borders(Borders::ALL)
+        .border_type(ratatui::widgets::BorderType::Rounded)
+        .border_style(theme.style(Role::BorderFocus))
+        .style(theme.style(Role::Surface));
+    let inner_rect = inner.inner(Rect {
+        x: box_x,
+        y: box_y,
+        width: box_w,
+        height: 6,
+    });
+    inner.render(
+        Rect {
+            x: box_x,
+            y: box_y,
+            width: box_w,
+            height: 6,
+        },
+        buf,
+    );
+
+    let code_line = Line::from(Span::styled(
+        spaced,
+        theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+    ));
+    let rect = Rect {
+        x: inner_rect.left(),
+        y: inner_rect.top() + 2,
+        width: inner_rect.width,
+        height: 1,
+    };
+    code_line.render(rect, buf);
+
+    let status = Line::from(Span::styled(
+        "◌ Waiting for opponent to join…",
+        theme.style(Role::Warn),
+    ));
+    let rect = Rect {
+        x: inner_rect.left(),
+        y: inner_rect.top() + 3,
+        width: inner_rect.width,
+        height: 1,
+    };
+    status.render(rect, buf);
+
+    let hint = Line::from(Span::styled("  [Esc] Close Room", theme.style(Role::Muted)));
+    let rect = Rect {
+        x: inner_rect.left(),
+        y: inner_rect.top() + 4,
+        width: inner_rect.width,
+        height: 1,
+    };
+    hint.render(rect, buf);
+}
+
+/// Friend room join: framed input with 6 char slots.
+fn render_friend_join(
+    buf: &mut Buffer,
+    area: Rect,
+    input: &str,
+    error: Option<&str>,
+    theme: &UiPalette,
+) {
+    let slots: Vec<String> = (0..6)
+        .map(|i| {
+            if i < input.len() {
+                input.chars().nth(i).unwrap().to_string()
+            } else {
+                " ".to_string()
+            }
+        })
+        .collect();
+
+    let frame_w = u16::min(34, area.width.saturating_sub(4));
+    let frame_x = area.left() + (area.width.saturating_sub(frame_w)) / 2;
+    let frame_y = area.top() + (area.height.saturating_sub(8)) / 2;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(ratatui::widgets::BorderType::Rounded)
+        .border_style(theme.style(Role::BorderFocus))
+        .style(theme.style(Role::Surface));
+    let inner = block.inner(Rect {
+        x: frame_x,
+        y: frame_y,
+        width: frame_w,
+        height: 8,
+    });
+    block.render(
+        Rect {
+            x: frame_x,
+            y: frame_y,
+            width: frame_w,
+            height: 8,
+        },
+        buf,
+    );
+
+    // Render the 6 slots centered.
+    let total_slot_w = slots.len() as u16 * 3;
+    let slot_x = inner.left() + (inner.width.saturating_sub(total_slot_w)) / 2;
+    for (i, s) in slots.iter().enumerate() {
+        let sx = slot_x + i as u16 * 3;
+        let cell = Line::from(Span::styled(
+            format!(" {s} "),
+            if i < input.len() {
+                theme.style(Role::Fg).add_modifier(Modifier::BOLD)
+            } else {
+                theme.style(Role::Muted)
+            },
+        ));
+        let rect = Rect {
+            x: sx,
+            y: inner.top() + 2,
+            width: 3,
+            height: 1,
+        };
+        cell.render(rect, buf);
+    }
+
+    let hint = Line::from(Span::styled(
+        "  [Enter] Join   [Esc] Cancel",
+        theme.style(Role::Muted),
+    ));
+    let rect = Rect {
+        x: inner.left(),
+        y: inner.top() + 4,
+        width: inner.width,
+        height: 1,
+    };
+    hint.render(rect, buf);
+
+    if let Some(err) = error {
+        let err_line = Line::from(Span::styled(format!(" {err} "), theme.style(Role::Error)));
+        let rect = Rect {
+            x: inner.left(),
+            y: inner.top() + 5,
+            width: inner.width,
+            height: 1,
+        };
+        err_line.render(rect, buf);
+    }
+}
+
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            if line.is_empty() {
+                line = word.to_string();
+            } else if line.len() + 1 + word.len() <= width {
+                line.push(' ');
+                line.push_str(word);
+            } else {
+                lines.push(line);
+                line = word.to_string();
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn render_confirm(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
     let w = u16::min(32, area.width.saturating_sub(2));
     let x = area.left() + (area.width.saturating_sub(w)) / 2;
     let y = area.top() + area.height / 3;
@@ -204,13 +905,26 @@ fn render_confirm(buf: &mut Buffer, area: Rect, theme: &Theme, title: &str, hint
         width: w,
         height: 6,
     };
-    let inner = crate::ui::widgets::frame(buf, rect, Some(title), theme.style(Role::Warn));
-    let text = vec![
+    let inner = crate::ui::widgets::frame(buf, rect, Some("quit?"), theme.style(Role::Warn));
+    let text = [
         Line::from(""),
-        Line::from(Span::styled(hint, theme.style(Role::Fg))),
+        Line::from(Span::styled("quit?", theme.style(Role::Fg))),
         Line::from(""),
+        Line::from(Span::styled("  y = yes   n = no", theme.style(Role::Muted))),
     ];
-    Paragraph::new(text).render(inner, buf);
+    let height = inner.height as usize;
+    for (i, line) in text.iter().enumerate() {
+        if i >= height {
+            break;
+        }
+        let rect = Rect {
+            x: inner.left(),
+            y: inner.top() + i as u16,
+            width: inner.width,
+            height: 1,
+        };
+        line.clone().render(rect, buf);
+    }
 }
 
 #[cfg(test)]
@@ -218,7 +932,6 @@ mod tests {
     use super::*;
     use crate::config::{ColorChoice, Config};
     use crate::model::{Model, Screen};
-    use crate::ui::theme::Theme;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
@@ -232,7 +945,7 @@ mod tests {
             piece_style: crate::config::PieceStyle::Block,
             version: "0.1.0".into(),
             manual_connect: false,
-            offline: false,
+            offline: true,
             engine: None,
         });
         model.screen = Screen::Lobby;
@@ -252,108 +965,181 @@ mod tests {
         model
     }
 
-    #[test]
-    fn lobby_menu_items_on_distinct_rows() {
-        let model = test_model();
-        let area = Rect::new(0, 0, 80, 24);
-        let mut buf = Buffer::empty(area);
-        let theme = Theme::mono();
-        render(&mut buf, area, &model, &theme, 0);
-
-        let line_at = |y: u16| -> String {
-            (0..area.width)
-                .map(|x| buf[(x, y)].symbol().to_string())
-                .collect()
+    fn render_buf(model: &Model, w: u16, h: u16) -> Buffer {
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
         };
-        let row_of =
-            |label: &str| -> Option<u16> { (0..area.height).find(|&y| line_at(y).contains(label)) };
+        let mut buf = Buffer::empty(rect);
+        let theme = UiPalette::mono();
+        render(&mut buf, rect, model, &theme, 0);
+        buf
+    }
 
-        let qm = row_of("Quick Match");
-        let legend = row_of("Play vs Legend");
-        let create = row_of("Create Friend Room");
-        let join = row_of("Join Friend Room");
+    fn buf_text(buf: &Buffer) -> String {
+        let area = buf.area();
+        (0..area.height)
+            .flat_map(|y| {
+                let bc = buf.clone();
+                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
+            })
+            .collect()
+    }
 
-        assert!(qm.is_some(), "Quick Match not found in buffer");
-        assert!(legend.is_some(), "Play vs Legend not found in buffer");
-        assert!(create.is_some(), "Create Friend Room not found in buffer");
-        assert!(join.is_some(), "Join Friend Room not found in buffer");
+    #[test]
+    fn lobby_no_contradictory_status_offline() {
+        let model = test_model();
+        let buf = render_buf(&model, 120, 40);
+        let text = buf_text(&buf);
+        assert!(
+            !text.contains("● online"),
+            "offline must not show ● online: {text}"
+        );
+        assert!(
+            text.contains("○ Offline Mode") || text.contains("Offline"),
+            "offline must show offline badge: {text}"
+        );
+    }
 
-        let rows = [qm.unwrap(), legend.unwrap(), create.unwrap(), join.unwrap()];
-        for w in rows.windows(2) {
+    #[test]
+    fn lobby_no_truncated_words() {
+        let model = test_model();
+        for (w, h) in [(120, 40), (80, 24), (100, 32)] {
+            let buf = render_buf(&model, w, h);
+            let text = buf_text(&buf);
             assert!(
-                w[0] < w[1],
-                "menu items overlap: row {} vs row {}",
-                w[0],
-                w[1]
+                !text.contains("offlin"),
+                "clipped offlin at {w}x{h}: {text}"
             );
         }
     }
 
     #[test]
-    fn lobby_buffer_has_no_garbled_overlap() {
+    fn lobby_menu_items_present() {
         let model = test_model();
-        let area = Rect::new(0, 0, 80, 24);
-        let mut buf = Buffer::empty(area);
-        let theme = Theme::mono();
-        render(&mut buf, area, &model, &theme, 0);
+        let buf = render_buf(&model, 120, 40);
+        let text = buf_text(&buf);
+        for label in [
+            "Quick Match",
+            "Play vs Legend",
+            "Create Friend Room",
+            "Join Friend Room",
+        ] {
+            assert!(text.contains(label), "missing {label}: {text}");
+        }
+    }
 
-        let buf_clone = buf.clone();
-        let full: String = (0..area.height)
-            .flat_map(|y| {
-                let bc = buf_clone.clone();
-                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
-            })
-            .collect();
+    #[test]
+    fn lobby_legend_dossier_shows_lore() {
+        let mut model = test_model();
+        model.lobby.mode = LobbyMode::LegendSelect {
+            selected_idx: 1,
+            play_as: PlayColor::White,
+        };
+        let buf = render_buf(&model, 120, 40);
+        let text = buf_text(&buf);
         assert!(
-            !full.contains("Legendomom"),
-            "buffer contains garbled overlap text: {full}"
+            text.contains("The Magician from Riga"),
+            "lore missing: {text}"
+        );
+        assert!(
+            text.contains("[ Enter ] Start Match"),
+            "CTA missing: {text}"
         );
     }
 
     #[test]
-    fn lobby_header_shows_authenticated_user() {
+    fn lobby_compact_80x24_renders() {
         let model = test_model();
-        let area = Rect::new(0, 0, 80, 24);
-        let mut buf = Buffer::empty(area);
-        let theme = Theme::mono();
-        render(&mut buf, area, &model, &theme, 0);
+        let buf = render_buf(&model, 80, 24);
+        let text = buf_text(&buf);
+        assert!(text.contains("Quick Match"), "compact missing menu: {text}");
+    }
 
-        let buf_clone = buf.clone();
-        let full: String = (0..area.height)
-            .flat_map(|y| {
-                let bc = buf_clone.clone();
-                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
-            })
-            .collect();
+    #[test]
+    fn lobby_mutually_exclusive_modes_clear_state() {
+        use crate::message::{LobbyMsg, Msg};
+        use crate::update::update;
+
+        let mut model = test_model();
+        // Browse → searching quick match.
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::QueueJoin));
         assert!(
-            full.contains("alice"),
-            "header should show username 'alice', got: {full}"
+            matches!(model.lobby.mode, LobbyMode::SearchingQuickMatch { .. }),
+            "expected SearchingQuickMatch"
+        );
+        // → friend room join.
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::EnterFriendRoomJoin));
+        assert!(
+            matches!(model.lobby.mode, LobbyMode::FriendRoomJoin { .. }),
+            "expected FriendRoomJoin"
+        );
+        // → Esc returns to Browse, clearing prior modes.
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::CancelToBrowse));
+        assert!(matches!(model.lobby.mode, LobbyMode::Browse));
+        assert!(model.lobby.queue_start.is_none());
+
+        let buf = render_buf(&model, 120, 40);
+        let text = buf_text(&buf);
+        assert!(
+            !text.contains("Searching"),
+            "searching leftover after Esc: {text}"
         );
         assert!(
-            full.contains("1200"),
-            "header should show rating '1200', got: {full}"
+            !text.contains("Waiting for opponent"),
+            "host leftover after Esc: {text}"
+        );
+        assert!(
+            text.contains("Quick Match"),
+            "menu missing after Esc: {text}"
         );
     }
 
     #[test]
-    fn lobby_play_vs_legend_has_no_room_code() {
-        let model = test_model();
-        let area = Rect::new(0, 0, 80, 24);
-        let mut buf = Buffer::empty(area);
-        let theme = Theme::mono();
-        render(&mut buf, area, &model, &theme, 0);
+    fn lobby_join_code_uppercase_and_submits() {
+        use crate::message::{LobbyMsg, Msg};
+        use crate::protocol::ClientMsg;
+        use crate::update::update;
 
-        let buf_clone = buf.clone();
-        let full: String = (0..area.height)
-            .flat_map(|y| {
-                let bc = buf_clone.clone();
-                (0..area.width).map(move |x| bc[(x, y)].symbol().to_string())
-            })
-            .collect();
-        // "code:" should not appear next to Play vs Legend.
+        let mut model = test_model();
+        model.lobby.selected = crate::model::LobbyItem::JoinFriendRoom;
+        // Open join input.
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::EnterFriendRoomJoin));
+        // Type "328g7m" → uppercased to "328G7M".
+        for c in "328g7m".chars() {
+            let ev = crossterm::event::Event::Key(crossterm::event::KeyEvent {
+                code: crossterm::event::KeyCode::Char(c),
+                modifiers: crossterm::event::KeyModifiers::NONE,
+                kind: crossterm::event::KeyEventKind::Press,
+                state: crossterm::event::KeyEventState::NONE,
+            });
+            let _ = update(&mut model, Msg::Input(ev));
+        }
         assert!(
-            !full.contains("code:"),
-            "Play vs Legend should not show room code, got: {full}"
+            matches!(
+                model.lobby.mode,
+                LobbyMode::FriendRoomJoin { ref input, .. } if input == "328G7M"
+            ),
+            "join code not uppercased: {:?}",
+            model.lobby.mode
         );
+        // The joined code is uppercased to "328G7M" (asserted above via model state).
+
+        // Enter submits JoinFriendRoom { code: "328G7M" }.
+        let submit = crossterm::event::Event::Key(crossterm::event::KeyEvent {
+            code: crossterm::event::KeyCode::Enter,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+            kind: crossterm::event::KeyEventKind::Press,
+            state: crossterm::event::KeyEventState::NONE,
+        });
+        let cmd = update(&mut model, Msg::Input(submit));
+        match cmd {
+            Some(crate::command::Cmd::Send(ClientMsg::JoinFriendRoom(
+                crate::protocol::JoinFriendRoom { code },
+            ))) => assert_eq!(code, "328G7M"),
+            other => panic!("expected JoinFriendRoom command, got {other:?}"),
+        }
     }
 }

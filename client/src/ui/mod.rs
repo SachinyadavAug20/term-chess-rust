@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod board;
 pub mod chat;
+pub mod components;
 pub mod help;
 pub mod history;
 pub mod lobby;

@@ -63,7 +63,10 @@ fn disconnected_banner() {
     let mut model = base_model();
     update(&mut model, Msg::Connect);
     update(&mut model, Msg::Disconnected);
-    assert!(model.lobby.disconnected);
+    assert!(matches!(
+        model.conn,
+        termchess::model::ConnStatus::Disconnected
+    ));
     assert!(!model.connected());
 }
 
@@ -72,9 +75,15 @@ fn queue_join_leave() {
     let mut model = base_model();
     update(&mut model, Msg::Connect);
     update(&mut model, Msg::Lobby(LobbyMsg::QueueJoin));
-    assert!(model.lobby.queued);
+    assert!(matches!(
+        model.lobby.mode,
+        termchess::model::LobbyMode::SearchingQuickMatch { .. }
+    ));
     update(&mut model, Msg::Lobby(LobbyMsg::QueueLeave));
-    assert!(!model.lobby.queued);
+    assert!(matches!(
+        model.lobby.mode,
+        termchess::model::LobbyMode::Browse
+    ));
 }
 
 #[test]
@@ -257,12 +266,12 @@ fn reconnecting_sets_banner_and_countdown() {
         },
     );
     match model.conn {
-        termchess::model::ConnState::Reconnecting {
+        termchess::model::ConnStatus::Reconnecting {
             attempt,
-            retry_in_ms,
+            retry_in_s,
         } => {
             assert_eq!(attempt, 3);
-            assert_eq!(retry_in_ms, 12_000);
+            assert_eq!(retry_in_s, 12);
         }
         other => panic!("expected reconnecting, got {other:?}"),
     }
@@ -412,7 +421,7 @@ fn enter_on_connect_reaches_lobby() {
     let cmd = update(&mut model, enter);
     assert!(cmd.is_some());
     assert_eq!(model.screen, Screen::Lobby);
-    assert_eq!(model.conn, termchess::model::ConnState::Connecting);
+    assert_eq!(model.conn, termchess::model::ConnStatus::Connecting);
 }
 
 #[test]
@@ -420,7 +429,7 @@ fn auto_auth_when_username_configured() {
     let mut model = base_model();
     model.config.username = "bob".into();
     update(&mut model, Msg::Connect);
-    assert_eq!(model.conn, termchess::model::ConnState::Connecting);
+    assert_eq!(model.conn, termchess::model::ConnStatus::Connecting);
     let cmd = update(&mut model, Msg::Connected { user: None });
     assert!(cmd.is_some());
     assert!(model.connected());

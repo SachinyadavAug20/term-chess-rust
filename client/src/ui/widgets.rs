@@ -1,7 +1,7 @@
 //! Shared UI widgets and helpers. Render-only: take a model slice and a
 //! `ratatui::Buffer`, never mutate `Model`.
 
-use crate::ui::theme::Theme;
+use crate::ui::theme::UiPalette;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
@@ -114,6 +114,6 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-pub fn apply_theme(color: crate::config::ColorChoice, _ascii: bool) -> Theme {
-    Theme::from_config(color, false)
+pub fn apply_theme(color: crate::config::ColorChoice, _ascii: bool) -> UiPalette {
+    UiPalette::from_config(color, false)
 }

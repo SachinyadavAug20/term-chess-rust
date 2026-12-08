@@ -1,7 +1,7 @@
 //! Top-level view: dispatches to screen widgets. Render-only.
 
 use crate::model::{Model, Screen};
-use crate::ui::theme::{Role, Theme};
+use crate::ui::theme::{Role, UiPalette};
 use crate::ui::widgets::{apply_theme, frame};
 use crate::ui::{board, chat, help, history, lobby, status};
 use ratatui::buffer::Buffer;
@@ -91,7 +91,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
     }
 }
 
-fn render_player_bar(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, is_me: bool) {
+fn render_player_bar(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, is_me: bool) {
     use crate::chess::board::{Color, PieceKind};
     use crate::ui::theme::PIECE_MATERIAL;
     use ratatui::style::Modifier;
@@ -191,6 +191,14 @@ fn render_player_bar(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme,
         std::cmp::Ordering::Less => format!(" {}", mine as i32 - theirs as i32),
         std::cmp::Ordering::Equal => String::new(),
     };
+    // Transient `+1` / `+3` / `+5` / `+9` badge on the capturing side for
+    // ~900 ms after the capture lands.
+    let capture_badge = b
+        .capture_badge
+        .filter(|(color, _, at)| {
+            *color == player_color && at.elapsed() < std::time::Duration::from_millis(900)
+        })
+        .map(|(_, value, _)| value);
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -200,18 +208,25 @@ fn render_player_bar(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme,
     block.render(area, buf);
 
     let clock = format_clock(clock_ms);
+    let mut material_spans = vec![
+        Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
+        Span::styled(
+            format!("  {captured_glyphs}{advantage}"),
+            theme.style(Role::Muted),
+        ),
+    ];
+    if let Some(value) = capture_badge {
+        material_spans.push(Span::styled(
+            format!(" +{value}"),
+            theme.style(Role::Warn).add_modifier(Modifier::BOLD),
+        ));
+    }
     let lines = vec![
         Line::from(vec![
             Span::styled(format!(" {name}{bot_badge}"), title_style),
             Span::styled(format!("  {indicator}"), theme.style(Role::Success)),
         ]),
-        Line::from(vec![
-            Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
-            Span::styled(
-                format!("  {captured_glyphs}{advantage}"),
-                theme.style(Role::Muted),
-            ),
-        ]),
+        Line::from(material_spans),
     ];
     Paragraph::new(lines).render(inner, buf);
 }
@@ -271,7 +286,7 @@ pub fn modal_rect(area: Rect, model: &Model) -> Option<Rect> {
     }
 }
 
-fn render_connect(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+fn render_connect(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     let inner = frame(buf, area, Some("connect"), theme.style(Role::Accent));
     let url = &model.config.server_url;
     let lines = vec![
@@ -294,7 +309,7 @@ fn render_connect(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     Paragraph::new(lines).render(inner, buf);
 }
 
-fn render_error(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+fn render_error(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     let text = model.error.as_deref().unwrap_or("");
     let width = area.width.max(20) as usize;
     let inner_w = width.saturating_sub(4);
@@ -328,7 +343,7 @@ fn render_error(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     paragraph.render(rect, buf);
 }
 
-fn render_command_palette(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+fn render_command_palette(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     let input = &model.board.command.input;
     let commands = [
         "resign",
@@ -405,9 +420,9 @@ fn render_command_palette(buf: &mut Buffer, area: Rect, model: &Model, theme: &T
 
 /// Paint a solid modal background so content behind the popup cannot bleed
 /// through. Uses the deep charcoal canvas colour (`#18181B`) in colour mode.
-fn fill_modal_bg(buf: &mut Buffer, rect: Rect, theme: &Theme) {
+fn fill_modal_bg(buf: &mut Buffer, rect: Rect, theme: &UiPalette) {
     use ratatui::style::{Color, Style};
-    let bg = if theme.bg == Color::Reset {
+    let bg = if theme.bg_canvas == Color::Reset {
         Color::Reset
     } else {
         Color::Rgb(0x18, 0x18, 0x1B)
@@ -417,7 +432,7 @@ fn fill_modal_bg(buf: &mut Buffer, rect: Rect, theme: &Theme) {
         .render(rect, buf);
 }
 
-fn render_resign_confirm(buf: &mut Buffer, rect: Rect, theme: &Theme) {
+fn render_resign_confirm(buf: &mut Buffer, rect: Rect, theme: &UiPalette) {
     // Clear first so nothing bleeds through.
     Clear.render(rect, buf);
     fill_modal_bg(buf, rect, theme);
@@ -448,7 +463,7 @@ fn render_resign_confirm(buf: &mut Buffer, rect: Rect, theme: &Theme) {
     }
 }
 
-fn render_game_over(buf: &mut Buffer, rect: Rect, model: &Model, theme: &Theme) {
+fn render_game_over(buf: &mut Buffer, rect: Rect, model: &Model, theme: &UiPalette) {
     let go = &model.board.game_over;
     // Clear first so nothing bleeds through.
     Clear.render(rect, buf);

@@ -26,16 +26,55 @@ pub enum Mode {
     Command,
 }
 
-/// Connection lifecycle state.
+/// Connection lifecycle state — the single source of truth for every
+/// connection indicator (header pill, body hints, footer).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConnState {
-    Disconnected,
+pub enum ConnStatus {
+    Offline,
     Connecting,
-    Connected,
-    Reconnecting { attempt: u32, retry_in_ms: u64 },
+    Online { username: String, rating: i32 },
+    Reconnecting { attempt: u32, retry_in_s: u64 },
+    Disconnected,
 }
 
-/// A persisted friend room.
+/// Which side the local player takes in a Legend match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayColor {
+    #[default]
+    White,
+    Random,
+    Black,
+}
+
+/// Mutually exclusive lobby action state. Entering any sub-mode cleanly
+/// cancels the previous one; `Esc` always returns to `Browse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LobbyMode {
+    Browse,
+    SearchingQuickMatch {
+        elapsed_s: u64,
+    },
+    LegendSelect {
+        selected_idx: usize,
+        play_as: PlayColor,
+    },
+    FriendRoomHost {
+        code: String,
+    },
+    FriendRoomJoin {
+        input: String,
+        error: Option<String>,
+    },
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for LobbyMode {
+    fn default() -> Self {
+        LobbyMode::Browse
+    }
+}
+
+/// A persisted friend room (server payload).
 #[derive(Debug, Clone)]
 pub struct FriendRoom {
     pub code: String,
@@ -53,27 +92,17 @@ pub struct LobbyModel {
     pub time_controls: Vec<TimeControl>,
     pub time_control_idx: usize,
     pub rated: bool,
-    pub queued: bool,
-    pub queue_elapsed_ms: u64,
-    pub queue_tolerance_ms: u64,
+    /// Start of the current quick-match search, used to derive elapsed time.
     pub queue_start: Option<Instant>,
-    pub friend_room: Option<FriendRoom>,
-    pub join_code: String,
+    /// Mutually exclusive lobby action state.
+    pub mode: LobbyMode,
+    /// Currently selected lobby menu item (Browse).
+    pub selected: LobbyItem,
     pub live_matches: u32,
     pub show_help: bool,
     pub show_quit_confirm: bool,
-    pub disconnected: bool,
-    pub retry_countdown_ms: Option<u64>,
     pub error: Option<String>,
     pub error_at: Option<Instant>,
-    /// Currently selected lobby item.
-    pub selected: LobbyItem,
-    /// Whether the join-code inline input is active.
-    pub join_input: bool,
-    /// Legend picker state for "Play vs Legend".
-    pub legend_picker_open: bool,
-    pub legend_idx: usize,
-    pub legend_color: String,
 }
 
 /// A single lobby menu item, shared between `update.rs` and `ui/lobby.rs`.
@@ -147,24 +176,14 @@ impl Default for LobbyModel {
             time_controls,
             time_control_idx: 0,
             rated: true,
-            queued: false,
-            queue_elapsed_ms: 0,
-            queue_tolerance_ms: 200,
             queue_start: None,
-            friend_room: None,
-            join_code: String::new(),
+            mode: LobbyMode::default(),
+            selected: LobbyItem::default(),
             live_matches: 0,
             show_help: false,
             show_quit_confirm: false,
-            disconnected: false,
-            retry_countdown_ms: None,
             error: None,
             error_at: None,
-            selected: LobbyItem::default(),
-            join_input: false,
-            legend_picker_open: false,
-            legend_idx: 0,
-            legend_color: String::new(),
         }
     }
 }
@@ -334,8 +353,10 @@ pub struct BoardModel {
     pub square_typing_file: Option<char>,
     /// Active board skin (cycled with `s`).
     pub board_skin: BoardSkin,
-    /// Whether the 1-column material advantage bar is visible (`e`).
+    /// Whether the 1-column material advantage bar is visible (`E`).
     pub show_material: bool,
+    /// Brief capture badge: (capturing colour, material value, when).
+    pub capture_badge: Option<(Color, u32, Instant)>,
     /// Visual effects queued by `update`, drained by the runtime.
     pub anim_events: Vec<AnimEvent>,
     // Match-level overlay states
@@ -384,6 +405,7 @@ impl BoardModel {
             square_typing_file: None,
             board_skin: BoardSkin::default(),
             show_material: true,
+            capture_badge: None,
             anim_events: Vec::new(),
             focus: FocusMode::Board,
             chat: ChatModel::new(),
@@ -409,7 +431,7 @@ impl Default for Board {
 #[derive(Debug, Clone)]
 pub struct Model {
     pub screen: Screen,
-    pub conn: ConnState,
+    pub conn: ConnStatus,
     pub config: Config,
     pub user: Option<User>,
     pub lobby: LobbyModel,
@@ -435,9 +457,9 @@ impl Model {
                 Screen::Connect
             },
             conn: if is_offline {
-                ConnState::Connected
+                ConnStatus::Offline
             } else {
-                ConnState::Disconnected
+                ConnStatus::Disconnected
             },
             config,
             user: if is_offline {
@@ -467,7 +489,7 @@ impl Model {
     }
 
     pub fn connected(&self) -> bool {
-        matches!(self.conn, ConnState::Connected)
+        matches!(self.conn, ConnStatus::Online { .. })
     }
 }
 

@@ -54,35 +54,37 @@ pub enum LobbyMsg {
     ToggleRated,
     /// Select a time control index.
     SelectTimeControl(usize),
-    /// Start quick matchmaking.
+    /// Start quick matchmaking (enters `SearchingQuickMatch`).
     QueueJoin,
-    /// Leave the queue.
+    /// Leave the queue (returns to `Browse`).
     QueueLeave,
-    /// Create a friend room.
+    /// Create a friend room (enters `FriendRoomHost`).
     CreateFriendRoom,
     /// Join a friend room by code.
     JoinFriendRoom,
-    /// Edit the join-code text buffer.
-    EditJoinCode(String),
     /// Live match counter updated.
     SetLiveMatches(u32),
-    /// Move lobby selection down / up.
+    /// Move lobby selection down / up (Browse) or legend index (LegendSelect).
     SelectNext,
     SelectPrev,
     /// Cycle the selected time control forward / backward.
     CycleTCNext,
     CycleTCPrev,
-    /// Toggle the inline join-code input.
-    ToggleJoinInput,
     /// Toggle the help overlay.
     ShowHelp,
-    /// Move the legend picker selection down / up.
+    /// Enter the Legend selector (`Play vs Legend`).
+    EnterLegendSelect,
+    /// Return to `Browse` from any sub-mode (`Esc`).
+    CancelToBrowse,
+    /// Move the legend picker selection down / up (LegendSelect).
     LegendNext,
     LegendPrev,
-    /// Toggle the legend player colour between white / black.
-    ToggleLegendColor,
-    /// Start a bot match with the selected legend.
+    /// Toggle the legend play-as colour (LegendSelect).
+    TogglePlayColor,
+    /// Start a bot match with the selected legend (LegendSelect).
     StartBotMatch,
+    /// Open the join-code input (`FriendRoomJoin`).
+    EnterFriendRoomJoin,
     /// Update user rating / W-L-D from auth.
     SetUser(User),
 }

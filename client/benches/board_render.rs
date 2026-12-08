@@ -7,7 +7,7 @@ use std::time::Instant;
 use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::model::{Model, Screen};
 use termchess::ui::board::BoardWidget;
-use termchess::ui::theme::Theme;
+use termchess::ui::theme::UiPalette;
 
 #[test]
 fn bench_board_render() {
@@ -26,7 +26,7 @@ fn bench_board_render() {
     let mut model = Model::new(config);
     model.screen = Screen::Match;
     model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
-    let theme = Theme::color();
+    let theme = UiPalette::color();
 
     let mut times = Vec::new();
     for _ in 0..1000 {

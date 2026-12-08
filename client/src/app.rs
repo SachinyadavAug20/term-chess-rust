@@ -4,7 +4,7 @@
 use crate::command::{Cmd, Inbound};
 use crate::config::Config;
 use crate::message::Msg;
-use crate::model::{ConnState, Model, Screen};
+use crate::model::{ConnStatus, Model, Screen};
 use crate::net::ws::WsClient;
 use crate::ui::anim::Effects;
 use crate::view;
@@ -91,7 +91,7 @@ impl App {
         // Offline mode skips the connect screen entirely.
         if !self.config.manual_connect && !self.config.offline {
             model.screen = Screen::Lobby;
-            model.conn = ConnState::Connecting;
+            model.conn = ConnStatus::Connecting;
         }
         let mut tick_count: u64 = 0;
         let mut quit = false;

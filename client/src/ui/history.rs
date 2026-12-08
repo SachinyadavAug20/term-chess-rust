@@ -2,7 +2,7 @@
 //! highlight on the latest ply. Render-only: never mutates `Model`.
 
 use crate::model::Model;
-use crate::ui::theme::{Role, Theme};
+use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -15,7 +15,7 @@ pub struct HistoryWidget;
 const MOVE_COL_WIDTH: usize = 9;
 
 impl HistoryWidget {
-    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -85,7 +85,12 @@ impl HistoryWidget {
     }
 }
 
-fn ply_span(ply: Option<&String>, index: usize, ply_count: usize, theme: &Theme) -> Span<'static> {
+fn ply_span(
+    ply: Option<&String>,
+    index: usize,
+    ply_count: usize,
+    theme: &UiPalette,
+) -> Span<'static> {
     let Some(san) = ply else {
         return Span::raw(" ".repeat(MOVE_COL_WIDTH));
     };

@@ -98,7 +98,7 @@ fn snapshot_lobby_idle_100x30() {
     let m = lobby_model();
     let buf = render_at(&m, 100, 30, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("termchess"), "lobby title missing");
+    assert!(text.contains("TERMCHESS"), "lobby title missing");
     assert!(text.contains("guest"), "guest user missing");
 }
 
@@ -107,7 +107,7 @@ fn snapshot_lobby_idle_60x20() {
     let m = lobby_model();
     let buf = render_at(&m, 60, 20, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("termchess"));
+    assert!(text.contains("TERMCHESS"));
     assert!(text.contains("guest"));
 }
 
@@ -204,6 +204,10 @@ fn offline_match_model() -> Model {
     config.offline = true;
     let mut m = Model::new(config);
     // Start an offline bot match vs Carlsen (White plays first).
+    m.lobby.mode = termchess::model::LobbyMode::LegendSelect {
+        selected_idx: 0,
+        play_as: termchess::model::PlayColor::White,
+    };
     update(&mut m, Msg::Lobby(LobbyMsg::StartBotMatch));
     m
 }
