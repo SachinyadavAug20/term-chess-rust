@@ -1429,7 +1429,10 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         }
         BoardMsg::Rematch => {
             let b = &mut model.board;
-            b.game_over.shown = false;
+            // Fully reset the game-over model so a fresh game never shows a
+            // stale loss / win / rating delta from the previous game.
+            b.game_over = GameOverModel::default();
+            b.focus = FocusMode::Board;
             None
         }
         BoardMsg::LobbyFromGameOver => {

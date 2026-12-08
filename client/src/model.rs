@@ -156,7 +156,7 @@ impl Default for LobbyModel {
     fn default() -> Self {
         let time_controls = vec![
             TimeControl {
-                initial_ms: 180_000,
+                initial_ms: 1_200_000,
                 increment_ms: 0,
             },
             TimeControl {
