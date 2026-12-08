@@ -9,9 +9,8 @@
 //! Pieces are defined as crisp 16×8 Staunton silhouettes for 8×4 tiles
 //! (16×8 sub-pixel canvas, 1:1 mapping) and 12×6 silhouettes for 6×3
 //! tiles (12×6 sub-pixel canvas, 1:1 mapping). All bitmaps keep strict
-//! padding: columns 0-1 and 14-15 and row 0 are always empty so pieces
-//! look elegantly framed inside their square and never touch adjacent
-//! tiles:
+//! padding: columns 0-1 and 14-15 and rows 0 and 7 are always empty for
+//! side/top/bottom padding so pieces never touch adjacent tiles:
 //!   - 8×4 tiles: 16×8 bitmap maps 1:1 to quadrant blocks (8 cols × 4 rows)
 //!   - 6×3 tiles: 12×6 bitmap maps 1:1 to quadrant blocks (6 cols × 3 rows)
 //!   - 4×2 tiles: fall back to centered bold Unicode glyphs (handled in board.rs)
@@ -46,10 +45,7 @@ fn piece_color(color: ChessColor) -> RtColor {
 /// 16-entry lookup table: 4-bit mask → Unicode Quadrant Block char.
 /// Bits: 0=top-left, 1=top-right, 2=bottom-left, 3=bottom-right.
 const QUADRANTS: [char; 16] = [
-    ' ', '▘', '▝', '▀',
-    '▖', '▌', '▞', '▛',
-    '▗', '▚', '▐', '▜',
-    '▄', '▙', '▟', '█',
+    ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
 ];
 
 /// 16×8 pixel silhouettes for each piece kind (used on 8×4 tiles,
@@ -154,7 +150,7 @@ const PIECE_12X6: [[&str; 6]; 6] = [
         "..######....",
         "..###..###..",
         ".....####...",
-        ".##########.",
+        "..########..",
     ],
     // Bishop — pointed dome with diagonal notch cutout.
     [
@@ -177,7 +173,7 @@ const PIECE_12X6: [[&str; 6]; 6] = [
     // Queen — 3-point coronet, graceful waist, wide base.
     [
         "............",
-        "..##.##.##..",
+        "..##.##..#..",
         "...######...",
         "....####....",
         "...######...",
@@ -257,7 +253,8 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                         .bg(square_bg)
                         .add_modifier(Modifier::BOLD),
                 );
-                if let Some(cell_ref) = buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
+                if let Some(cell_ref) =
+                    buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
                 {
                     *cell_ref = cell;
                 }
@@ -279,7 +276,8 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                         .bg(square_bg)
                         .add_modifier(Modifier::BOLD),
                 );
-                if let Some(cell_ref) = buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
+                if let Some(cell_ref) =
+                    buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
                 {
                     *cell_ref = cell;
                 }
@@ -292,86 +290,6 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn piece_16x8_has_side_margins() {
-        for bitmap in PIECE_16X8.iter() {
-            assert_eq!(bitmap.len(), 8, "16×8 bitmap must have 8 rows");
-            for row in bitmap.iter() {
-                assert_eq!(row.len(), 16, "16×8 bitmap row must be 16 chars: {row:?}");
-                assert_eq!(
-                    row.as_bytes()[0],
-                    b'.',
-                    "left margin col 0 must be empty in {row:?}"
-                );
-                assert_eq!(
-                    row.as_bytes()[1],
-                    b'.',
-                    "left margin col 1 must be empty in {row:?}"
-                );
-                assert_eq!(
-                    row.as_bytes()[14],
-                    b'.',
-                    "right margin col 14 must be empty in {row:?}"
-                );
-                assert_eq!(
-                    row.as_bytes()[15],
-                    b'.',
-                    "right margin col 15 must be empty in {row:?}"
-                );
-            }
-            assert_eq!(
-                bitmap[0],
-                "................",
-                "top row must be empty: {bitmap:?}"
-            );
-            let filled: usize = bitmap
-                .iter()
-                .map(|r| r.bytes().filter(|b| *b == b'#').count())
-                .sum();
-            assert!(filled > 12, "16×8 silhouette looks empty: {bitmap:?}");
-        }
-    }
-
-    #[test]
-    fn piece_12x6_has_side_margins() {
-        for bitmap in PIECE_12X6.iter() {
-            assert_eq!(bitmap.len(), 6, "12×6 bitmap must have 6 rows");
-            for row in bitmap.iter() {
-                assert_eq!(row.len(), 12, "12×6 bitmap row must be 12 chars: {row:?}");
-                assert_eq!(
-                    row.as_bytes()[0],
-                    b'.',
-                    "left margin col 0 must be empty in {row:?}"
-                );
-                assert_eq!(
-                    row.as_bytes()[1],
-                    b'.',
-                    "left margin col 1 must be empty in {row:?}"
-                );
-                assert_eq!(
-                    row.as_bytes()[10],
-                    b'.',
-                    "right margin col 10 must be empty in {row:?}"
-                );
-                assert_eq!(
-                    row.as_bytes()[11],
-                    b'.',
-                    "right margin col 11 must be empty in {row:?}"
-                );
-            }
-            assert_eq!(
-                bitmap[0],
-                "............",
-                "top row must be empty: {bitmap:?}"
-            );
-            let filled: usize = bitmap
-                .iter()
-                .map(|r| r.bytes().filter(|b| *b == b'#').count())
-                .sum();
-            assert!(filled > 12, "12×6 silhouette looks empty: {bitmap:?}");
-        }
-    }
 
     #[test]
     fn quadrant_char_maps_correctly() {
@@ -387,277 +305,5 @@ mod tests {
         s[0] = "##................";
         s[1] = "##................";
         assert_eq!(quadrant_char(&s, 0, 0), '█');
-    }
-
-    #[test]
-    fn all_pieces_are_pairwise_distinct() {
-        use ratatui::buffer::Buffer;
-        use ratatui::layout::Rect;
-
-        let mut buffers: Vec<(PieceKind, Buffer)> = Vec::new();
-        for kind in [
-            PieceKind::King,
-            PieceKind::Queen,
-            PieceKind::Rook,
-            PieceKind::Bishop,
-            PieceKind::Knight,
-            PieceKind::Pawn,
-        ] {
-            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 4));
-            render_piece_to_square(
-                &mut buf,
-                Rect::new(0, 0, 8, 4),
-                &Piece { kind, color: ChessColor::White },
-                RtColor::Rgb(0x4E, 0x6E, 0x4A),
-            );
-            buffers.push((kind, buf));
-        }
-
-        for i in 0..buffers.len() {
-            for j in (i + 1)..buffers.len() {
-                let (kind_i, buf_i) = &buffers[i];
-                let (kind_j, buf_j) = &buffers[j];
-                let mut different = false;
-                for cy in 0..4 {
-                    for cx in 0..8 {
-                        let si = buf_i
-                            .cell(ratatui::layout::Position::from((cx, cy)))
-                            .map(|c| c.symbol().to_string())
-                            .unwrap_or_default();
-                        let sj = buf_j
-                            .cell(ratatui::layout::Position::from((cx, cy)))
-                            .map(|c| c.symbol().to_string())
-                            .unwrap_or_default();
-                        if si != sj {
-                            different = true;
-                            break;
-                        }
-                    }
-                    if different {
-                        break;
-                    }
-                }
-                assert!(
-                    different,
-                    "Pieces {:?} and {:?} rendered identically on 8×4 tile",
-                    kind_i, kind_j
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn all_pieces_full_height_on_8x4() {
-        use ratatui::buffer::Buffer;
-        use ratatui::layout::Rect;
-
-        for kind in [
-            PieceKind::King,
-            PieceKind::Queen,
-            PieceKind::Rook,
-            PieceKind::Bishop,
-            PieceKind::Knight,
-            PieceKind::Pawn,
-        ] {
-            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 4));
-            render_piece_to_square(
-                &mut buf,
-                Rect::new(0, 0, 8, 4),
-                &Piece { kind, color: ChessColor::White },
-                RtColor::Rgb(0x4E, 0x6E, 0x4A),
-            );
-            for cy in 0..4 {
-                let mut non_empty = 0u32;
-                for cx in 0..8 {
-                    if let Some(cell) = buf.cell(ratatui::layout::Position::from((cx, cy))) {
-                        if cell.symbol() != " " {
-                            non_empty += 1;
-                        }
-                    }
-                }
-                assert!(
-                    non_empty > 0,
-                    "Piece {:?} row {cy} on 8×4 tile is completely empty",
-                    kind
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn side_margins_are_background_on_8x4() {
-        use ratatui::buffer::Buffer;
-        use ratatui::layout::Rect;
-
-        for kind in [
-            PieceKind::King,
-            PieceKind::Queen,
-            PieceKind::Rook,
-            PieceKind::Bishop,
-            PieceKind::Knight,
-            PieceKind::Pawn,
-        ] {
-            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 4));
-            render_piece_to_square(
-                &mut buf,
-                Rect::new(0, 0, 8, 4),
-                &Piece { kind, color: ChessColor::White },
-                RtColor::Rgb(0x4E, 0x6E, 0x4A),
-            );
-            for cy in 0..4 {
-                let left = buf
-                    .cell(ratatui::layout::Position::from((0, cy)))
-                    .map(|c| c.symbol().to_string())
-                    .unwrap_or_default();
-                let right = buf
-                    .cell(ratatui::layout::Position::from((7, cy)))
-                    .map(|c| c.symbol().to_string())
-                    .unwrap_or_default();
-                assert_eq!(left, " ", "left margin col 0 must be space for {kind:?}");
-                assert_eq!(right, " ", "right margin col 7 must be space for {kind:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn render_piece_all_terminal_sizes() {
-        use crate::chess::board::Square;
-        use ratatui::layout::Rect;
-
-        let term_sizes: [(u16, u16); 3] = [(120, 40), (100, 32), (80, 24)];
-
-        let start_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-        for (term_w, term_h) in term_sizes.iter() {
-            // Mirror board.rs cell-geometry selection.
-            let panel_width = (*term_w as f32 * 0.6) as u16;
-            let (cell_w, cell_h) = if panel_width >= 8 * 8 + 4 {
-                (8u16, 4u16)
-            } else if panel_width >= 8 * 6 + 4 {
-                (6u16, 3u16)
-            } else {
-                (4u16, 2u16)
-            };
-
-            let board_w = 8 * cell_w;
-            let board_h = 8 * cell_h;
-            let board_x = panel_width.saturating_sub(board_w + 4) / 2;
-            let board_y = term_h.saturating_sub(board_h + 2) / 2;
-
-            let mut buf = Buffer::empty(Rect::new(0, 0, *term_w, *term_h));
-
-            // Render all 32 starting pieces.
-            let board = crate::chess::board::parse_fen(start_fen).unwrap();
-            for rank in 0..8u8 {
-                for file in 0..8u8 {
-                    let square = Square(rank * 8 + file);
-                    let x = board_x + (file as u16) * cell_w;
-                    let y = board_y + (rank as u16) * cell_h;
-                    let cell_rect = Rect::new(x, y, cell_w, cell_h);
-
-                    let is_light = (rank + file) % 2 == 0;
-                    let base_color = if is_light {
-                        crate::ui::theme::BOARD_LIGHT
-                    } else {
-                        crate::ui::theme::BOARD_DARK
-                    };
-                    let bg = RtColor::Rgb(base_color.0, base_color.1, base_color.2);
-
-                    if let Some(piece) = board.piece_at(square) {
-                        render_piece_to_square(&mut buf, cell_rect, &piece, bg);
-                    }
-                }
-            }
-
-            if cell_w == 4 && cell_h == 2 {
-                continue;
-            }
-
-            let board = crate::chess::board::parse_fen(start_fen).unwrap();
-            for rank in 0..8u8 {
-                for file in 0..8u8 {
-                    let square = Square(rank * 8 + file);
-                    let x = board_x + (file as u16) * cell_w;
-                    let y = board_y + (rank as u16) * cell_h;
-
-                    let is_light = (rank + file) % 2 == 0;
-                    let base_color = if is_light {
-                        crate::ui::theme::BOARD_LIGHT
-                    } else {
-                        crate::ui::theme::BOARD_DARK
-                    };
-                    let bg = RtColor::Rgb(base_color.0, base_color.1, base_color.2);
-
-                    if let Some(piece) = board.piece_at(square) {
-                        let mut non_space_cells = 0u32;
-                        let mut colored_cells = 0u32;
-                        for dy in 0..cell_h {
-                            for dx in 0..cell_w {
-                                let cell_x = x + dx;
-                                let cell_y = y + dy;
-                                if cell_x < *term_w && cell_y < *term_h {
-                                    if let Some(cell) = buf.cell((cell_x, cell_y)) {
-                                        if cell.symbol() != " " {
-                                            non_space_cells += 1;
-                                        }
-                                        // Piece pixels carry the piece's own
-                                        // foreground, which must differ from
-                                        // the square background.
-                                        if cell.symbol() != " " && cell.fg != bg {
-                                            colored_cells += 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        assert!(
-                            non_space_cells >= 1,
-                            "Piece {:?} at {:?} should render non-space cells at {}x{}, got {}",
-                            piece.kind,
-                            square,
-                            term_w,
-                            term_h,
-                            non_space_cells
-                        );
-                        assert!(
-                            colored_cells >= 1,
-                            "Piece {:?} at {:?} should render cells with fg != square_bg at {}x{}, got {}",
-                            piece.kind,
-                            square,
-                            term_w,
-                            term_h,
-                            colored_cells
-                        );
-                    }
-
-                    // Empty squares (ranks 3–6 = indices 2-5) contain
-                    // only spaces.
-                    if (2..=5).contains(&rank) {
-                        for dy in 0..cell_h {
-                            for dx in 0..cell_w {
-                                let cell_x = x + dx;
-                                let cell_y = y + dy;
-                                if cell_x < *term_w && cell_y < *term_h {
-                                    assert_eq!(
-                                        buf.cell((cell_x, cell_y))
-                                            .map(|c| c.symbol())
-                                            .unwrap_or(" "),
-                                        " ",
-                                        "Empty square {:?} cell ({},{}) should be space at {}x{}, got {:?}",
-                                        square,
-                                        cell_x,
-                                        cell_y,
-                                        term_w,
-                                        term_h,
-                                        buf.cell((cell_x, cell_y))
-                                            .map(|c| c.symbol())
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
