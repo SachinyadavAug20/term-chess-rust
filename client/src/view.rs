@@ -76,7 +76,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
     if model.show_help {
         help::HelpOverlay::render(buf, area, &theme);
     }
-    if model.board.resign_confirm.shown {
+    if model.board.resign_confirm.shown && !model.board.game_over.shown {
         if let Some(rect) = resign_modal_rect(area) {
             render_resign_confirm(buf, rect, &theme);
         }

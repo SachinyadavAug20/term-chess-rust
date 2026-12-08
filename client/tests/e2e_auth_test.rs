@@ -17,6 +17,7 @@ use termchess::protocol::{Auth, ClientMsg, ServerEvent};
 use termchess::update::update;
 
 #[tokio::test]
+#[ignore = "requires a manually started WebSocket server on ws://127.0.0.1:8080/ws"]
 async fn e2e_auth_handshake() {
     let ws_url = "ws://127.0.0.1:8080/ws".to_string();
 
