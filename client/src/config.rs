@@ -62,8 +62,8 @@ impl std::fmt::Display for ColorChoice {
 /// Piece rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PieceStyle {
-    Pixel,
     #[default]
+    Pixel,
     Unicode,
     Ascii,
 }
