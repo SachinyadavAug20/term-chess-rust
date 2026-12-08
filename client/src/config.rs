@@ -62,20 +62,18 @@ impl std::fmt::Display for ColorChoice {
 /// Piece rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PieceStyle {
-    Braille,
-    Unicode,
+    Pixel,
     #[default]
-    Block,
+    Unicode,
     Ascii,
 }
 
 impl PieceStyle {
     pub fn next(&self) -> Self {
         match self {
-            PieceStyle::Braille => PieceStyle::Unicode,
-            PieceStyle::Unicode => PieceStyle::Block,
-            PieceStyle::Block => PieceStyle::Ascii,
-            PieceStyle::Ascii => PieceStyle::Braille,
+            PieceStyle::Pixel => PieceStyle::Unicode,
+            PieceStyle::Unicode => PieceStyle::Ascii,
+            PieceStyle::Ascii => PieceStyle::Pixel,
         }
     }
 }
@@ -83,9 +81,8 @@ impl PieceStyle {
 impl std::fmt::Display for PieceStyle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PieceStyle::Braille => write!(f, "braille"),
+            PieceStyle::Pixel => write!(f, "pixel"),
             PieceStyle::Unicode => write!(f, "unicode"),
-            PieceStyle::Block => write!(f, "block"),
             PieceStyle::Ascii => write!(f, "ascii"),
         }
     }
@@ -120,8 +117,7 @@ fn parse_color(s: &str) -> Option<ColorChoice> {
 
 fn parse_piece_style(s: &str) -> Option<PieceStyle> {
     match s {
-        "braille" => Some(PieceStyle::Braille),
-        "block" => Some(PieceStyle::Block),
+        "pixel" => Some(PieceStyle::Pixel),
         "unicode" => Some(PieceStyle::Unicode),
         "ascii" => Some(PieceStyle::Ascii),
         _ => None,

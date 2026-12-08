@@ -20,7 +20,7 @@ fn base_config() -> Config {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Auto,
-        piece_style: PieceStyle::Block,
+        piece_style: PieceStyle::Unicode,
         version: "0.1.0".into(),
         manual_connect: false,
         offline: false,

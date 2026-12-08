@@ -7,7 +7,7 @@
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
 use crate::config::PieceStyle;
 use crate::model::Model;
-use crate::ui::pieces::{render_block_piece, render_piece_to_square};
+use crate::ui::pieces::render_piece_to_square;
 use crate::ui::theme::{BoardPalette, Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -36,7 +36,7 @@ pub struct BoardGeometry {
     pub flipped: bool,
 }
 
-/// Choose the largest geometry that fits, prioritising the detailed Braille
+/// Choose the largest geometry that fits, prioritising detailed pixel-art
 /// tiles at large sizes and falling back to Unicode glyphs when compact.
 fn pick_cell_geometry(inner_w: u16, inner_h: u16) -> CellGeom {
     let candidates = [(8u16, 4u16), (6, 3), (4, 2)];
@@ -167,15 +167,11 @@ impl BoardWidget {
         let flash_to = model.board.move_flash_to;
         let palette = model.board.board_skin.palette();
 
-        let title = if model.board.opponent_is_bot {
-            if model.config.offline {
-                format!(" ♟ offline · {} ", model.board.opponent_name)
-            } else {
-                format!(" ♟ [BOT · {}] ", model.board.opponent_name)
-            }
-        } else {
-            format!(" ♟ board · {} ", model.board.board_skin.name())
-        };
+        let title = format!(
+            " ♟ board · {} · {} ",
+            model.config.piece_style,
+            model.board.board_skin.name()
+        );
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -189,7 +185,6 @@ impl BoardWidget {
         if g.board_w == 0 || g.board_h == 0 {
             return;
         }
-        let use_braille = g.cell_h >= 3;
 
         // Top file coordinates.
         for file in 0..8u8 {
@@ -290,14 +285,8 @@ impl BoardWidget {
                         height: g.cell_h,
                     };
                     match model.config.piece_style {
-                        PieceStyle::Braille if use_braille => {
+                        PieceStyle::Pixel => {
                             render_piece_to_square(buf, cell_rect, &piece, bg);
-                        }
-                        PieceStyle::Block if g.cell_w >= 8 && g.cell_h >= 4 => {
-                            render_block_piece(buf, cell_rect, &piece, bg);
-                        }
-                        PieceStyle::Block => {
-                            render_block_fallback(buf, cell_rect, &piece, bg, theme);
                         }
                         PieceStyle::Unicode | PieceStyle::Ascii => {
                             render_glyph(
@@ -308,10 +297,6 @@ impl BoardWidget {
                                 theme,
                                 model.config.piece_style,
                             );
-                        }
-                        PieceStyle::Braille => {
-                            // Too small for Braille: fall back to the Unicode glyph.
-                            render_glyph(buf, cell_rect, &piece, bg, theme, PieceStyle::Unicode);
                         }
                     }
                 }
@@ -549,17 +534,6 @@ fn render_glyph(
         },
         buf,
     );
-}
-
-fn render_block_fallback(
-    buf: &mut Buffer,
-    cell_rect: Rect,
-    piece: &Piece,
-    bg: RtColor,
-    theme: &UiPalette,
-) {
-    // Very small tiles: a centred bold glyph rather than half-block art.
-    render_glyph(buf, cell_rect, piece, bg, theme, PieceStyle::Unicode);
 }
 
 /// Expose the skin palette for the sidebar/status widgets.

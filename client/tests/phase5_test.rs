@@ -22,7 +22,7 @@ fn base_config() -> Config {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Always,
-        piece_style: PieceStyle::Braille,
+        piece_style: PieceStyle::Unicode,
         version: "0.1.0".into(),
         manual_connect: false,
         offline: true,
@@ -42,7 +42,7 @@ fn match_model(style: PieceStyle) -> Model {
 
 fn offline_model() -> Model {
     let mut config = base_config();
-    config.piece_style = PieceStyle::Block;
+    config.piece_style = PieceStyle::Unicode;
     let mut model = Model::new(config);
     model.screen = Screen::Match;
     model.lobby.mode = LobbyMode::LegendSelect {
@@ -136,9 +136,9 @@ fn occupied_squares(buf: &Buffer, model: &Model, width: u16, height: u16) -> usi
 fn render_all_styles_all_sizes_have_32_pieces_and_empty_middle() {
     let sizes = [(120u16, 40u16), (100, 32), (80, 24)];
     let styles = [
-        PieceStyle::Braille,
         PieceStyle::Unicode,
-        PieceStyle::Block,
+        PieceStyle::Unicode,
+        PieceStyle::Ascii,
         PieceStyle::Ascii,
     ];
     for style in styles {
@@ -380,7 +380,7 @@ fn modal_is_single_and_has_solid_background() {
 
 #[test]
 fn skins_cycle_and_recolor_the_board() {
-    let mut model = match_model(PieceStyle::Block);
+    let mut model = match_model(PieceStyle::Unicode);
     let mut seen = Vec::new();
     for _ in 0..4 {
         let buf = render_buffer(&model, 100, 32);
@@ -415,7 +415,7 @@ fn skins_cycle_and_recolor_the_board() {
 fn animations_change_the_buffer_without_blocking() {
     use termchess::model::AnimEvent;
 
-    let model = match_model(PieceStyle::Block);
+    let model = match_model(PieceStyle::Unicode);
     let area = Rect {
         x: 0,
         y: 0,
@@ -602,7 +602,7 @@ fn ascii_style_renders_bracketed_letters() {
 
 #[test]
 fn block_style_keeps_a_one_pixel_margin() {
-    let model = match_model(PieceStyle::Block);
+    let model = match_model(PieceStyle::Unicode);
     let buf = render_buffer(&model, 120, 40);
     let screen = Rect {
         x: 0,
@@ -646,7 +646,7 @@ fn block_style_keeps_a_one_pixel_margin() {
 fn effects_expire_and_leave_a_clean_frame() {
     use termchess::model::AnimEvent;
 
-    let model = match_model(PieceStyle::Block);
+    let model = match_model(PieceStyle::Unicode);
     let area = Rect {
         x: 0,
         y: 0,

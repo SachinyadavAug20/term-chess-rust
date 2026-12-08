@@ -73,17 +73,14 @@ fn render_match_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
     let prefix = match &model.conn {
         ConnStatus::Online { .. } => "● online  ",
         ConnStatus::Connecting => "  connecting...  ",
-        ConnStatus::Reconnecting {
-            attempt,
-            retry_in_s,
-        } => {
-            return Line::from(vec![
-                Span::styled(
-                    format!(" reconnecting #{attempt} in {retry_in_s}s  "),
-                    theme.style(Role::Warn),
-                ),
-                Span::styled(hints, theme.style(Role::Muted)),
-            ]);
+        ConnStatus::Reconnecting { .. } => {
+            // In offline/bot mode there is no server to reconnect to; show
+            // a clean offline indicator instead of a reconnect countdown.
+            if model.config.offline {
+                "● offline  "
+            } else {
+                " ◐ reconnecting  "
+            }
         }
         ConnStatus::Disconnected => "  ○ disconnected  ",
         ConnStatus::Offline => "● offline  ",

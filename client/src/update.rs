@@ -6,8 +6,8 @@ use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
 use crate::model::{
-    ChatMessage, ConnStatus, FocusMode, GameOverModel, LobbyItem, LobbyMode, Mode, Model,
-    PlayColor, Screen,
+    BoardModel, ChatMessage, ConnStatus, FocusMode, GameOverModel, LobbyItem, LobbyMode, Mode,
+    Model, PlayColor, Screen,
 };
 use crate::protocol::{ClientMsg, QueueLeave};
 use crossterm::event::Event;
@@ -82,12 +82,11 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     );
                 }
             }
-            // Offline bot move: when it is the bot's turn, start a thinking
+            // Local bot move: when it is the bot's turn, start a thinking
             // timer, then apply the bot's move when it expires. side_to_move
             // is the single source of truth: if it equals the bot's color, it
             // is the bot's turn.
-            if model.config.offline
-                && model.board.local_bot_active
+            if model.board.local_bot_active
                 && model.screen == Screen::Match
                 && !model.board.game_over.shown
             {
@@ -611,7 +610,11 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 }
             }
             KeyCode::Char('q') => {
-                // q is reserved for square typing; use Ctrl+R to resign instead.
+                // Quit the current game back to the lobby.
+                if game_over {
+                    return crate::update::update_board(model, BoardMsg::LobbyFromGameOver);
+                }
+                // q is reserved for square typing outside game over.
                 return None;
             }
             KeyCode::Char('r') => {
@@ -860,7 +863,7 @@ fn handle_board_click(model: &mut Model, sq: Square) {
     // If a piece is already selected and this square is a legal target, move there.
     if let Some(from) = model.board.selected_square {
         if model.board.legal_targets.contains(&sq) {
-            if model.config.offline {
+            if model.board.local_bot_active || model.config.offline {
                 apply_offline_move(model, from, sq, None);
             }
             return;
@@ -1081,12 +1084,18 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
                 PlayColor::Black => Color::White,
                 PlayColor::Random => Color::Black,
             };
+            // Fully reset the board so a new game never carries over a stale
+            // game-over overlay, old move history, or a drained clock.
+            model.board = BoardModel::default();
+            let tc = model.lobby.time_control();
+            model.board.clocks_white_ms = tc.initial_ms;
+            model.board.clocks_black_ms = tc.initial_ms;
+            model.board.clocks_active = Color::White;
             model.board.my_color = Some(match bot_color {
                 Color::White => Color::Black,
                 Color::Black => Color::White,
             });
             model.board.side_to_move = Color::White;
-            model.board.clocks_active = Color::White;
             model.board.opponent_is_bot = true;
             model.board.opponent_name = legend.1.to_string();
             model.board.opponent_style = legend.2.to_string();
@@ -1156,8 +1165,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 let to = model.board.cursor_square;
                 // Check if this is a legal target
                 if model.board.legal_targets.contains(&to) {
-                    if model.config.offline {
-                        // Apply the move locally for offline play.
+                    if model.board.local_bot_active || model.config.offline {
+                        // Apply the move locally for offline/bot play.
                         apply_offline_move(model, from, to, None);
                         return None;
                     }
@@ -1204,7 +1213,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             let board = model.board.board();
             match parse_input(&input, &board) {
                 Ok(cand) => {
-                    if model.config.offline {
+                    if model.board.local_bot_active || model.config.offline {
                         // Block if it's not the player's turn.
                         if model.board.side_to_move != model.board.my_color.unwrap_or(Color::White)
                         {
@@ -1245,7 +1254,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 PromoPiece::Bishop => crate::chess::board::PieceKind::Bishop,
                 PromoPiece::Knight => crate::chess::board::PieceKind::Knight,
             };
-            if model.config.offline {
+            if model.board.local_bot_active || model.config.offline {
                 let cand = model.board.pending_move.take()?;
                 model.board.promotion_overlay = false;
                 apply_offline_move(model, cand.from, cand.to, Some(promo));
@@ -1772,7 +1781,7 @@ mod tests {
             url_source: UrlSource::Default,
             ascii: false,
             color: ColorChoice::Auto,
-            piece_style: PieceStyle::Braille,
+            piece_style: PieceStyle::Pixel,
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,

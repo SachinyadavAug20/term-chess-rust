@@ -501,7 +501,7 @@ impl Default for Model {
             url_source: crate::config::UrlSource::Default,
             ascii: false,
             color: crate::config::ColorChoice::Auto,
-            piece_style: crate::config::PieceStyle::Braille,
+            piece_style: crate::config::PieceStyle::Unicode,
             version: env!("CARGO_PKG_VERSION").to_string(),
             manual_connect: false,
             offline: false,

@@ -75,7 +75,7 @@ async fn e2e_auth_handshake() {
         url_source: UrlSource::Default,
         ascii: false,
         color: ColorChoice::Never,
-        piece_style: PieceStyle::Block,
+        piece_style: PieceStyle::Unicode,
         version: "test".into(),
         manual_connect: false,
         offline: false,
