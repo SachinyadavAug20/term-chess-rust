@@ -1114,7 +1114,7 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             };
             // Fully reset the board so a new game never carries over a stale
             // game-over overlay, old move history, or a drained clock.
-            model.board = BoardModel::default();
+            model.board = BoardModel::new();
             let tc = model.lobby.time_control();
             model.board.clocks_white_ms = tc.initial_ms;
             model.board.clocks_black_ms = tc.initial_ms;
