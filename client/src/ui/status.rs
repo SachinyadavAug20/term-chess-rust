@@ -28,7 +28,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, _tick:
         }
         Screen::Match => {
             let prefix = match model.conn {
-                ConnState::Connected => " ● online  ",
+                ConnState::Connected => "● online  ",
                 ConnState::Connecting => "  connecting...  ",
                 ConnState::Reconnecting {
                     attempt,
@@ -40,7 +40,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, _tick:
                 ConnState::Disconnected => "  ○ disconnected  ",
             };
             let prefix = if model.config.offline {
-                " ● offline  "
+                "● offline  "
             } else {
                 prefix
             };

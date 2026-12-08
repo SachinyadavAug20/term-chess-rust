@@ -41,6 +41,9 @@ pub struct Theme {
     pub error: Color,
     pub highlight: Color,
     pub cursor: Color,
+    /// Colour capability this palette was built for. Board skins use it to
+    /// degrade their TrueColor RGBs to 256/16-colour or monochrome.
+    pub capacity: ColorCapability,
 }
 
 /// Terminal colour capability, used to choose the richest safe palette.
@@ -113,6 +116,7 @@ impl Theme {
             error: Color::White,
             highlight: Color::White,
             cursor: Color::White,
+            capacity: ColorCapability::Mono,
         }
     }
 
@@ -131,6 +135,7 @@ impl Theme {
             error: Color::Rgb(0xEF, 0x44, 0x44),        // crimson / check / error
             highlight: Color::Rgb(0xFA, 0xCC, 0x15),    // bright gold cursor
             cursor: Color::Rgb(0xFA, 0xCC, 0x15),       // bright gold cursor
+            capacity: ColorCapability::TrueColor,
         }
     }
 
@@ -149,6 +154,7 @@ impl Theme {
             error: Color::Indexed(203),
             highlight: Color::Indexed(220),
             cursor: Color::Indexed(220),
+            capacity: ColorCapability::Ansi256,
         }
     }
 
@@ -167,6 +173,7 @@ impl Theme {
             error: Color::Red,
             highlight: Color::Yellow,
             cursor: Color::Yellow,
+            capacity: ColorCapability::Ansi16,
         }
     }
 
@@ -180,6 +187,16 @@ impl Theme {
                 ColorCapability::Ansi16 => Self::ansi16(),
                 ColorCapability::Mono => Self::mono(),
             },
+        }
+    }
+
+    /// Map an RGB triple into this theme's capability.
+    pub fn rgb(&self, (r, g, b): (u8, u8, u8)) -> Color {
+        match self.capacity {
+            ColorCapability::TrueColor => Color::Rgb(r, g, b),
+            ColorCapability::Ansi256 => Color::Indexed(rgb_to_ansi256(r, g, b)),
+            ColorCapability::Ansi16 => Color::Reset,
+            ColorCapability::Mono => Color::Reset,
         }
     }
 
@@ -200,6 +217,16 @@ impl Theme {
         };
         Style::new().fg(fg).bg(bg)
     }
+}
+
+/// Nearest xterm-256 index for an RGB triple (6x6x6 cube + grey ramp).
+fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
+    let q = |v: u8| -> u8 { ((v as u16 * 5) / 255) as u8 };
+    if q(r) == q(g) && q(g) == q(b) {
+        let level = q(r);
+        return if level == 0 { 16 } else { 231 + level };
+    }
+    16 + 36 * q(r) + 6 * q(g) + q(b)
 }
 
 /// Legend badge colors for the six champions.

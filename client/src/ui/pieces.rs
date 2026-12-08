@@ -20,7 +20,7 @@
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
-use ratatui::style::{Color as RtColor, Style};
+use ratatui::style::{Color as RtColor, Modifier, Style};
 
 // ===== Palette =====
 
@@ -214,7 +214,12 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                 let cell_y = rect.top() + ty as u16;
                 let mut cell = Cell::default();
                 cell.set_symbol(&ch.to_string());
-                cell.set_style(Style::new().fg(color).bg(square_bg));
+                cell.set_style(
+                    Style::new()
+                        .fg(color)
+                        .bg(square_bg)
+                        .add_modifier(Modifier::BOLD),
+                );
                 if let Some(cell_ref) =
                     buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
                 {
@@ -234,7 +239,12 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
                 let cell_y = rect.top() + offset_y + ty as u16;
                 let mut cell = Cell::default();
                 cell.set_symbol(&ch.to_string());
-                cell.set_style(Style::new().fg(color).bg(square_bg));
+                cell.set_style(
+                    Style::new()
+                        .fg(color)
+                        .bg(square_bg)
+                        .add_modifier(Modifier::BOLD),
+                );
                 if let Some(cell_ref) =
                     buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
                 {
@@ -291,7 +301,12 @@ pub fn render_block_piece(buf: &mut Buffer, rect: Rect, piece: &Piece, square_bg
             let pos = ratatui::layout::Position::from((ox + cx, oy + cy));
             if let Some(cell) = buf.cell_mut(pos) {
                 cell.set_symbol(&ch.to_string());
-                cell.set_style(Style::new().fg(color).bg(square_bg));
+                cell.set_style(
+                    Style::new()
+                        .fg(color)
+                        .bg(square_bg)
+                        .add_modifier(Modifier::BOLD),
+                );
             }
         }
     }

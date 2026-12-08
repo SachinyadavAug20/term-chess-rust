@@ -495,3 +495,45 @@ fn buffer_text(buf: &Buffer) -> String {
     }
     out
 }
+
+#[test]
+fn footer_matches_the_exact_spec_string() {
+    let model = offline_model();
+    let buf = render_buffer(&model, 120, 40);
+    let text = buffer_text(&buf);
+    assert!(
+        text.contains(
+            "● offline  click or arrows/Enter · a-h/1-8 · Tab target · v pieces · s skin · Ctrl+R resign · ? help"
+        ),
+        "footer mismatch:\n{text}"
+    );
+}
+
+#[test]
+fn keyboard_typing_e2_then_e4_plays_the_move() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    let mut model = offline_model();
+    model.board.my_color = Some(termchess::chess::board::Color::White);
+    model.board.side_to_move = termchess::chess::board::Color::White;
+
+    let press = |ch: char| {
+        Msg::Input(Event::Key(KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyModifiers::NONE,
+        )))
+    };
+
+    update(&mut model, press('e'));
+    assert_eq!(model.board.square_typing_file, Some('e'));
+    update(&mut model, press('2'));
+    assert_eq!(
+        model.board.selected_square,
+        Some(Square::from_alg("e2").unwrap())
+    );
+
+    update(&mut model, press('e'));
+    update(&mut model, press('4'));
+    assert_eq!(model.board.move_history, vec!["e4".to_string()]);
+    assert_eq!(model.board.square_typing_file, None);
+}

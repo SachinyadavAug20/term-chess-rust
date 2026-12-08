@@ -132,12 +132,8 @@ pub fn square_at(panel: Rect, model: &Model, col: u16, row: u16) -> Option<Squar
     Some(Square((display_rank * 8 + display_file) as u8))
 }
 
-fn rgb(theme: &Theme, (r, g, b): (u8, u8, u8)) -> RtColor {
-    if theme.bg == RtColor::Reset {
-        RtColor::Reset
-    } else {
-        RtColor::Rgb(r, g, b)
-    }
+fn rgb(theme: &Theme, triple: (u8, u8, u8)) -> RtColor {
+    theme.rgb(triple)
 }
 
 fn piece_at(model: &Model, square: Square) -> Option<Piece> {
