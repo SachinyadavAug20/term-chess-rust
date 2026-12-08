@@ -26,9 +26,15 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
         Screen::Connect => render_connect(buf, chunks[0], model, &theme),
         Screen::Lobby => lobby::render(buf, chunks[0], model, &theme, tick),
         Screen::Match => {
+            // Reclaim horizontal space: the right sidebar is a fixed length
+            // (26 cols on narrow terminals, 32 on wide ones) so the board
+            // pane gets the rest. Fits "Magnus Carlsen [BOT]", "20:00" and
+            // "12. Qxd5+ Kh8" cleanly while leaving ~70 cols for the board
+            // on a 98-col split window.
+            let sidebar_width = if area.width < 120 { 26 } else { 32 };
             let bchunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+                .constraints([Constraint::Min(0), Constraint::Length(sidebar_width)])
                 .split(chunks[0]);
             board::BoardWidget::render(buf, bchunks[0], model, &theme);
             let right_chunks = if model.config.offline {
@@ -243,9 +249,10 @@ pub fn board_panel_rect(area: Rect, _model: &Model) -> Rect {
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(4)])
         .split(area);
+    let sidebar_width = if area.width < 120 { 26 } else { 32 };
     let bchunks = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+        .constraints([Constraint::Min(0), Constraint::Length(sidebar_width)])
         .split(chunks[0]);
     bchunks[0]
 }

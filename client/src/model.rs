@@ -502,6 +502,7 @@ impl Default for Model {
             ascii: false,
             color: crate::config::ColorChoice::Auto,
             piece_style: crate::config::PieceStyle::Unicode,
+            reduced_motion: false,
             version: env!("CARGO_PKG_VERSION").to_string(),
             manual_connect: false,
             offline: false,

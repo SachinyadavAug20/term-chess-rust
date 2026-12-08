@@ -97,6 +97,8 @@ pub struct CliArgs {
     pub ascii: bool,
     pub color: Option<ColorChoice>,
     pub pieces: Option<PieceStyle>,
+    /// Disable all motion VFX (particles, slides, shakes, sweeps).
+    pub reduced_motion: bool,
     /// Do not auto-connect on startup; stay on the connect screen until
     /// the user presses Enter.
     pub manual_connect: bool,
@@ -132,6 +134,7 @@ pub fn parse_args() -> CliArgs {
     let mut color = None;
     let mut manual_connect = false;
     let mut offline = false;
+    let mut reduced_motion = false;
     let mut pieces = None;
     let mut engine = None;
     let mut args = env::args().skip(1);
@@ -139,6 +142,7 @@ pub fn parse_args() -> CliArgs {
         match arg.as_str() {
             "--show-config" => show_config = true,
             "--ascii" => ascii = true,
+            "--reduced-motion" => reduced_motion = true,
             "--server" => server = args.next(),
             "--username" => username = args.next(),
             "--color" => color = args.next().as_deref().and_then(parse_color),
@@ -163,6 +167,7 @@ pub fn parse_args() -> CliArgs {
         ascii,
         color,
         pieces,
+        reduced_motion,
         manual_connect,
         offline,
         engine,
@@ -178,6 +183,8 @@ pub struct Config {
     pub ascii: bool,
     pub color: ColorChoice,
     pub piece_style: PieceStyle,
+    /// When true, all motion VFX are disabled (static highlights only).
+    pub reduced_motion: bool,
     pub version: String,
     /// When true, stay on the connect screen until the user presses Enter.
     pub manual_connect: bool,
@@ -247,6 +254,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
         ascii: cli.ascii,
         color,
         piece_style,
+        reduced_motion: cli.reduced_motion,
         version,
         manual_connect: cli.manual_connect,
         offline: cli.offline,
@@ -264,6 +272,7 @@ pub fn show_config(config: &Config) {
     println!("color: {}", config.color);
     println!("pieces: {}", config.piece_style);
     println!("offline: {}", config.offline);
+    println!("reduced_motion: {}", config.reduced_motion);
     println!(
         "engine: {}",
         config.engine.as_deref().unwrap_or("(built-in)")

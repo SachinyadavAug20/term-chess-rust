@@ -26,6 +26,7 @@ fn base_config() -> Config {
         version: "0.1.0".into(),
         manual_connect: false,
         offline: true,
+        reduced_motion: false,
         engine: None,
     }
 }
@@ -66,12 +67,33 @@ fn render_buffer(model: &Model, width: u16, height: u16) -> Buffer {
 }
 
 fn is_piece_glyph(sym: &str) -> bool {
-    let Some(ch) = sym.chars().next() else {
+    let trimmed = sym.trim();
+    if trimmed.is_empty() {
         return false;
-    };
-    let braille = ('\u{2800}'..='\u{28FF}').contains(&ch);
-    let chess = ('\u{2654}'..='\u{265F}').contains(&ch);
-    let ascii = "KQRBNPkqrbnp".contains(ch);
+    }
+    let braille = trimmed
+        .chars()
+        .next()
+        .is_some_and(|ch| ('\u{2800}'..='\u{28FF}').contains(&ch));
+    let chess = trimmed
+        .chars()
+        .next()
+        .is_some_and(|ch| ('\u{2654}'..='\u{265F}').contains(&ch));
+    let ascii = matches!(
+        trimmed,
+        "[K]"
+            | "[Q]"
+            | "[R]"
+            | "[B]"
+            | "[N]"
+            | "[P]"
+            | "[k]"
+            | "[q]"
+            | "[r]"
+            | "[b]"
+            | "[n]"
+            | "[p]"
+    );
     braille || chess || ascii
 }
 
@@ -507,7 +529,7 @@ fn footer_matches_the_exact_spec_string() {
     let text = buffer_text(&buf);
     assert!(
         text.contains(
-            "● offline  click or arrows/Enter · a-h/1-8 · Tab target · v pieces · s skin · Ctrl+R resign · ? help"
+            "● offline  Click/Arrows move · a-h/1-8 · Tab target · v pieces · s skin · ^R resign · ? help"
         ),
         "footer mismatch:\n{text}"
     );

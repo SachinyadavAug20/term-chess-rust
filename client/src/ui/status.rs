@@ -65,11 +65,10 @@ fn render_lobby_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Match footer — preserves the existing hint string so the match screen
-/// keeps its established contract.
+/// Match footer — short enough to fit cleanly under 94 columns on narrow
+/// terminals (e.g. 98-col split screens).
 fn render_match_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
-    let hints =
-        "click or arrows/Enter · a-h/1-8 · Tab target · v pieces · s skin · Ctrl+R resign · ? help";
+    let hints = "Click/Arrows move · a-h/1-8 · Tab target · v pieces · s skin · ^R resign · ? help";
     let prefix: String = match &model.conn {
         ConnStatus::Online { .. } => "● online  ".to_string(),
         ConnStatus::Connecting => "  connecting...  ".to_string(),

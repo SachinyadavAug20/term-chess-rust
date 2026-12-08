@@ -973,6 +973,7 @@ mod tests {
             version: "0.1.0".into(),
             manual_connect: false,
             offline: true,
+            reduced_motion: false,
             engine: None,
         });
         model.screen = Screen::Lobby;

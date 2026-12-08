@@ -110,9 +110,9 @@ impl UiPalette {
         }
     }
 
-    /// Returns true if 24-bit TrueColor should be used.
-    pub fn supports_truecolor() -> bool {
-        matches!(Self::detect(), ColorCapability::TrueColor)
+    /// Returns true if this palette was built for 24-bit TrueColor.
+    pub fn supports_truecolor(&self) -> bool {
+        matches!(self.capacity, ColorCapability::TrueColor)
     }
 
     /// Monochrome fallback — respects NO_COLOR / disabled color.

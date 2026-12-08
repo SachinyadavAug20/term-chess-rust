@@ -1836,6 +1836,7 @@ mod tests {
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,
+            reduced_motion: false,
             engine: None,
         })
     }

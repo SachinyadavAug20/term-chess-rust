@@ -1,303 +1,1013 @@
-//! Crisp Quadrant-Block Staunton chess piece renderer using Unicode
-//! Quadrant Blocks (U+2580–U+259F). Each terminal cell renders a 2×2
-//! sub-pixel grid:
-//!   bit 0 (1): top-left   (sx, sy)
-//!   bit 1 (2): top-right  (sx+1, sy)
-//!   bit 2 (4): bottom-left (sx, sy+1)
-//!   bit 3 (8): bottom-right (sx+1, sy+1)
+//! 4-Tone Outlined TrueColor Staunton chess piece renderer using half-blocks
+//! (U+2580 `▀`). Each terminal cell covers two sprite pixel rows:
+//!   top    = sprite row `cy * 2`
+//!   bottom = sprite row `cy * 2 + 1`
 //!
-//! Pieces are defined as crisp 16×8 Staunton silhouettes for 8×4 tiles
-//! (16×8 sub-pixel canvas, 1:1 mapping) and 12×6 silhouettes for 6×3
-//! tiles (12×6 sub-pixel canvas, 1:1 mapping). All bitmaps keep strict
-//! padding: columns 0-1 and 14-15 and rows 0 and 7 are always empty for
-//! side/top/bottom padding so pieces never touch adjacent tiles:
-//!   - 8×4 tiles: 16×8 bitmap maps 1:1 to quadrant blocks (8 cols × 4 rows)
-//!   - 6×3 tiles: 12×6 bitmap maps 1:1 to quadrant blocks (6 cols × 3 rows)
-//!   - 4×2 tiles: fall back to centered bold Unicode glyphs (handled in board.rs)
+//! Sprite palette codes:
+//!   `.` → transparent (square background)
+//!   `O` → 1px crisp dark outline
+//!   `H` → top-left specular highlight
+//!   `M` → main diffuse body
+//!   `S` → bottom-right shadow / base bevel
 //!
-//! Colors: pure #FFFFFF for White pieces, #111111 for Black pieces,
-//! on square_bg. When `NO_COLOR` is set the foreground is Reset so the
-//! terminal default is used (monochrome fallback).
+//! Cell render rule:
+//!   - if top_rgb == bot_rgb: write `' '` with `bg = top_rgb`
+//!   - else: write `'▀'` with `fg = top_rgb`, `bg = bot_rgb`
+//!
+//! Only `'▀'` and `' '` are ever emitted — `'▄'` is never used, which
+//! eliminates inverted-block bugs permanently.
+//!
+//! On terminals without TrueColor capability the renderer falls back to a
+//! clean centred Unicode glyph (with a grounded shadow row) or ASCII letters.
+//!
+//! Pieces are defined as exact 12×12, 10×10, and 8×8 pixel bitmaps (1:1, zero
+//! scaling). Strict side/top/bottom padding keeps adjacent pieces from ever
+//! colliding.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind};
+use crate::ui::theme::UiPalette;
 use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color as RtColor, Modifier, Style};
 
-// ===== Palette =====
+// ===== 4-tone piece palettes =====
 
-const WHITE_PIECE: (u8, u8, u8) = (0xFF, 0xFF, 0xFF);
-const BLACK_PIECE: (u8, u8, u8) = (0x11, 0x11, 0x11);
+#[derive(Debug, Clone, Copy)]
+struct PiecePalette {
+    outline: RtColor,   // O — 1px crisp dark outline
+    highlight: RtColor, // H — top-left specular highlight
+    midtone: RtColor,   // M — main diffuse body
+    shadow: RtColor,    // S — bottom-right shadow / base bevel
+}
 
-/// Returns the fill color for a piece color.
-/// When `NO_COLOR` is set, returns `Reset` so the terminal's default
-/// foreground is used (monochrome / terminal fallback).
-fn piece_color(color: ChessColor) -> RtColor {
-    if std::env::var("NO_COLOR").is_ok() {
-        return RtColor::Reset;
-    }
+/// White pieces: warm ivory Staunton.
+const WHITE_PALETTE: PiecePalette = PiecePalette {
+    outline: RtColor::Rgb(0x1E, 0x19, 0x16),
+    highlight: RtColor::Rgb(0xFF, 0xFF, 0xFF),
+    midtone: RtColor::Rgb(0xF5, 0xE6, 0xC8),
+    shadow: RtColor::Rgb(0xC8, 0xA8, 0x76),
+};
+
+/// Black pieces: rich slate-indigo Staunton (shows internal detail instead of
+/// a flat black blob).
+const BLACK_PALETTE: PiecePalette = PiecePalette {
+    outline: RtColor::Rgb(0x0B, 0x0C, 0x11),
+    highlight: RtColor::Rgb(0x7A, 0x82, 0xA0),
+    midtone: RtColor::Rgb(0x3D, 0x42, 0x5A),
+    shadow: RtColor::Rgb(0x23, 0x26, 0x38),
+};
+
+fn palette_for(color: ChessColor) -> PiecePalette {
     match color {
-        ChessColor::White => RtColor::Rgb(WHITE_PIECE.0, WHITE_PIECE.1, WHITE_PIECE.2),
-        ChessColor::Black => RtColor::Rgb(BLACK_PIECE.0, BLACK_PIECE.1, BLACK_PIECE.2),
+        ChessColor::White => WHITE_PALETTE,
+        ChessColor::Black => BLACK_PALETTE,
     }
 }
 
-/// 16-entry lookup table: 4-bit mask → Unicode Quadrant Block char.
-/// Bits: 0=top-left, 1=top-right, 2=bottom-left, 3=bottom-right.
-const QUADRANTS: [char; 16] = [
-    ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
-];
-
-/// 16×8 pixel silhouettes for each piece kind (used on 8×4 tiles,
-/// 1:1 mapping to quadrant blocks: 8 cols × 4 rows).
-/// Index = kind as usize: 0=pawn, 1=knight, 2=bishop, 3=rook, 4=queen, 5=king.
-/// Columns 0-1 and 14-15 and rows 0 and 7 are always empty for side/top/bottom
-/// padding so pieces never touch adjacent tiles.
-const PIECE_16X8: [[&str; 8]; 6] = [
-    // Pawn — small round head, narrow neck, flared base.
-    [
-        "................",
-        "........##........",
-        "......######......",
-        "....########....",
-        "....########....",
-        "......######......",
-        "....########....",
-        "..############..",
-    ],
-    // Knight — horse head profile facing left: ear, snout, mane, chest.
-    [
-        "................",
-        ".......###......",
-        "......#####.....",
-        "..##########....",
-        "..####..####....",
-        "......######....",
-        ".....#######....",
-        "..############..",
-    ],
-    // Bishop — pointed mitre with diagonal slit impression, rounded body.
-    [
-        "................",
-        ".......##.......",
-        ".....######.....",
-        "...##########...",
-        "..############..",
-        "......######......",
-        "....########....",
-        "..############..",
-    ],
-    // Rook — castle tower with crenellated top, straight shaft, flared base.
-    [
-        "................",
-        "...##..##..##...",
-        "....########....",
-        ".....######.....",
-        ".....######.....",
-        "....########....",
-        "....########....",
-        "..############..",
-    ],
-    // Queen — coronet with points, elegant waist, wide base.
-    [
-        "................",
-        "..##....##....",
-        "..###.####.###..",
-        "....########....",
-        "....########....",
-        ".....######.....",
-        "....########....",
-        "..############..",
-    ],
-    // King — tallest: high cross crown above coronet, narrow waist, wide base.
-    [
-        "................",
-        ".......##.......",
-        ".....######.....",
-        ".......##.......",
-        "..############..",
-        "....########....",
-        "....########....",
-        "..################",
-    ],
-];
-
-/// 12×6 pixel silhouettes for each piece kind (used on 6×3 tiles,
-/// 1:1 mapping to quadrant blocks: 6 cols × 3 rows).
-/// Index = kind as usize: 0=pawn, 1=knight, 2=bishop, 3=rook, 4=queen, 5=king.
-/// Columns 0-1 and 10-11 and rows 0 and 5 are always empty for side/top/bottom
-/// padding.
-const PIECE_12X6: [[&str; 6]; 6] = [
-    // Pawn — small round head, flared base.
-    [
-        "............",
-        "....####....",
-        ".....##.....",
-        "....####....",
-        "...######...",
-        "..########..",
-    ],
-    // Knight — horse head profile facing left.
-    [
-        "............",
-        "....###.....",
-        "..######....",
-        "..###..###..",
-        ".....####...",
-        "..########..",
-    ],
-    // Bishop — pointed mitre with slit impression.
-    [
-        "............",
-        ".....##.....",
-        "...###.##...",
-        "...######...",
-        "....####....",
-        "..########..",
-    ],
-    // Rook — battlements on straight tower shaft.
-    [
-        "............",
-        "..##..##....",
-        "..######....",
-        "..######....",
-        "..########..",
-        "..########..",
-    ],
-    // Queen — coronet with points, elegant waist, wide base.
-    [
-        "............",
-        "..###..###..",
-        "...######...",
-        "....####....",
-        "...######...",
-        "..########..",
-    ],
-    // King — tallest: cross crown above coronet, narrow waist, wide base.
-    [
-        "............",
-        ".....##.....",
-        ".....##.....",
-        "..######....",
-        "..########..",
-        "..########..",
-    ],
-];
-
-/// Map a 2×2 sub-pixel block to its quadrant block character.
-/// Each terminal cell covers bitmap columns [2*cx, 2*cx+1] and rows
-/// [2*cy, 2*cy+1].
-fn quadrant_char(bitmap: &[&str], cx: usize, cy: usize) -> char {
-    let mut mask: u8 = 0;
-    let sx = cx * 2;
-    let sy = cy * 2;
-
-    // Top-left
-    if bitmap[sy].as_bytes()[sx] == b'#' {
-        mask |= 0x01;
+/// Resolve a sprite palette code to a colour. `.` resolves to the square
+/// background so transparent pixels blend into whatever is beneath the piece.
+fn sprite_rgb(code: char, square_bg: RtColor, palette: PiecePalette) -> RtColor {
+    match code {
+        '.' => square_bg,
+        'O' => palette.outline,
+        'H' => palette.highlight,
+        'M' => palette.midtone,
+        'S' => palette.shadow,
+        _ => square_bg,
     }
-    // Top-right
-    if bitmap[sy].as_bytes()[sx + 1] == b'#' {
-        mask |= 0x02;
-    }
-    // Bottom-left
-    if bitmap[sy + 1].as_bytes()[sx] == b'#' {
-        mask |= 0x04;
-    }
-    // Bottom-right
-    if bitmap[sy + 1].as_bytes()[sx + 1] == b'#' {
-        mask |= 0x08;
-    }
-
-    QUADRANTS[mask as usize]
 }
 
-/// Render a piece into a square rect using Quadrant-Block pixel art.
-/// `rect` is the inner cell area.
-///   - 8×4 tiles: 16×8 bitmap maps 1:1 to quadrant blocks (8 cols × 4 rows)
-///   - 6×3 tiles: 12×6 bitmap maps 1:1 to quadrant blocks (6 cols × 3 rows)
-///   - 4×2 tiles: handled by board.rs with Unicode glyphs
-pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, square_bg: RtColor) {
-    let kind_idx = match piece.kind {
+// ===== Exact sprites (1:1, zero scaling) =====
+
+// Index convention (kind as usize): 0=pawn, 1=knight, 2=bishop, 3=rook,
+// 4=queen, 5=king.
+
+// Tier A — 12×12 pixels (12×6 tiles).
+const PAWN_12: [&str; 12] = [
+    "............",
+    "............",
+    "............",
+    "....OOOO....",
+    "...OHHMSO...",
+    "...OHMSSO...",
+    "....OOOO....",
+    "....OHSO....",
+    "...OHMMSO...",
+    "..OHHMMSSO..",
+    "..OSSSSSSO..",
+    "..OOOOOOOO..",
+];
+const KNIGHT_12: [&str; 12] = [
+    "............",
+    "....OOOO....",
+    "...OHHMSO...",
+    "..OHOMHMSO..",
+    ".OHMMOHMSO..",
+    ".OOOOOHMSO..",
+    "....OHMSSO..",
+    "...OHMMSSO..",
+    "...OHMMSSO..",
+    "..OHHMMSSO..",
+    "..OSSSSSSO..",
+    "..OOOOOOOO..",
+];
+const BISHOP_12: [&str; 12] = [
+    "............",
+    ".....OO.....",
+    "....OHMO....",
+    "...OHMOHO...",
+    "...OHMMOO...",
+    "...OOHSOO...",
+    "....OHSO....",
+    "....OHSO....",
+    "...OHMMSO...",
+    "..OHHMMSSO..",
+    "..OSSSSSSO..",
+    "..OOOOOOOO..",
+];
+const ROOK_12: [&str; 12] = [
+    "............",
+    "............",
+    "..OO.OO.OO..",
+    "..OHMHMHMO..",
+    "..OHHMMSSO..",
+    "...OOHSOO...",
+    "...OHMSSO...",
+    "...OHMSSO...",
+    "...OHMSSO...",
+    "..OHHMMSSO..",
+    "..OSSSSSSO..",
+    "..OOOOOOOO..",
+];
+const QUEEN_12: [&str; 12] = [
+    "............",
+    ".O...OO...O.",
+    ".OO.OHMO.OO.",
+    "..OOHMMHOO..",
+    "..OHHMMSSO..",
+    "...OOHSOO...",
+    "....OHSO....",
+    "....OHSO....",
+    "...OHMMSO...",
+    "..OHHMMSSO..",
+    "..OSSSSSSO..",
+    "..OOOOOOOO..",
+];
+const KING_12: [&str; 12] = [
+    ".....OO.....",
+    "....OHMO....",
+    ".....OO.....",
+    "..OOOMMOOO..",
+    "..OHHMMSSO..",
+    "...OOHSOO...",
+    "....OHSO....",
+    "....OHSO....",
+    "...OHMMSO...",
+    "..OHHMMSSO..",
+    "..OSSSSSSO..",
+    "..OOOOOOOO..",
+];
+
+const PIECES_12: [&[&str; 12]; 6] = [
+    &PAWN_12, &KNIGHT_12, &BISHOP_12, &ROOK_12, &QUEEN_12, &KING_12,
+];
+
+// Tier B — 10×10 pixels (10×5 tiles).
+const PAWN_10: [&str; 10] = [
+    "..........",
+    "..........",
+    "...OOOO...",
+    "..OHHMSO..",
+    "...OOOO...",
+    "...OHSO...",
+    "..OHMMSO..",
+    ".OHHMMSSO.",
+    ".OSSSSSSO.",
+    ".OOOOOOOO.",
+];
+const KNIGHT_10: [&str; 10] = [
+    "..........",
+    "...OOOO...",
+    "..OHOMSO..",
+    ".OHMOHMSO.",
+    ".OOOOHMSO.",
+    "...OHMSSO.",
+    "..OHMMSSO.",
+    ".OHHMMSSO.",
+    ".OSSSSSSO.",
+    ".OOOOOOOO.",
+];
+const BISHOP_10: [&str; 10] = [
+    "....OO....",
+    "...OHMO...",
+    "..OHMOHO..",
+    "..OHMMOO..",
+    "...OHSO...",
+    "...OHSO...",
+    "..OHMMSO..",
+    ".OHHMMSSO.",
+    ".OSSSSSSO.",
+    ".OOOOOOOO.",
+];
+const ROOK_10: [&str; 10] = [
+    "..........",
+    "..O.OO.O..",
+    "..OHMMSO..",
+    "..OSSSSO..",
+    "..OHMSSO..",
+    "..OHMSSO..",
+    "..OHMSSO..",
+    ".OHHMMSSO.",
+    ".OSSSSSSO.",
+    ".OOOOOOOO.",
+];
+const QUEEN_10: [&str; 10] = [
+    "..........",
+    ".O..OO..O.",
+    ".OOOHMOOO.",
+    "..OHMSSO..",
+    "...OHSO...",
+    "...OHSO...",
+    "..OHMMSO..",
+    ".OHHMMSSO.",
+    ".OSSSSSSO.",
+    ".OOOOOOOO.",
+];
+const KING_10: [&str; 10] = [
+    "....OO....",
+    "...OHMO...",
+    "..OOMMOO..",
+    "..OHMSSO..",
+    "...OHSO...",
+    "...OHSO...",
+    "..OHMMSO..",
+    ".OHHMMSSO.",
+    ".OSSSSSSO.",
+    ".OOOOOOOO.",
+];
+
+const PIECES_10: [&[&str; 10]; 6] = [
+    &PAWN_10, &KNIGHT_10, &BISHOP_10, &ROOK_10, &QUEEN_10, &KING_10,
+];
+
+// Tier C — 8×8 pixels (8×4 tiles).
+const PAWN_8: [&str; 8] = [
+    "........", "........", "..OOOO..", "..OHSO..", "...OO...", ".OHMMSO.", ".OSSSSO.", ".OOOOOO.",
+];
+const KNIGHT_8: [&str; 8] = [
+    "........", "..OOOO..", ".OHOMSO.", ".OOOHSO.", "..OHMSO.", ".OHMMSO.", ".OSSSSO.", ".OOOOOO.",
+];
+const BISHOP_8: [&str; 8] = [
+    "...OO...", "..OHMO..", "..OMOO..", "..OHSO..", "..OHSO..", ".OHMMSO.", ".OSSSSO.", ".OOOOOO.",
+];
+const ROOK_8: [&str; 8] = [
+    "........", ".O.OO.O.", ".OHMMSO.", ".OHMSSO.", ".OHMSSO.", ".OHMMSO.", ".OSSSSO.", ".OOOOOO.",
+];
+const QUEEN_8: [&str; 8] = [
+    ".O.OO.O.", ".OOHMOO.", "..OHSO..", "..OHSO..", "..OHSO..", ".OHMMSO.", ".OSSSSO.", ".OOOOOO.",
+];
+const KING_8: [&str; 8] = [
+    "...OO...", "..OHMO..", ".OOMMOO.", "..OHSO..", "..OHSO..", ".OHMMSO.", ".OSSSSO.", ".OOOOOO.",
+];
+
+const PIECES_8: [&[&str; 8]; 6] = [&PAWN_8, &KNIGHT_8, &BISHOP_8, &ROOK_8, &QUEEN_8, &KING_8];
+
+fn sprite_rows(cell_w: u16, cell_h: u16, kind: usize) -> Option<(&'static [&'static str], usize)> {
+    match (cell_w, cell_h) {
+        (12, 6) => Some((PIECES_12[kind], 12)),
+        (10, 5) => Some((PIECES_10[kind], 10)),
+        (8, 4) => Some((PIECES_8[kind], 8)),
+        _ => None,
+    }
+}
+
+/// Map a piece kind to its sprite index.
+fn kind_index(kind: PieceKind) -> usize {
+    match kind {
         PieceKind::Pawn => 0,
         PieceKind::Knight => 1,
         PieceKind::Bishop => 2,
         PieceKind::Rook => 3,
         PieceKind::Queen => 4,
         PieceKind::King => 5,
+    }
+}
+
+// ===== Unicode / ASCII fallback glyphs =====
+
+/// Chess glyph for a piece (Unicode style).
+pub fn piece_glyph(kind: PieceKind, color: ChessColor) -> char {
+    match (kind, color) {
+        (PieceKind::King, ChessColor::White) => '♔',
+        (PieceKind::Queen, ChessColor::White) => '♕',
+        (PieceKind::Rook, ChessColor::White) => '♖',
+        (PieceKind::Bishop, ChessColor::White) => '♗',
+        (PieceKind::Knight, ChessColor::White) => '♘',
+        (PieceKind::Pawn, ChessColor::White) => '♙',
+        (PieceKind::King, ChessColor::Black) => '♚',
+        (PieceKind::Queen, ChessColor::Black) => '♛',
+        (PieceKind::Rook, ChessColor::Black) => '♜',
+        (PieceKind::Bishop, ChessColor::Black) => '♝',
+        (PieceKind::Knight, ChessColor::Black) => '♞',
+        (PieceKind::Pawn, ChessColor::Black) => '♟',
+    }
+}
+
+/// ASCII letter for a piece (ASCII style).
+fn ascii_letter(kind: PieceKind, color: ChessColor) -> char {
+    let ch = match kind {
+        PieceKind::King => 'K',
+        PieceKind::Queen => 'Q',
+        PieceKind::Rook => 'R',
+        PieceKind::Bishop => 'B',
+        PieceKind::Knight => 'N',
+        PieceKind::Pawn => 'P',
     };
-    let color = piece_color(piece.color);
+    match color {
+        ChessColor::White => ch.to_ascii_uppercase(),
+        ChessColor::Black => ch.to_ascii_lowercase(),
+    }
+}
 
-    let cell_w = rect.width as usize;
-    let cell_h = rect.height as usize;
+fn body_color(color: ChessColor) -> RtColor {
+    match color {
+        ChessColor::White => RtColor::Rgb(0xFF, 0xFF, 0xFF),
+        ChessColor::Black => RtColor::Rgb(0x11, 0x11, 0x11),
+    }
+}
 
-    if cell_w == 8 && cell_h == 4 {
-        // 1:1 mapping: 16×8 bitmap → 8×4 quadrant cells
-        let bitmap = PIECE_16X8[kind_idx];
-        for cy in 0..4 {
-            for cx in 0..8 {
-                let ch = quadrant_char(&bitmap, cx, cy);
-                let cell_x = rect.left() + cx as u16;
-                let cell_y = rect.top() + cy as u16;
-                let mut cell = Cell::default();
-                cell.set_symbol(&ch.to_string());
-                cell.set_style(
-                    Style::new()
-                        .fg(color)
-                        .bg(square_bg)
-                        .add_modifier(Modifier::BOLD),
-                );
-                if let Some(cell_ref) =
-                    buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
-                {
-                    *cell_ref = cell;
-                }
+/// Render a centred bold Unicode glyph on the middle row of `rect`.
+pub fn render_unicode_glyph(buf: &mut Buffer, rect: Rect, piece: &Piece, square_bg: RtColor) {
+    let ch = piece_glyph(piece.kind, piece.color);
+    let color = if std::env::var("NO_COLOR").is_ok() {
+        RtColor::Reset
+    } else {
+        body_color(piece.color)
+    };
+    render_char(buf, rect, rect.height / 2, ch.to_string(), color, square_bg);
+}
+
+/// Darken an RGB colour by roughly 22% for grounded shadows. Non-RGB colours
+/// are returned unchanged.
+fn darken22(bg: RtColor) -> RtColor {
+    match bg {
+        RtColor::Rgb(r, g, b) => RtColor::Rgb(
+            (r as u16 * 78 / 100) as u8,
+            (g as u16 * 78 / 100) as u8,
+            (b as u16 * 78 / 100) as u8,
+        ),
+        other => other,
+    }
+}
+
+/// Render the Unicode or ASCII fallback style for a piece inside `rect`.
+/// Unicode: centred bold glyph on the middle row plus a 3-char grounded
+/// shadow (`▀▀▀` in a 22%-darkened shade of `square_bg`) on the row below.
+/// ASCII: centred bold letter (`K` / `k` …).
+pub fn render_fallback_glyph(
+    buf: &mut Buffer,
+    rect: Rect,
+    piece: &Piece,
+    square_bg: RtColor,
+    style: crate::config::PieceStyle,
+) {
+    match style {
+        crate::config::PieceStyle::Ascii => {
+            let ch = ascii_letter(piece.kind, piece.color);
+            let symbol = format!("[{ch}]");
+            let color = if std::env::var("NO_COLOR").is_ok() {
+                RtColor::Reset
+            } else {
+                body_color(piece.color)
+            };
+            let glyph_w = symbol.chars().count() as u16;
+            let px = rect.left() + rect.width.saturating_sub(glyph_w) / 2;
+            let py = rect.top() + rect.height / 2;
+            let mut cell = Cell::default();
+            cell.set_symbol(&symbol);
+            cell.set_style(
+                Style::new()
+                    .fg(color)
+                    .bg(square_bg)
+                    .add_modifier(Modifier::BOLD),
+            );
+            if let Some(cell_ref) = buf.cell_mut(Position::from((px, py))) {
+                *cell_ref = cell;
             }
         }
-    } else if cell_w == 6 && cell_h == 3 {
-        // 1:1 mapping: 12×6 bitmap → 6×3 quadrant cells
-        let bitmap = PIECE_12X6[kind_idx];
-        for cy in 0..3 {
-            for cx in 0..6 {
-                let ch = quadrant_char(&bitmap, cx, cy);
-                let cell_x = rect.left() + cx as u16;
-                let cell_y = rect.top() + cy as u16;
-                let mut cell = Cell::default();
-                cell.set_symbol(&ch.to_string());
-                cell.set_style(
-                    Style::new()
-                        .fg(color)
-                        .bg(square_bg)
-                        .add_modifier(Modifier::BOLD),
-                );
-                if let Some(cell_ref) =
-                    buf.cell_mut(ratatui::layout::Position::from((cell_x, cell_y)))
-                {
-                    *cell_ref = cell;
+        _ => {
+            let ch = piece_glyph(piece.kind, piece.color);
+            let color = if std::env::var("NO_COLOR").is_ok() {
+                RtColor::Reset
+            } else {
+                body_color(piece.color)
+            };
+            render_char(buf, rect, rect.height / 2, ch.to_string(), color, square_bg);
+            // Grounded 3-char shadow on the row directly below the piece.
+            if rect.height >= 2 {
+                let shadow_y = rect.top() + rect.height / 2 + 1;
+                if shadow_y < rect.bottom() {
+                    let shadow_x = rect.left().saturating_add(rect.width.saturating_sub(3) / 2);
+                    let shadow_color = darken22(square_bg);
+                    for dx in 0..3u16 {
+                        let x = shadow_x.saturating_add(dx);
+                        if x < rect.right() {
+                            let mut cell = Cell::default();
+                            cell.set_symbol("▀");
+                            cell.set_style(Style::new().fg(shadow_color).bg(square_bg));
+                            if let Some(cell_ref) = buf.cell_mut(Position::from((x, shadow_y))) {
+                                *cell_ref = cell;
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    // 4×2 tiles: handled by board.rs with Unicode glyphs
+}
+
+fn render_char(
+    buf: &mut Buffer,
+    rect: Rect,
+    row_within_cell: u16,
+    symbol: String,
+    fg: RtColor,
+    bg: RtColor,
+) {
+    let glyph_w = symbol.chars().count() as u16;
+    let px = rect.left() + rect.width.saturating_sub(glyph_w) / 2;
+    let py = rect.top().saturating_add(row_within_cell);
+    let style = Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD);
+    let mut cell = Cell::default();
+    cell.set_symbol(&symbol);
+    cell.set_style(style);
+    let rect = Rect {
+        x: px,
+        y: py,
+        width: glyph_w.max(1),
+        height: 1,
+    };
+    for x in rect.left()..rect.right() {
+        if let Some(cell_ref) = buf.cell_mut(Position::from((x, py))) {
+            *cell_ref = cell.clone();
+        }
+    }
+}
+
+// ===== TrueColor half-block engine =====
+
+/// Render a piece into a square rect using 4-tone outlined TrueColor
+/// half-blocks. `rect` is the inner cell area.
+///
+/// Supported 1:1 mappings (sprite pixels → terminal cells, each cell covers
+/// two pixel rows):
+///   - 12×6 tiles: 12×12 sprite (6 cell rows × 12 cell cols)
+///   - 10×5 tiles: 10×10 sprite (5 cell rows × 10 cell cols)
+///   - 8×4 tiles:  8×8 sprite (4 cell rows × 8 cell cols)
+///
+/// Anything smaller falls back to the clean Unicode glyph style.
+pub fn render_piece_to_square(
+    buf: &mut Buffer,
+    rect: Rect,
+    piece: &Piece,
+    square_bg: RtColor,
+    theme: &UiPalette,
+) {
+    if !theme.supports_truecolor() {
+        render_unicode_glyph(buf, rect, piece, square_bg);
+        return;
+    }
+
+    let palette = palette_for(piece.color);
+    let kind = kind_index(piece.kind);
+    let (bitmap, _px_w) = match sprite_rows(rect.width, rect.height, kind) {
+        Some(b) => b,
+        None => {
+            render_unicode_glyph(buf, rect, piece, square_bg);
+            return;
+        }
+    };
+
+    for cy in 0..rect.height as usize {
+        let top_row = cy * 2;
+        let bot_row = cy * 2 + 1;
+        for cx in 0..rect.width as usize {
+            let top_code = bitmap[top_row].as_bytes()[cx] as char;
+            let bot_code = bitmap[bot_row].as_bytes()[cx] as char;
+            let top_rgb = sprite_rgb(top_code, square_bg, palette);
+            let bot_rgb = sprite_rgb(bot_code, square_bg, palette);
+
+            let cell_x = rect.left() + cx as u16;
+            let cell_y = rect.top() + cy as u16;
+            let mut cell = Cell::default();
+            if top_rgb == bot_rgb {
+                cell.set_symbol(" ");
+                cell.set_style(Style::new().bg(top_rgb));
+            } else {
+                cell.set_symbol("▀");
+                cell.set_style(Style::new().fg(top_rgb).bg(bot_rgb));
+            }
+            if let Some(cell_ref) = buf.cell_mut(Position::from((cell_x, cell_y))) {
+                *cell_ref = cell;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chess::board::Color as ChessColor;
+    use crate::config::{ColorChoice, Config, PieceStyle, UrlSource};
+    use crate::model::Model;
+    use crate::protocol::{MatchFound, ServerEvent, TimeControl, User};
+    use crate::ui::board;
+    use crate::update::update;
+    use crate::view;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    fn base_config() -> Config {
+        Config {
+            server_url: "ws://127.0.0.1:8080/ws".into(),
+            username: "t".into(),
+            url_source: UrlSource::Default,
+            ascii: false,
+            color: ColorChoice::Always,
+            piece_style: PieceStyle::Pixel,
+            version: "t".into(),
+            manual_connect: false,
+            offline: false,
+            reduced_motion: false,
+            engine: None,
+        }
+    }
+
+    fn light_square_bg() -> RtColor {
+        RtColor::Rgb(0xD2, 0xBC, 0x96)
+    }
+
+    fn all_pieces() -> Vec<Piece> {
+        use crate::chess::board::PieceKind;
+        let kinds = [
+            PieceKind::Pawn,
+            PieceKind::Knight,
+            PieceKind::Bishop,
+            PieceKind::Rook,
+            PieceKind::Queen,
+            PieceKind::King,
+        ];
+        kinds
+            .into_iter()
+            .flat_map(|k| {
+                [
+                    Piece {
+                        kind: k,
+                        color: ChessColor::White,
+                    },
+                    Piece {
+                        kind: k,
+                        color: ChessColor::Black,
+                    },
+                ]
+            })
+            .collect()
+    }
+
+    fn white_pieces() -> Vec<Piece> {
+        use crate::chess::board::PieceKind;
+        [
+            PieceKind::Pawn,
+            PieceKind::Knight,
+            PieceKind::Bishop,
+            PieceKind::Rook,
+            PieceKind::Queen,
+            PieceKind::King,
+        ]
+        .into_iter()
+        .map(|k| Piece {
+            kind: k,
+            color: ChessColor::White,
+        })
+        .collect()
+    }
+
+    fn buf_text(buf: &Buffer) -> String {
+        let mut out = String::new();
+        let area = buf.area();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn signature(buf: &Buffer) -> String {
+        let mut out = String::new();
+        let area = buf.area();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                let cell = &buf[(x, y)];
+                out.push_str(cell.symbol());
+                out.push(':');
+                out.push_str(&format!("{:?}", cell.fg));
+                out.push(':');
+                out.push_str(&format!("{:?}", cell.bg));
+                out.push(';');
+            }
+        }
+        out
+    }
+
+    fn check_tier<const N: usize>(label: &str, pieces: &[&[&str; N]], size: usize) {
+        for bitmap in pieces.iter() {
+            assert_eq!(bitmap.len(), size, "{label} sprite has wrong row count");
+            for row in bitmap.iter() {
+                assert_eq!(
+                    row.len(),
+                    size,
+                    "{label} sprite row has wrong width: {row:?}"
+                );
+                assert!(
+                    row.chars().all(|c| ".OHMS".contains(c)),
+                    "{label} sprite contains invalid code in {row:?}"
+                );
+            }
+        }
+    }
 
     #[test]
-    fn quadrant_char_maps_correctly() {
-        let empty = ["................"; 8];
-        assert_eq!(quadrant_char(&empty, 0, 0), ' ');
-        assert_eq!(quadrant_char(&empty, 7, 3), ' ');
-
-        let mut s = ["................"; 8];
-        s[0] = "#.................";
-        assert_eq!(quadrant_char(&s, 0, 0), '▘');
-
-        let mut s = ["................"; 8];
-        s[0] = "##................";
-        s[1] = "##................";
-        assert_eq!(quadrant_char(&s, 0, 0), '█');
+    fn sprite_dimensions_and_palette_codes() {
+        check_tier("12", &PIECES_12, 12);
+        check_tier("10", &PIECES_10, 10);
+        check_tier("8", &PIECES_8, 8);
     }
+
+    #[test]
+    fn rendered_pieces_are_pairwise_distinct() {
+        let theme = UiPalette::color();
+        let bg = light_square_bg();
+        for (cell_w, cell_h) in [(12u16, 6u16), (10, 5), (8, 4)] {
+            let mut sigs = Vec::new();
+            for piece in white_pieces() {
+                let mut buf = Buffer::empty(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cell_w,
+                    height: cell_h,
+                });
+                render_piece_to_square(
+                    &mut buf,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: cell_w,
+                        height: cell_h,
+                    },
+                    &piece,
+                    bg,
+                    &theme,
+                );
+                sigs.push(signature(&buf));
+            }
+            for i in 0..sigs.len() {
+                for j in (i + 1)..sigs.len() {
+                    assert_ne!(
+                        sigs[i], sigs[j],
+                        "pieces {i} and {j} collide at {cell_w}×{cell_h}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rendered_piece_uses_4_tones_and_half_blocks_only() {
+        let theme = UiPalette::color();
+        let bg = light_square_bg();
+        for (cell_w, cell_h) in [(12u16, 6u16), (10, 5), (8, 4)] {
+            for piece in white_pieces() {
+                let mut buf = Buffer::empty(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cell_w,
+                    height: cell_h,
+                });
+                render_piece_to_square(
+                    &mut buf,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: cell_w,
+                        height: cell_h,
+                    },
+                    &piece,
+                    bg,
+                    &theme,
+                );
+                let mut colours: Vec<RtColor> = Vec::new();
+                let area = buf.area();
+                for y in 0..area.height {
+                    for x in 0..area.width {
+                        let cell = &buf[(x, y)];
+                        let symbol = cell.symbol();
+                        assert!(
+                            symbol == " " || symbol == "▀",
+                            "illegal symbol {symbol:?} in {piece:?} at {cell_w}×{cell_h}"
+                        );
+                        assert_ne!(symbol, "▄");
+                        for colour in [cell.fg, cell.bg] {
+                            if colour != bg && !colours.contains(&colour) {
+                                colours.push(colour);
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    colours.len() >= 3,
+                    "piece {piece:?} at {cell_w}×{cell_h} renders fewer than 3 non-background colours: {colours:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn black_pieces_are_not_flat_blobs() {
+        let theme = UiPalette::color();
+        let bg = light_square_bg();
+        for piece in all_pieces() {
+            if piece.color != ChessColor::Black {
+                continue;
+            }
+            let mut buf = Buffer::empty(Rect {
+                x: 0,
+                y: 0,
+                width: 12,
+                height: 6,
+            });
+            render_piece_to_square(
+                &mut buf,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 12,
+                    height: 6,
+                },
+                &piece,
+                bg,
+                &theme,
+            );
+            let mut colours: Vec<RtColor> = Vec::new();
+            for y in 0..6 {
+                for x in 0..12 {
+                    let cell = &buf[(x, y)];
+                    for colour in [cell.fg, cell.bg] {
+                        if colour != bg && !colours.contains(&colour) {
+                            colours.push(colour);
+                        }
+                    }
+                }
+            }
+            assert!(
+                colours.len() >= 3,
+                "black piece {piece:?} is a flat blob: {colours:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn board_tile_scaling_thresholds() {
+        let mut m = Model::new(base_config());
+        update(&mut m, Msg::Connect);
+        update(
+            &mut m,
+            Msg::ServerEvent(ServerEvent::MatchFound(MatchFound {
+                match_id: "m1".into(),
+                rated: true,
+                color: "white".into(),
+                you: User {
+                    user_id: "u1".into(),
+                    username: "sachin".into(),
+                    rating: 1420,
+                    games_played: 10,
+                    wins: 5,
+                    losses: 3,
+                    draws: 2,
+                    is_bot: false,
+                    legend_id: String::new(),
+                    style_tag: String::new(),
+                },
+                opponent: User {
+                    user_id: "u2".into(),
+                    username: "magnus".into(),
+                    rating: 1495,
+                    games_played: 12,
+                    wins: 6,
+                    losses: 4,
+                    draws: 2,
+                    is_bot: false,
+                    legend_id: String::new(),
+                    style_tag: String::new(),
+                },
+                time_control: TimeControl {
+                    initial_ms: 600_000,
+                    increment_ms: 0,
+                },
+                started_at: "t".into(),
+            })),
+        );
+        assert_eq!(
+            board::geometry(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 50
+                },
+                &m
+            )
+            .cell_w,
+            12
+        );
+        assert_eq!(
+            board::geometry(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 84,
+                    height: 42
+                },
+                &m
+            )
+            .cell_w,
+            10
+        );
+        assert_eq!(
+            board::geometry(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 68,
+                    height: 34
+                },
+                &m
+            )
+            .cell_w,
+            8
+        );
+        assert_eq!(
+            board::geometry(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 52,
+                    height: 26
+                },
+                &m
+            )
+            .cell_w,
+            6
+        );
+        assert_eq!(
+            board::geometry(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 40,
+                    height: 20
+                },
+                &m
+            )
+            .cell_w,
+            4
+        );
+    }
+
+    fn offline_match_model() -> Model {
+        let mut config = base_config();
+        config.offline = true;
+        let mut m = Model::new(config);
+        update(&mut m, Msg::Connect);
+        m.lobby.mode = crate::model::LobbyMode::LegendSelect {
+            selected_idx: 0,
+            play_as: crate::model::PlayColor::White,
+        };
+        update(&mut m, Msg::Lobby(crate::message::LobbyMsg::StartBotMatch));
+        m
+    }
+
+    #[test]
+    fn match_screen_98x48_renders_pixel_tiles_and_full_footer() {
+        let m = offline_match_model();
+        let mut buf = Buffer::empty(Rect {
+            x: 0,
+            y: 0,
+            width: 98,
+            height: 48,
+        });
+        view::render(
+            &mut buf,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 98,
+                height: 48,
+            },
+            &m,
+            0,
+        );
+        let text = buf_text(&buf);
+        assert!(!text.contains('▄'), "inverted block glyph leaked: {text}");
+        assert!(
+            text.contains('▀'),
+            "half-block pixel tiles missing at 98×48: {text}"
+        );
+        let footer = text.lines().nth(44).unwrap_or("");
+        let trimmed = footer.trim_end();
+        assert!(
+            trimmed.ends_with("? help"),
+            "footer truncated at 98 cols: {trimmed:?}"
+        );
+        assert!(
+            trimmed.contains("^R resign"),
+            "resign hint missing: {trimmed:?}"
+        );
+        assert!(
+            trimmed.contains("● offline"),
+            "offline prefix missing: {trimmed:?}"
+        );
+        assert!(
+            trimmed.contains("Click/Arrows move"),
+            "move hint missing: {trimmed:?}"
+        );
+    }
+
+    #[test]
+    fn match_screen_140x52_renders_pixel_tiles_cleanly() {
+        let m = offline_match_model();
+        let mut buf = Buffer::empty(Rect {
+            x: 0,
+            y: 0,
+            width: 140,
+            height: 52,
+        });
+        view::render(
+            &mut buf,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 140,
+                height: 52,
+            },
+            &m,
+            0,
+        );
+        let text = buf_text(&buf);
+        assert!(!text.contains('▄'), "inverted block glyph leaked: {text}");
+        assert!(
+            text.contains('▀'),
+            "half-block pixel tiles missing at 140×52: {text}"
+        );
+        let footer = text.lines().nth(48).unwrap_or("");
+        assert!(
+            footer.trim_end().ends_with("? help"),
+            "footer truncated at 140 cols: {:?}",
+            footer.trim_end()
+        );
+    }
+
+    #[test]
+    fn board_title_has_no_piece_emoji() {
+        let m = offline_match_model();
+        let mut buf = Buffer::empty(Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 40,
+        });
+        view::render(
+            &mut buf,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 40,
+            },
+            &m,
+            0,
+        );
+        let text = buf_text(&buf);
+        assert!(
+            text.contains("board · pixel · Tournament Green"),
+            "board title missing: {text}"
+        );
+        assert!(
+            !text.contains(" ♟ board"),
+            "piece emoji leaked into board title: {text}"
+        );
+    }
+
+    use crate::message::Msg;
 }

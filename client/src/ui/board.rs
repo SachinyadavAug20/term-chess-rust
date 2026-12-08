@@ -4,10 +4,10 @@
 //!
 //! Render-only: never mutates `Model`.
 
-use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
+use crate::chess::board::{Piece, Square};
 use crate::config::PieceStyle;
 use crate::model::Model;
-use crate::ui::pieces::render_piece_to_square;
+use crate::ui::pieces::{render_fallback_glyph, render_piece_to_square};
 use crate::ui::theme::{BoardPalette, Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -37,17 +37,37 @@ pub struct BoardGeometry {
 }
 
 /// Choose the largest geometry that fits, prioritising detailed pixel-art
-/// tiles at large sizes and falling back to Unicode glyphs when compact.
-fn pick_cell_geometry(inner_w: u16, inner_h: u16) -> CellGeom {
-    let candidates = [(8u16, 4u16), (6, 3), (4, 2)];
-    for (cell_w, cell_h) in candidates {
-        if inner_w >= 8 * cell_w + 4 && inner_h >= 8 * cell_h + 2 {
-            return CellGeom { cell_w, cell_h };
+/// tiles at large sizes and falling back to centred Unicode glyphs on very
+/// small terminals. Cell geometry is always visually square (2:1 col:row).
+/// Thresholds are measured against the board panel area (including its
+/// frame), so an 8×4 tile needs a ~68×34 panel, a 10×5 tile ~84×42, and a
+/// 12×6 tile ~100×50.
+fn pick_cell_geometry(panel_w: u16, panel_h: u16) -> CellGeom {
+    if panel_w >= 100 && panel_h >= 50 {
+        CellGeom {
+            cell_w: 12,
+            cell_h: 6,
         }
-    }
-    CellGeom {
-        cell_w: 4,
-        cell_h: 2,
+    } else if panel_w >= 84 && panel_h >= 42 {
+        CellGeom {
+            cell_w: 10,
+            cell_h: 5,
+        }
+    } else if panel_w >= 68 && panel_h >= 34 {
+        CellGeom {
+            cell_w: 8,
+            cell_h: 4,
+        }
+    } else if panel_w >= 52 && panel_h >= 26 {
+        CellGeom {
+            cell_w: 6,
+            cell_h: 3,
+        }
+    } else {
+        CellGeom {
+            cell_w: 4,
+            cell_h: 2,
+        }
     }
 }
 
@@ -63,7 +83,7 @@ fn inner_of(panel: Rect) -> Rect {
 /// Compute board geometry from the board panel area (including its frame).
 pub fn geometry(panel: Rect, model: &Model) -> BoardGeometry {
     let inner = inner_of(panel);
-    let geom = pick_cell_geometry(inner.width, inner.height);
+    let geom = pick_cell_geometry(panel.width, panel.height);
     let board_w = BOARD_SIZE as u16 * geom.cell_w;
     let board_h = BOARD_SIZE as u16 * geom.cell_h;
     let board_x = inner
@@ -168,7 +188,7 @@ impl BoardWidget {
         let palette = model.board.board_skin.palette();
 
         let title = format!(
-            " ♟ board · {} · {} ",
+            "board · {} · {} ",
             model.config.piece_style,
             model.board.board_skin.name()
         );
@@ -182,9 +202,6 @@ impl BoardWidget {
         block.render(area, buf);
 
         let g = geometry(area, model);
-        if g.board_w == 0 || g.board_h == 0 {
-            return;
-        }
 
         // Top file coordinates.
         for file in 0..8u8 {
@@ -221,6 +238,21 @@ impl BoardWidget {
                 .render(
                     Rect {
                         x: g.board_x - 2,
+                        y: left_y,
+                        width: 2,
+                        height: 1,
+                    },
+                    buf,
+                );
+            }
+
+            // Right rank gutter — only when width permits. Wide panels leave
+            // spare space to the right of the centred board; mirror the rank
+            // labels there so the gutter stays tight (2 cols) on both sides.
+            if g.board_x + g.board_w + 3 <= area.right() {
+                Paragraph::new(Line::from(Span::styled(" 8", theme.style(Role::Muted)))).render(
+                    Rect {
+                        x: g.board_x + g.board_w,
                         y: left_y,
                         width: 2,
                         height: 1,
@@ -286,15 +318,14 @@ impl BoardWidget {
                     };
                     match model.config.piece_style {
                         PieceStyle::Pixel => {
-                            render_piece_to_square(buf, cell_rect, &piece, bg);
+                            render_piece_to_square(buf, cell_rect, &piece, bg, theme);
                         }
                         PieceStyle::Unicode | PieceStyle::Ascii => {
-                            render_glyph(
+                            render_fallback_glyph(
                                 buf,
                                 cell_rect,
                                 &piece,
                                 bg,
-                                theme,
                                 model.config.piece_style,
                             );
                         }
@@ -471,69 +502,6 @@ fn render_material_bar(
             cell.set_style(theme.style(Role::Fg).fg(color));
         }
     }
-}
-
-fn render_glyph(
-    buf: &mut Buffer,
-    cell_rect: Rect,
-    piece: &Piece,
-    bg: RtColor,
-    theme: &UiPalette,
-    style: PieceStyle,
-) {
-    // ASCII uses bracketed letters (`[K]` / `[q]`) so pieces read clearly in
-    // terminals without Unicode or Braille fonts. Unicode keeps single glyphs.
-    let glyph = match style {
-        PieceStyle::Ascii => match (piece.kind, piece.color) {
-            (PieceKind::King, ChessColor::White) => "[K]",
-            (PieceKind::Queen, ChessColor::White) => "[Q]",
-            (PieceKind::Rook, ChessColor::White) => "[R]",
-            (PieceKind::Bishop, ChessColor::White) => "[B]",
-            (PieceKind::Knight, ChessColor::White) => "[N]",
-            (PieceKind::Pawn, ChessColor::White) => "[P]",
-            (PieceKind::King, ChessColor::Black) => "[k]",
-            (PieceKind::Queen, ChessColor::Black) => "[q]",
-            (PieceKind::Rook, ChessColor::Black) => "[r]",
-            (PieceKind::Bishop, ChessColor::Black) => "[b]",
-            (PieceKind::Knight, ChessColor::Black) => "[n]",
-            (PieceKind::Pawn, ChessColor::Black) => "[p]",
-        },
-        _ => match (piece.kind, piece.color) {
-            (PieceKind::King, ChessColor::White) => "♔",
-            (PieceKind::Queen, ChessColor::White) => "♕",
-            (PieceKind::Rook, ChessColor::White) => "♖",
-            (PieceKind::Bishop, ChessColor::White) => "♗",
-            (PieceKind::Knight, ChessColor::White) => "♘",
-            (PieceKind::Pawn, ChessColor::White) => "♙",
-            (PieceKind::King, ChessColor::Black) => "♚",
-            (PieceKind::Queen, ChessColor::Black) => "♛",
-            (PieceKind::Rook, ChessColor::Black) => "♜",
-            (PieceKind::Bishop, ChessColor::Black) => "♝",
-            (PieceKind::Knight, ChessColor::Black) => "♞",
-            (PieceKind::Pawn, ChessColor::Black) => "♟",
-        },
-    };
-    let body_color = if std::env::var("NO_COLOR").is_ok() {
-        RtColor::Reset
-    } else if piece.color == ChessColor::White {
-        RtColor::Rgb(0xFF, 0xFF, 0xFF)
-    } else {
-        RtColor::Rgb(0x11, 0x11, 0x11)
-    };
-    let glyph_w = glyph.chars().count() as u16;
-    let px = cell_rect.left() + cell_rect.width.saturating_sub(glyph_w) / 2;
-    let py = cell_rect.top() + cell_rect.height / 2;
-    let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
-    style = style.add_modifier(Modifier::BOLD);
-    Paragraph::new(Span::styled(glyph, style)).render(
-        Rect {
-            x: px,
-            y: py,
-            width: glyph_w.max(1),
-            height: 1,
-        },
-        buf,
-    );
 }
 
 /// Expose the skin palette for the sidebar/status widgets.
