@@ -262,7 +262,7 @@ fn resign_modal_rect(area: Rect) -> Option<Rect> {
     })
 }
 
-fn game_over_modal_rect(area: Rect) -> Option<Rect> {
+pub(crate) fn game_over_modal_rect(area: Rect) -> Option<Rect> {
     let w = u16::min(46, area.width.saturating_sub(2));
     let x = area.left() + (area.width.saturating_sub(w)) / 2;
     let y = area.top() + area.height / 4;

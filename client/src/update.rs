@@ -828,6 +828,34 @@ fn handle_mouse_input(model: &mut Model, event: crossterm::event::MouseEvent) {
     let col = event.column;
     let row = event.row;
 
+    // Game over modal button clicks take priority over board clicks.
+    if model.screen == Screen::Match && model.board.game_over.shown {
+        let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
+        if let Some(modal) =
+            crate::view::game_over_modal_rect(ratatui::layout::Rect::new(0, 0, tw, th))
+        {
+            if col >= modal.left()
+                && col < modal.right()
+                && row >= modal.top()
+                && row < modal.bottom()
+            {
+                let mx = modal.left();
+                // Buttons: "[r] rematch   [l] lobby   [q] quit" on the bottom text line(s).
+                if row >= modal.top() + 5 && row < modal.bottom() - 1 {
+                    if col >= mx + 2 && col < mx + 15 {
+                        let _ = update_board(model, BoardMsg::Rematch);
+                    } else if col >= mx + 16 && col < mx + 25 {
+                        let _ = update_board(model, BoardMsg::LobbyFromGameOver);
+                    } else if col >= mx + 26 && col < mx + 34 {
+                        model.should_quit = true;
+                    }
+                    return;
+                }
+                return; // click on modal but not on a button
+            }
+        }
+    }
+
     match model.screen {
         Screen::Match => {
             if let Some(sq) = screen_to_square(model, col, row) {
