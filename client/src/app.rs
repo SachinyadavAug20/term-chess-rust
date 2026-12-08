@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::message::Msg;
 use crate::model::{ConnState, Model, Screen};
 use crate::net::ws::WsClient;
+use crate::ui::anim::Effects;
 use crate::view;
 use crossterm::execute;
 use crossterm::terminal::{
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// Target render interval (60 FPS ≈ 16 ms).
@@ -94,6 +95,8 @@ impl App {
         }
         let mut tick_count: u64 = 0;
         let mut quit = false;
+        let mut effects = Effects::new();
+        let mut last_frame = Instant::now();
 
         let _ = terminal.draw(|frame| {
             let size = frame.area();
@@ -192,10 +195,16 @@ impl App {
 
             tick_count += 1;
             if needs_render || processed > 0 {
+                let events: Vec<crate::model::AnimEvent> =
+                    std::mem::take(&mut model.board.anim_events);
+                let elapsed = last_frame.elapsed();
+                last_frame = Instant::now();
                 let _ = terminal.draw(|frame| {
                     let size = frame.area();
                     let buf = frame.buffer_mut();
                     view::render(buf, size, &model, tick_count);
+                    effects.spawn(&events, size, &model);
+                    effects.process(elapsed, buf, size);
                 });
             }
         }

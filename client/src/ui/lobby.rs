@@ -175,7 +175,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, tick: 
     let hint = if lobby.join_input {
         " Enter join · Esc cancel"
     } else if lobby.disconnected {
-        " disconnected · retrying · Esc"
+        " disconnected · retrying · Play vs Legend → offline bot · Esc"
     } else {
         " j/k or ↑↓ move · Enter select · ? help · q quit"
     };
@@ -233,6 +233,7 @@ mod tests {
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,
+            engine: None,
         });
         model.screen = Screen::Lobby;
         model.lobby.rating = 1200;

@@ -78,6 +78,7 @@ async fn e2e_auth_handshake() {
         version: "test".into(),
         manual_connect: false,
         offline: false,
+        engine: None,
     });
     model.screen = Screen::Lobby;
 

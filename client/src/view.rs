@@ -35,24 +35,30 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                 // Hide chat in offline mode; give vertical space to history.
                 Layout::default()
                     .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(5), Constraint::Min(0)])
+                    .constraints([
+                        Constraint::Length(4),
+                        Constraint::Min(0),
+                        Constraint::Length(4),
+                    ])
                     .split(bchunks[1])
             } else {
                 Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
-                        Constraint::Length(5),
+                        Constraint::Length(4),
                         Constraint::Min(0),
+                        Constraint::Length(4),
                         Constraint::Length(8),
                     ])
                     .split(bchunks[1])
             };
-            render_match_header(buf, right_chunks[0], model, &theme);
+            render_player_bar(buf, right_chunks[0], model, &theme, false);
             history::HistoryWidget::render(buf, right_chunks[1], model, &theme);
+            render_player_bar(buf, right_chunks[2], model, &theme, true);
             if !model.config.offline {
                 chat::ChatWidget::render(
                     buf,
-                    right_chunks[2],
+                    right_chunks[3],
                     model,
                     &theme,
                     matches!(model.board.focus, crate::model::FocusMode::Chat),
@@ -71,128 +77,198 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
         help::HelpOverlay::render(buf, area, &theme);
     }
     if model.board.resign_confirm.shown {
-        render_resign_confirm(buf, area, &theme);
+        if let Some(rect) = resign_modal_rect(area) {
+            render_resign_confirm(buf, rect, &theme);
+        }
     }
     if model.board.game_over.shown {
-        render_game_over(buf, area, model, &theme);
+        if let Some(rect) = game_over_modal_rect(area) {
+            render_game_over(buf, rect, model, &theme);
+        }
     }
     if model.error.is_some() {
         render_error(buf, area, model, &theme);
     }
 }
 
-fn render_match_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+fn render_player_bar(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, is_me: bool) {
     use crate::chess::board::{Color, PieceKind};
     use crate::ui::theme::PIECE_MATERIAL;
+    use ratatui::style::Modifier;
+    use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+
     let b = &model.board;
-    let opp = if b.opponent_is_bot {
-        if model.config.offline {
-            format!(" [OFFLINE BOT · {}]", b.opponent_name)
-        } else {
-            format!(" [BOT · {}]", b.opponent_name)
-        }
-    } else {
-        format!(" {}", b.opponent_name)
-    };
-    let w_min = b.clocks_white_ms / 60_000;
-    let w_sec = (b.clocks_white_ms % 60_000) / 1000;
-    let b_min = b.clocks_black_ms / 60_000;
-    let b_sec = (b.clocks_black_ms % 60_000) / 1000;
-    let me = model
-        .user
-        .as_ref()
-        .map(|u| u.username.as_str())
-        .unwrap_or("you");
     let my_color = b.my_color.unwrap_or(Color::White);
-    // Opponent clock = the clock of the player who is NOT me.
-    let (opp_min, opp_sec) = if my_color == Color::White {
-        (b_min, b_sec)
+    let player_color = if is_me {
+        my_color
     } else {
-        (w_min, w_sec)
+        match my_color {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        }
     };
-    // My clock = my own clock.
-    let (my_min, my_sec) = if my_color == Color::White {
-        (w_min, w_sec)
+    let clock_ms = match player_color {
+        Color::White => b.clocks_white_ms,
+        Color::Black => b.clocks_black_ms,
+    };
+    let captured: &[PieceKind] = match player_color {
+        Color::White => &b.captured_black,
+        Color::Black => &b.captured_white,
+    };
+    let opp_captured: &[PieceKind] = match player_color {
+        Color::White => &b.captured_white,
+        Color::Black => &b.captured_black,
+    };
+    let name = if is_me {
+        model
+            .user
+            .as_ref()
+            .map(|u| u.username.clone())
+            .unwrap_or_else(|| "you".to_string())
+    } else if b.opponent_name.is_empty() {
+        "opponent".to_string()
     } else {
-        (b_min, b_sec)
+        b.opponent_name.clone()
     };
-    let turn = if model.config.offline && b.local_bot_active {
-        if b.side_to_move == b.my_color.unwrap_or(Color::White) {
-            "  your turn"
+    let bot_badge = if !is_me && b.opponent_is_bot {
+        " [BOT]"
+    } else {
+        ""
+    };
+
+    let is_turn = b.side_to_move == player_color && !b.game_over.shown;
+    let indicator = if is_me {
+        if is_turn {
+            "● YOUR TURN"
         } else {
-            "  bot thinking"
+            ""
+        }
+    } else if is_turn {
+        if b.local_bot_active || b.opponent_is_bot {
+            "◌ THINKING..."
+        } else {
+            "● THEIR TURN"
         }
     } else {
         ""
     };
-    // Material score from "my" perspective (captured_black = opp pieces I captured).
-    let my_material: u32 = b
-        .captured_black
-        .iter()
-        .map(|k| PIECE_MATERIAL[*k as usize])
-        .sum();
-    let opp_material: u32 = b
-        .captured_white
-        .iter()
-        .map(|k| PIECE_MATERIAL[*k as usize])
-        .sum();
-    let material_delta = my_material as i32 - opp_material as i32;
-    let material_text = match material_delta.cmp(&0) {
-        std::cmp::Ordering::Greater => format!(" +{material_delta}"),
-        std::cmp::Ordering::Less => format!(" {material_delta}"),
-        std::cmp::Ordering::Equal => "".to_string(),
+
+    let title_style = if is_turn {
+        theme.style(Role::Success).add_modifier(Modifier::BOLD)
+    } else {
+        theme.style(Role::Fg)
     };
-    // Captured piece symbols: my captures shown as black pieces, opp captures as white pieces.
-    let captured_letters: String = b
-        .captured_black
+    let border_style = if is_turn {
+        theme.style(Role::Success)
+    } else {
+        theme.style(Role::Border)
+    };
+
+    let captured_glyphs: String = captured
         .iter()
-        .map(|k| match k {
-            PieceKind::Pawn => "♟",
-            PieceKind::Knight => "♞",
-            PieceKind::Bishop => "♝",
-            PieceKind::Rook => "♜",
-            PieceKind::Queen => "♛",
-            PieceKind::King => "♚",
+        .map(|k| match (k, player_color) {
+            (PieceKind::Pawn, Color::White) => "♟",
+            (PieceKind::Knight, Color::White) => "♞",
+            (PieceKind::Bishop, Color::White) => "♝",
+            (PieceKind::Rook, Color::White) => "♜",
+            (PieceKind::Queen, Color::White) => "♛",
+            (PieceKind::King, Color::White) => "♚",
+            (PieceKind::Pawn, Color::Black) => "♙",
+            (PieceKind::Knight, Color::Black) => "♘",
+            (PieceKind::Bishop, Color::Black) => "♗",
+            (PieceKind::Rook, Color::Black) => "♖",
+            (PieceKind::Queen, Color::Black) => "♕",
+            (PieceKind::King, Color::Black) => "♔",
         })
         .collect();
-    let opp_captured_letters: String = b
-        .captured_white
+    let mine: u32 = captured.iter().map(|k| PIECE_MATERIAL[*k as usize]).sum();
+    let theirs: u32 = opp_captured
         .iter()
-        .map(|k| match k {
-            PieceKind::Pawn => "♙",
-            PieceKind::Knight => "♘",
-            PieceKind::Bishop => "♗",
-            PieceKind::Rook => "♖",
-            PieceKind::Queen => "♕",
-            PieceKind::King => "♔",
-        })
-        .collect();
+        .map(|k| PIECE_MATERIAL[*k as usize])
+        .sum();
+    let advantage = match (mine as i32 - theirs as i32).cmp(&0) {
+        std::cmp::Ordering::Greater => format!(" +{}", mine as i32 - theirs as i32),
+        std::cmp::Ordering::Less => format!(" {}", mine as i32 - theirs as i32),
+        std::cmp::Ordering::Equal => String::new(),
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style);
+    let inner = block.inner(area);
+    block.render(area, buf);
+
+    let clock = format_clock(clock_ms);
     let lines = vec![
         Line::from(vec![
-            Span::styled(opp, theme.style(Role::Fg)),
-            Span::styled(
-                format!("   {opp_min}:{opp_sec:02}"),
-                theme.style(Role::Accent),
-            ),
+            Span::styled(format!(" {name}{bot_badge}"), title_style),
+            Span::styled(format!("  {indicator}"), theme.style(Role::Success)),
         ]),
         Line::from(vec![
-            Span::styled(format!(" {me}  {turn}"), theme.style(Role::Fg)),
+            Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
             Span::styled(
-                format!("   {my_min}:{my_sec:02}"),
-                theme.style(Role::Accent),
+                format!("  {captured_glyphs}{advantage}"),
+                theme.style(Role::Muted),
             ),
-        ]),
-        Line::from(vec![
-            Span::styled("  Captured: ", theme.style(Role::Muted)),
-            Span::styled(
-                format!("{captured_letters}{material_text} "),
-                theme.style(Role::Accent),
-            ),
-            Span::styled(opp_captured_letters, theme.style(Role::Muted)),
         ]),
     ];
-    let text: ratatui::text::Text = lines.into_iter().collect();
-    Paragraph::new(text).render(area, buf);
+    Paragraph::new(lines).render(inner, buf);
+}
+
+fn format_clock(ms: i32) -> String {
+    let total = ms.max(0) / 1000;
+    let m = total / 60;
+    let s = total % 60;
+    format!("{m:02}:{s:02}")
+}
+
+pub fn board_panel_rect(area: Rect, _model: &Model) -> Rect {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(0), Constraint::Length(4)])
+        .split(area);
+    let bchunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+        .split(chunks[0]);
+    bchunks[0]
+}
+
+fn resign_modal_rect(area: Rect) -> Option<Rect> {
+    let w = u16::min(32, area.width.saturating_sub(2));
+    let x = area.left() + (area.width.saturating_sub(w)) / 2;
+    let y = area.top() + area.height / 3;
+    Some(Rect {
+        x,
+        y,
+        width: w,
+        height: 6,
+    })
+}
+
+fn game_over_modal_rect(area: Rect) -> Option<Rect> {
+    let w = u16::min(46, area.width.saturating_sub(2));
+    let x = area.left() + (area.width.saturating_sub(w)) / 2;
+    let y = area.top() + area.height / 4;
+    Some(Rect {
+        x,
+        y,
+        width: w,
+        height: 9,
+    })
+}
+
+/// The rect of the active modal popup, if one is open. Used by the animation
+/// layer to play the entrance effect over the exact same area.
+pub fn modal_rect(area: Rect, model: &Model) -> Option<Rect> {
+    if model.board.game_over.shown {
+        game_over_modal_rect(area)
+    } else if model.board.resign_confirm.shown {
+        resign_modal_rect(area)
+    } else {
+        None
+    }
 }
 
 fn render_connect(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
@@ -327,18 +403,24 @@ fn render_command_palette(buf: &mut Buffer, area: Rect, model: &Model, theme: &T
     }
 }
 
-fn render_resign_confirm(buf: &mut Buffer, area: Rect, theme: &Theme) {
-    let w = u16::min(32, area.width.saturating_sub(2));
-    let x = area.left() + (area.width.saturating_sub(w)) / 2;
-    let y = area.top() + area.height / 3;
-    let rect = Rect {
-        x,
-        y,
-        width: w,
-        height: 6,
+/// Paint a solid modal background so content behind the popup cannot bleed
+/// through. Uses the deep charcoal canvas colour (`#18181B`) in colour mode.
+fn fill_modal_bg(buf: &mut Buffer, rect: Rect, theme: &Theme) {
+    use ratatui::style::{Color, Style};
+    let bg = if theme.bg == Color::Reset {
+        Color::Reset
+    } else {
+        Color::Rgb(0x18, 0x18, 0x1B)
     };
+    ratatui::widgets::Block::default()
+        .style(Style::new().bg(bg))
+        .render(rect, buf);
+}
+
+fn render_resign_confirm(buf: &mut Buffer, rect: Rect, theme: &Theme) {
     // Clear first so nothing bleeds through.
     Clear.render(rect, buf);
+    fill_modal_bg(buf, rect, theme);
     let inner = frame(buf, rect, Some("resign"), theme.style(Role::Warn));
     let lines: Vec<Line> = vec![
         Line::from(""),
@@ -366,19 +448,11 @@ fn render_resign_confirm(buf: &mut Buffer, area: Rect, theme: &Theme) {
     }
 }
 
-fn render_game_over(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+fn render_game_over(buf: &mut Buffer, rect: Rect, model: &Model, theme: &Theme) {
     let go = &model.board.game_over;
-    let w = u16::min(46, area.width.saturating_sub(2));
-    let x = area.left() + (area.width.saturating_sub(w)) / 2;
-    let y = area.top() + area.height / 4;
-    let rect = Rect {
-        x,
-        y,
-        width: w,
-        height: 9,
-    };
     // Clear first so nothing bleeds through.
     Clear.render(rect, buf);
+    fill_modal_bg(buf, rect, theme);
     let inner = frame(buf, rect, Some("game over"), theme.style(Role::Error));
     let my_delta = go.rating_delta;
     let delta_text = if model.config.offline {

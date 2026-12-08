@@ -60,6 +60,7 @@ impl GlyphSet {
 pub fn frame(buf: &mut Buffer, area: Rect, title: Option<&str>, style: Style) -> Rect {
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(ratatui::widgets::BorderType::Rounded)
         .border_style(style)
         .title(title.unwrap_or(""))
         .title_style(style);

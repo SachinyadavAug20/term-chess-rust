@@ -1,69 +1,160 @@
 //! Board widget: high-contrast chessboard with coordinates, legal-move dots,
-//! check highlight, move flash, and 2.5D sub-pixel piece sprites.
+//! capture brackets, check highlight, last-move tint, and Braille/Unicode/
+//! half-block piece rendering. Board colours come from the active skin.
+//!
 //! Render-only: never mutates `Model`.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind, Square};
 use crate::config::PieceStyle;
 use crate::model::Model;
-use crate::ui::pieces::render_piece_to_square;
-use crate::ui::theme::{
-    Role, Theme, BOARD_CHECK, BOARD_CURSOR, BOARD_DARK, BOARD_FLASH, BOARD_LAST_MOVE_DARK,
-    BOARD_LAST_MOVE_LIGHT, BOARD_LEGAL_CAPTURE, BOARD_LEGAL_EMPTY, BOARD_LIGHT, BOARD_SELECTED,
-};
+use crate::ui::pieces::{render_block_piece, render_piece_to_square};
+use crate::ui::theme::{BoardPalette, Role, Theme};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color as RtColor, Modifier};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget};
 
-// Terminal character cells are ~2x taller than wide.
-// Cell sizes:
-//   Large:  8 cols × 4 rows → 8×8 pixel canvas per square
-//   Medium: 6 cols × 3 rows → 6×6 pixel canvas per square
-//   Compact: 4 cols × 2 rows → fallback to Unicode glyphs
 const BOARD_SIZE: u8 = 8;
-const CELL_W_LARGE: u16 = 8;
-const CELL_H_LARGE: u16 = 4;
-const CELL_W_MEDIUM: u16 = 6;
-const CELL_H_MEDIUM: u16 = 3;
-const CELL_W_COMPACT: u16 = 4;
-const CELL_H_COMPACT: u16 = 2;
 
-/// Selected cell geometry based on available width.
-#[derive(Clone, Copy)]
-struct CellGeom {
-    cell_w: u16,
-    cell_h: u16,
+/// Cell geometry for one board square.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellGeom {
+    pub cell_w: u16,
+    pub cell_h: u16,
 }
 
-/// Choose cell geometry to fill the panel while staying visually square (2:1 col:row).
-fn pick_cell_geometry(inner_width: u16) -> CellGeom {
-    // Board needs 8 * cell_w columns + 4 padding (2 on each side).
-    if inner_width >= 8 * CELL_W_LARGE + 4 {
-        CellGeom {
-            cell_w: CELL_W_LARGE,
-            cell_h: CELL_H_LARGE,
+/// Resolved board geometry within a panel.
+#[derive(Debug, Clone, Copy)]
+pub struct BoardGeometry {
+    pub board_x: u16,
+    pub board_y: u16,
+    pub board_w: u16,
+    pub board_h: u16,
+    pub cell_w: u16,
+    pub cell_h: u16,
+    pub flipped: bool,
+}
+
+/// Choose the largest geometry that fits, prioritising the detailed Braille
+/// tiles at large sizes and falling back to Unicode glyphs when compact.
+fn pick_cell_geometry(inner_w: u16, inner_h: u16) -> CellGeom {
+    let candidates = [(8u16, 4u16), (6, 3), (4, 2)];
+    for (cell_w, cell_h) in candidates {
+        if inner_w >= 8 * cell_w + 4 && inner_h >= 8 * cell_h + 2 {
+            return CellGeom { cell_w, cell_h };
         }
-    } else if inner_width >= 8 * CELL_W_MEDIUM + 4 {
-        CellGeom {
-            cell_w: CELL_W_MEDIUM,
-            cell_h: CELL_H_MEDIUM,
-        }
-    } else {
-        CellGeom {
-            cell_w: CELL_W_COMPACT,
-            cell_h: CELL_H_COMPACT,
-        }
+    }
+    CellGeom {
+        cell_w: 4,
+        cell_h: 2,
     }
 }
 
-/// The board widget renders an 8x8 grid with pieces, coordinates, and highlights.
+fn inner_of(panel: Rect) -> Rect {
+    Rect {
+        x: panel.x.saturating_add(1),
+        y: panel.y.saturating_add(1),
+        width: panel.width.saturating_sub(2),
+        height: panel.height.saturating_sub(2),
+    }
+}
+
+/// Compute board geometry from the board panel area (including its frame).
+pub fn geometry(panel: Rect, model: &Model) -> BoardGeometry {
+    let inner = inner_of(panel);
+    let geom = pick_cell_geometry(inner.width, inner.height);
+    let board_w = BOARD_SIZE as u16 * geom.cell_w;
+    let board_h = BOARD_SIZE as u16 * geom.cell_h;
+    let board_x = inner
+        .left()
+        .saturating_add(inner.width.saturating_sub(board_w) / 2);
+    let board_y = inner
+        .top()
+        .saturating_add(inner.height.saturating_sub(board_h + 2) / 2 + 1);
+    BoardGeometry {
+        board_x,
+        board_y,
+        board_w,
+        board_h,
+        cell_w: geom.cell_w,
+        cell_h: geom.cell_h,
+        flipped: !model.board.orientation_white_bottom,
+    }
+}
+
+/// Screen cell rect for a board square, used by animations and mouse input.
+pub fn square_rect(panel: Rect, model: &Model, sq: Square) -> Option<Rect> {
+    let g = geometry(panel, model);
+    if g.cell_w == 0 || g.cell_h == 0 {
+        return None;
+    }
+    let display_file = sq.file();
+    let display_rank = sq.rank();
+    let file = if g.flipped {
+        7 - display_file
+    } else {
+        display_file
+    };
+    let rank = if g.flipped {
+        display_rank
+    } else {
+        7 - display_rank
+    };
+    Some(Rect {
+        x: g.board_x + file as u16 * g.cell_w,
+        y: g.board_y + rank as u16 * g.cell_h,
+        width: g.cell_w,
+        height: g.cell_h,
+    })
+}
+
+/// Map a terminal cell to a board square, if it lands inside the board.
+pub fn square_at(panel: Rect, model: &Model, col: u16, row: u16) -> Option<Square> {
+    let g = geometry(panel, model);
+    if g.cell_w == 0 || g.cell_h == 0 {
+        return None;
+    }
+    if col < g.board_x
+        || col >= g.board_x + g.board_w
+        || row < g.board_y
+        || row >= g.board_y + g.board_h
+    {
+        return None;
+    }
+    let file = (col - g.board_x) / g.cell_w;
+    let rank = (row - g.board_y) / g.cell_h;
+    if file >= 8 || rank >= 8 {
+        return None;
+    }
+    let display_file = if g.flipped { 7 - file } else { file };
+    let display_rank = if g.flipped { rank } else { 7 - rank };
+    Some(Square((display_rank * 8 + display_file) as u8))
+}
+
+fn rgb(theme: &Theme, (r, g, b): (u8, u8, u8)) -> RtColor {
+    if theme.bg == RtColor::Reset {
+        RtColor::Reset
+    } else {
+        RtColor::Rgb(r, g, b)
+    }
+}
+
+fn piece_at(model: &Model, square: Square) -> Option<Piece> {
+    model.board.board().piece_at(square)
+}
+
+fn king_square(model: &Model) -> Option<Square> {
+    use crate::chess::engine::Engine;
+    let engine = Engine::from_fen_or_start(&model.board.fen);
+    engine.king_square(model.board.side_to_move)
+}
+
+/// The board widget renders an 8×8 grid with pieces, coordinates, highlights.
 pub struct BoardWidget;
 
 impl BoardWidget {
-    /// Render the board into the given area.
     pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
-        let _ascii = model.config.ascii;
         let flipped = !model.board.orientation_white_bottom;
         let cursor = model.board.cursor_square;
         let selection = model.board.selected_square;
@@ -71,347 +162,408 @@ impl BoardWidget {
         let last_move_from = model.board.last_move_from;
         let last_move_to = model.board.last_move_to;
         let in_check = model.board.in_check;
+        let flash_active = model
+            .board
+            .move_flash_at
+            .map(|t| t.elapsed().as_millis() < 180)
+            .unwrap_or(false);
         let flash_from = model.board.move_flash_from;
         let flash_to = model.board.move_flash_to;
+        let palette = model.board.board_skin.palette();
 
         let title = if model.board.opponent_is_bot {
             if model.config.offline {
-                format!(" [OFFLINE BOT · {}]", model.board.opponent_name)
+                format!(" ♟ offline · {} ", model.board.opponent_name)
             } else {
-                format!(" [BOT · {}]", model.board.opponent_name)
+                format!(" ♟ [BOT · {}] ", model.board.opponent_name)
             }
         } else {
-            " board ".to_string()
+            format!(" ♟ board · {} ", model.board.board_skin.name())
         };
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.style(Role::Border))
             .title(Span::styled(title, theme.style(Role::Accent)))
             .title_style(theme.style(Role::Accent));
-        let inner_area = block.inner(area);
+        let inner = block.inner(area);
         block.render(area, buf);
 
-        let geom = pick_cell_geometry(inner_area.width);
-        let use_2d = geom.cell_h >= 3; // 2.5D rendering needs at least 3 rows
+        let g = geometry(area, model);
+        if g.board_w == 0 || g.board_h == 0 {
+            return;
+        }
+        let use_braille = g.cell_h >= 3;
 
-        let board_w = BOARD_SIZE as u16 * geom.cell_w;
-        let board_h = BOARD_SIZE as u16 * geom.cell_h;
-        let board_x = inner_area.left() + (inner_area.width.saturating_sub(board_w + 4)) / 2;
-        let board_y = inner_area.top() + (inner_area.height.saturating_sub(board_h + 2)) / 2;
-
-        // Top file coordinates — centered exactly over each column.
+        // Top file coordinates.
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
-            let cx = board_x + (file as u16) * geom.cell_w + geom.cell_w / 2;
-            let rect = Rect {
-                x: cx,
-                y: board_y.saturating_sub(1),
-                width: 1,
-                height: 1,
-            };
-            Paragraph::new(Line::from(Span::styled(
-                ch.to_string(),
-                theme.style(Role::Muted),
-            )))
-            .render(rect, buf);
+            let cx = g.board_x + file as u16 * g.cell_w + g.cell_w / 2;
+            if cx < inner.right() {
+                Paragraph::new(Line::from(Span::styled(
+                    ch.to_string(),
+                    theme.style(Role::Muted),
+                )))
+                .render(
+                    Rect {
+                        x: cx,
+                        y: g.board_y.saturating_sub(1),
+                        width: 1,
+                        height: 1,
+                    },
+                    buf,
+                );
+            }
         }
 
-        // Render each rank.
         for rank in 0..8u8 {
             let display_rank = if flipped { rank } else { 7 - rank };
             let rank_label = (b'1' + display_rank) as char;
+            let left_y = g.board_y + rank as u16 * g.cell_h + g.cell_h / 2;
 
-            // Left rank coordinate — centered vertically on middle row of cell.
-            let left_y = board_y + (rank as u16) * geom.cell_h + geom.cell_h / 2;
-            let left_rect = Rect {
-                x: board_x.saturating_sub(2),
-                y: left_y,
-                width: 2,
-                height: 1,
-            };
-            Paragraph::new(Line::from(Span::styled(
-                format!("{rank_label}"),
-                theme.style(Role::Muted),
-            )))
-            .render(left_rect, buf);
+            if g.board_x >= 2 {
+                Paragraph::new(Line::from(Span::styled(
+                    format!("{rank_label}"),
+                    theme.style(Role::Muted),
+                )))
+                .render(
+                    Rect {
+                        x: g.board_x - 2,
+                        y: left_y,
+                        width: 2,
+                        height: 1,
+                    },
+                    buf,
+                );
+            }
 
             for file in 0..8u8 {
                 let display_file = if flipped { 7 - file } else { file };
-                let sq_idx = (display_rank * 8 + display_file) as usize;
-                let square = Square(sq_idx as u8);
-
-                let x = board_x + (file as u16) * geom.cell_w;
-                let y = board_y + (rank as u16) * geom.cell_h;
+                let square = Square(display_rank * 8 + display_file);
+                let x = g.board_x + file as u16 * g.cell_w;
+                let y = g.board_y + rank as u16 * g.cell_h;
 
                 let is_light = (display_rank + display_file) % 2 == 0;
-                let base_color = if is_light { BOARD_LIGHT } else { BOARD_DARK };
-                let mut bg = RtColor::Rgb(base_color.0, base_color.1, base_color.2);
+                let base = if is_light {
+                    palette.light
+                } else {
+                    palette.dark
+                };
+                let mut bg = rgb(theme, base);
 
-                // Move flash (amber tint).
-                if let Some(f) = flash_from {
-                    if f == square {
-                        bg = RtColor::Rgb(BOARD_FLASH.0, BOARD_FLASH.1, BOARD_FLASH.2);
-                    }
+                if flash_active && (flash_from == Some(square) || flash_to == Some(square)) {
+                    bg = rgb(theme, palette.flash);
                 }
-                if let Some(t) = flash_to {
-                    if t == square {
-                        bg = RtColor::Rgb(BOARD_FLASH.0, BOARD_FLASH.1, BOARD_FLASH.2);
-                    }
-                }
-
-                // Last move tint (olive/ochre).
-                if let Some(from) = last_move_from {
-                    if from == square {
-                        let lm_color = if is_light {
-                            BOARD_LAST_MOVE_LIGHT
-                        } else {
-                            BOARD_LAST_MOVE_DARK
-                        };
-                        bg = RtColor::Rgb(lm_color.0, lm_color.1, lm_color.2);
-                    }
-                }
-                if let Some(to) = last_move_to {
-                    if to == square {
-                        let lm_color = if is_light {
-                            BOARD_LAST_MOVE_LIGHT
-                        } else {
-                            BOARD_LAST_MOVE_DARK
-                        };
-                        bg = RtColor::Rgb(lm_color.0, lm_color.1, lm_color.2);
-                    }
-                }
-
-                // Check highlight (crimson on king).
-                if in_check {
-                    if let Some(king_sq) = find_king_square(model, square) {
-                        if king_sq == square {
-                            bg = RtColor::Rgb(BOARD_CHECK.0, BOARD_CHECK.1, BOARD_CHECK.2);
-                        }
-                    }
-                }
-
-                // Selection highlight (amber).
-                if let Some(sel) = selection {
-                    if sel == square {
-                        bg = RtColor::Rgb(BOARD_SELECTED.0, BOARD_SELECTED.1, BOARD_SELECTED.2);
-                    }
-                }
-
-                // Cursor highlight (gold).
-                if Some(square) == Some(cursor) {
-                    bg = RtColor::Rgb(BOARD_CURSOR.0, BOARD_CURSOR.1, BOARD_CURSOR.2);
-                }
-
-                // Fill cell background.
-                let bg_style = theme.style(Role::Bg).bg(bg);
-                for dy in 0..geom.cell_h {
-                    let row_rect = Rect {
-                        x,
-                        y: y + dy,
-                        width: geom.cell_w,
-                        height: 1,
+                if last_move_from == Some(square) || last_move_to == Some(square) {
+                    let lm = if is_light {
+                        palette.last_move_light
+                    } else {
+                        palette.last_move_dark
                     };
-                    Line::from(Span::styled(" ".repeat(geom.cell_w as usize), bg_style))
-                        .render(row_rect, buf);
+                    bg = rgb(theme, lm);
+                }
+                if in_check && king_square(model) == Some(square) {
+                    bg = rgb(theme, palette.check);
+                }
+                if selection == Some(square) {
+                    bg = rgb(theme, palette.selected);
+                }
+                if cursor == square {
+                    bg = rgb(theme, palette.cursor);
                 }
 
-                // Render piece using Braille sub-pixel renderer or fallback Unicode glyph.
-                if let Some(piece) = board_piece_at(model, square) {
+                let bg_style = theme.style(Role::Bg).bg(bg);
+                for dy in 0..g.cell_h {
+                    Line::from(Span::styled(" ".repeat(g.cell_w as usize), bg_style)).render(
+                        Rect {
+                            x,
+                            y: y + dy,
+                            width: g.cell_w,
+                            height: 1,
+                        },
+                        buf,
+                    );
+                }
+
+                if let Some(piece) = piece_at(model, square) {
+                    let cell_rect = Rect {
+                        x,
+                        y,
+                        width: g.cell_w,
+                        height: g.cell_h,
+                    };
                     match model.config.piece_style {
-                        PieceStyle::Braille if use_2d => {
-                            let cell_rect = Rect {
-                                x,
-                                y,
-                                width: geom.cell_w,
-                                height: geom.cell_h,
-                            };
+                        PieceStyle::Braille if use_braille => {
                             render_piece_to_square(buf, cell_rect, &piece, bg);
                         }
-                        _ => {
-                            // Compact: centered bold Unicode/ASCII glyph.
-                            let glyph = match model.config.piece_style {
-                                PieceStyle::Ascii => match (piece.kind, piece.color) {
-                                    (PieceKind::King, ChessColor::White) => "K",
-                                    (PieceKind::Queen, ChessColor::White) => "Q",
-                                    (PieceKind::Rook, ChessColor::White) => "R",
-                                    (PieceKind::Bishop, ChessColor::White) => "B",
-                                    (PieceKind::Knight, ChessColor::White) => "N",
-                                    (PieceKind::Pawn, ChessColor::White) => "P",
-                                    (PieceKind::King, ChessColor::Black) => "k",
-                                    (PieceKind::Queen, ChessColor::Black) => "q",
-                                    (PieceKind::Rook, ChessColor::Black) => "r",
-                                    (PieceKind::Bishop, ChessColor::Black) => "b",
-                                    (PieceKind::Knight, ChessColor::Black) => "n",
-                                    (PieceKind::Pawn, ChessColor::Black) => "p",
-                                },
-                                _ => match (piece.kind, piece.color) {
-                                    (PieceKind::King, ChessColor::White) => "♔",
-                                    (PieceKind::Queen, ChessColor::White) => "♕",
-                                    (PieceKind::Rook, ChessColor::White) => "♖",
-                                    (PieceKind::Bishop, ChessColor::White) => "♗",
-                                    (PieceKind::Knight, ChessColor::White) => "♘",
-                                    (PieceKind::Pawn, ChessColor::White) => "♙",
-                                    (PieceKind::King, ChessColor::Black) => "♚",
-                                    (PieceKind::Queen, ChessColor::Black) => "♛",
-                                    (PieceKind::Rook, ChessColor::Black) => "♜",
-                                    (PieceKind::Bishop, ChessColor::Black) => "♝",
-                                    (PieceKind::Knight, ChessColor::Black) => "♞",
-                                    (PieceKind::Pawn, ChessColor::Black) => "♟",
-                                },
-                            };
-                            let body_color = if piece.color == ChessColor::White {
-                                RtColor::Rgb(0xFF, 0xFF, 0xFF)
-                            } else {
-                                RtColor::Rgb(0x11, 0x11, 0x11)
-                            };
-                            let px = x + geom.cell_w / 2;
-                            let py = y + geom.cell_h / 2;
-                            let piece_rect = Rect {
-                                x: px,
-                                y: py,
-                                width: 1,
-                                height: 1,
-                            };
-                            let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
-                            style = style.add_modifier(Modifier::BOLD);
-                            Paragraph::new(Span::styled(glyph, style)).render(piece_rect, buf);
+                        PieceStyle::Block if g.cell_w >= 4 && g.cell_h >= 2 => {
+                            render_block_piece(buf, cell_rect, &piece, bg);
+                        }
+                        PieceStyle::Block => {
+                            render_block_fallback(buf, cell_rect, &piece, bg, theme);
+                        }
+                        PieceStyle::Unicode | PieceStyle::Ascii => {
+                            render_glyph(
+                                buf,
+                                cell_rect,
+                                &piece,
+                                bg,
+                                theme,
+                                model.config.piece_style,
+                            );
+                        }
+                        PieceStyle::Braille => {
+                            // Too small for Braille: fall back to the Unicode glyph.
+                            render_glyph(buf, cell_rect, &piece, bg, theme, PieceStyle::Unicode);
                         }
                     }
                 }
 
-                // Render legal move target on middle row.
                 if legal_targets.contains(&square) {
-                    let has_piece = board_piece_at(model, square).is_some();
-                    let dot_color = if has_piece {
-                        RtColor::Rgb(
-                            BOARD_LEGAL_CAPTURE.0,
-                            BOARD_LEGAL_CAPTURE.1,
-                            BOARD_LEGAL_CAPTURE.2,
-                        )
+                    let has_piece = piece_at(model, square).is_some();
+                    if has_piece {
+                        // Capture brackets in red.
+                        let color = rgb(theme, palette.legal_capture);
+                        let style = theme.style(Role::Fg).fg(color).bg(bg);
+                        let y = y + g.cell_h / 2;
+                        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
+                            cell.set_symbol("[");
+                            cell.set_style(style);
+                        }
+                        let rx = x + g.cell_w.saturating_sub(1);
+                        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((rx, y))) {
+                            cell.set_symbol("]");
+                            cell.set_style(style);
+                        }
                     } else {
-                        RtColor::Rgb(
-                            BOARD_LEGAL_EMPTY.0,
-                            BOARD_LEGAL_EMPTY.1,
-                            BOARD_LEGAL_EMPTY.2,
-                        )
-                    };
-                    let dot = if has_piece { "⬤" } else { "●" };
-                    let dot_x = x + geom.cell_w / 2;
-                    let dot_y = y + geom.cell_h / 2;
-                    let dot_rect = Rect {
-                        x: dot_x,
-                        y: dot_y,
-                        width: 1,
-                        height: 1,
-                    };
-                    Paragraph::new(Span::styled(
-                        dot,
-                        theme.style(Role::Fg).fg(dot_color).bg(bg),
-                    ))
-                    .render(dot_rect, buf);
+                        let color = rgb(theme, palette.legal_empty);
+                        let dot = "●";
+                        let dx = x + g.cell_w / 2;
+                        let dy = y + g.cell_h / 2;
+                        Paragraph::new(Span::styled("", theme.style(Role::Fg))).render(
+                            Rect {
+                                x: dx,
+                                y: dy,
+                                width: 1,
+                                height: 1,
+                            },
+                            buf,
+                        );
+                        Paragraph::new(Span::styled(dot, theme.style(Role::Fg).fg(color).bg(bg)))
+                            .render(
+                                Rect {
+                                    x: dx,
+                                    y: dy,
+                                    width: 1,
+                                    height: 1,
+                                },
+                                buf,
+                            );
+                    }
                 }
             }
-
-            // Right rank coordinate — centered vertically.
-            let right_rect = Rect {
-                x: board_x + board_w,
-                y: left_y,
-                width: 2,
-                height: 1,
-            };
-            Paragraph::new(Line::from(Span::styled(
-                format!("{rank_label}"),
-                theme.style(Role::Muted),
-            )))
-            .render(right_rect, buf);
         }
 
-        // Bottom file coordinates — centered exactly under each column.
+        // Bottom file coordinates.
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
-            let cx = board_x + (file as u16) * geom.cell_w + geom.cell_w / 2;
-            let rect = Rect {
-                x: cx,
-                y: board_y + board_h,
-                width: 1,
-                height: 1,
-            };
-            Paragraph::new(Line::from(Span::styled(
-                ch.to_string(),
-                theme.style(Role::Muted),
-            )))
-            .render(rect, buf);
+            let cx = g.board_x + file as u16 * g.cell_w + g.cell_w / 2;
+            if cx < inner.right() {
+                Paragraph::new(Line::from(Span::styled(
+                    ch.to_string(),
+                    theme.style(Role::Muted),
+                )))
+                .render(
+                    Rect {
+                        x: cx,
+                        y: g.board_y + g.board_h,
+                        width: 1,
+                        height: 1,
+                    },
+                    buf,
+                );
+            }
         }
-
-        // Thinking indicator.
-        if model.board.bot_thinking && model.board.opponent_is_bot {
-            let think_txt = format!(" {} is thinking...", model.board.opponent_name);
-            let think_rect = Rect {
-                x: board_x,
-                y: board_y + board_h + 1,
-                width: inner_area.width,
-                height: 1,
-            };
-            Paragraph::new(Line::from(Span::styled(
-                think_txt,
-                theme.style(Role::Accent),
-            )))
-            .render(think_rect, buf);
-        }
-
-        // Turn indicator.
-        let turn_txt = if model.board.my_color == Some(model.board.side_to_move) {
-            " Your turn "
-        } else {
-            " Opponent's turn "
-        };
-        let turn_role = if model.board.my_color == Some(model.board.side_to_move) {
-            Role::Success
-        } else {
-            Role::Muted
-        };
-        let turn_rect = Rect {
-            x: board_x,
-            y: board_y + board_h + 2,
-            width: inner_area.width,
-            height: 1,
-        };
-        Paragraph::new(Line::from(Span::styled(turn_txt, theme.style(turn_role))))
-            .render(turn_rect, buf);
 
         // Promotion picker hint.
         if model.board.promotion_overlay {
-            let promo_txt = " [Q] Queen   [R] Rook   [B] Bishop   [N] Knight ";
-            let promo_rect = Rect {
-                x: board_x,
-                y: board_y + board_h + 3,
-                width: inner_area.width,
+            let hint = " [Q] Queen  [R] Rook  [B] Bishop  [N] Knight ";
+            let rect = Rect {
+                x: g.board_x,
+                y: g.board_y + g.board_h + 1,
+                width: inner.width.min(g.board_w + 4),
                 height: 1,
             };
+            Paragraph::new(Line::from(Span::styled(hint, theme.style(Role::Accent))))
+                .render(rect, buf);
+        }
+
+        // Pending square-typing file, e.g. `e_`.
+        if let Some(file) = model.board.square_typing_file {
+            let hint = format!(" {file}_ ");
+            let rect = Rect {
+                x: inner.left(),
+                y: inner.bottom().saturating_sub(1),
+                width: hint.len() as u16,
+                height: 1,
+            };
+            Paragraph::new(Line::from(Span::styled(hint, theme.style(Role::Highlight))))
+                .render(rect, buf);
+        }
+
+        // 1-column material advantage bar, toggled with `e`.
+        if model.board.show_material {
+            render_material_bar(buf, inner, g, model, theme, &palette);
+        }
+
+        // Check banner.
+        if in_check {
+            let banner = " CHECK! ";
+            let w = banner.chars().count() as u16;
+            let x = g.board_x + g.board_w.saturating_sub(w) / 2;
+            let y = if g.board_y > inner.top() {
+                g.board_y - 1
+            } else {
+                g.board_y
+            };
             Paragraph::new(Line::from(Span::styled(
-                promo_txt,
-                theme.style(Role::Accent),
+                banner,
+                theme
+                    .style(Role::Error)
+                    .fg(RtColor::Rgb(0xFF, 0xFF, 0xFF))
+                    .bg(rgb(theme, palette.check))
+                    .add_modifier(Modifier::BOLD),
             )))
-            .render(promo_rect, buf);
+            .render(
+                Rect {
+                    x,
+                    y,
+                    width: w,
+                    height: 1,
+                },
+                buf,
+            );
         }
     }
 }
 
-/// Look up the piece at a square by parsing the FEN in the model.
-fn board_piece_at(model: &Model, square: Square) -> Option<Piece> {
-    let board = crate::chess::board::parse_fen(&model.board.fen).ok()?;
-    board.piece_at(square)
-}
-
-/// Find a king on the given square (for check highlighting).
-fn find_king_square(model: &Model, square: Square) -> Option<Square> {
-    let board = crate::chess::board::parse_fen(&model.board.fen).ok()?;
-    if let Some(piece) = board.piece_at(square) {
-        if piece.kind == PieceKind::King {
-            return Some(square);
+/// Draw the 1-column material advantage bar just to the right of the board.
+fn render_material_bar(
+    buf: &mut Buffer,
+    inner: Rect,
+    g: BoardGeometry,
+    model: &Model,
+    theme: &Theme,
+    palette: &BoardPalette,
+) {
+    use crate::chess::engine::Engine;
+    let engine = Engine::from_fen_or_start(&model.board.fen);
+    let balance = engine.material_balance();
+    if balance == 0 {
+        return;
+    }
+    let x = g.board_x + g.board_w + 1;
+    if x >= inner.right() {
+        return;
+    }
+    let units = (balance.abs() / 100).min(g.board_h as i32) as u16;
+    let (start_y, color) = if balance > 0 {
+        // White ahead: fill from the bottom up in ivory.
+        (
+            g.board_y + g.board_h - units,
+            RtColor::Rgb(0xFF, 0xFF, 0xFF),
+        )
+    } else {
+        // Black ahead: fill from the top down in obsidian.
+        (g.board_y, RtColor::Rgb(0x11, 0x11, 0x11))
+    };
+    let _ = palette;
+    for i in 0..units {
+        let y = start_y + i;
+        if y >= g.board_y + g.board_h {
+            break;
+        }
+        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
+            cell.set_symbol("█");
+            cell.set_style(theme.style(Role::Fg).fg(color));
         }
     }
-    None
+}
+
+fn render_glyph(
+    buf: &mut Buffer,
+    cell_rect: Rect,
+    piece: &Piece,
+    bg: RtColor,
+    theme: &Theme,
+    style: PieceStyle,
+) {
+    let glyph = match style {
+        PieceStyle::Ascii => match (piece.kind, piece.color) {
+            (PieceKind::King, ChessColor::White) => "K",
+            (PieceKind::Queen, ChessColor::White) => "Q",
+            (PieceKind::Rook, ChessColor::White) => "R",
+            (PieceKind::Bishop, ChessColor::White) => "B",
+            (PieceKind::Knight, ChessColor::White) => "N",
+            (PieceKind::Pawn, ChessColor::White) => "P",
+            (PieceKind::King, ChessColor::Black) => "k",
+            (PieceKind::Queen, ChessColor::Black) => "q",
+            (PieceKind::Rook, ChessColor::Black) => "r",
+            (PieceKind::Bishop, ChessColor::Black) => "b",
+            (PieceKind::Knight, ChessColor::Black) => "n",
+            (PieceKind::Pawn, ChessColor::Black) => "p",
+        },
+        _ => match (piece.kind, piece.color) {
+            (PieceKind::King, ChessColor::White) => "♔",
+            (PieceKind::Queen, ChessColor::White) => "♕",
+            (PieceKind::Rook, ChessColor::White) => "♖",
+            (PieceKind::Bishop, ChessColor::White) => "♗",
+            (PieceKind::Knight, ChessColor::White) => "♘",
+            (PieceKind::Pawn, ChessColor::White) => "♙",
+            (PieceKind::King, ChessColor::Black) => "♚",
+            (PieceKind::Queen, ChessColor::Black) => "♛",
+            (PieceKind::Rook, ChessColor::Black) => "♜",
+            (PieceKind::Bishop, ChessColor::Black) => "♝",
+            (PieceKind::Knight, ChessColor::Black) => "♞",
+            (PieceKind::Pawn, ChessColor::Black) => "♟",
+        },
+    };
+    let body_color = if std::env::var("NO_COLOR").is_ok() {
+        RtColor::Reset
+    } else if piece.color == ChessColor::White {
+        RtColor::Rgb(0xFF, 0xFF, 0xFF)
+    } else {
+        RtColor::Rgb(0x11, 0x11, 0x11)
+    };
+    let px = cell_rect.left() + cell_rect.width / 2;
+    let py = cell_rect.top() + cell_rect.height / 2;
+    let mut style = theme.style(Role::Fg).fg(body_color).bg(bg);
+    style = style.add_modifier(Modifier::BOLD);
+    Paragraph::new(Span::styled(glyph, style)).render(
+        Rect {
+            x: px,
+            y: py,
+            width: 1,
+            height: 1,
+        },
+        buf,
+    );
+}
+
+fn render_block_fallback(
+    buf: &mut Buffer,
+    cell_rect: Rect,
+    piece: &Piece,
+    bg: RtColor,
+    theme: &Theme,
+) {
+    // Very small tiles: a centred bold glyph rather than half-block art.
+    render_glyph(buf, cell_rect, piece, bg, theme, PieceStyle::Unicode);
+}
+
+/// Expose the skin palette for the sidebar/status widgets.
+pub fn active_palette(model: &Model) -> BoardPalette {
+    model.board.board_skin.palette()
 }

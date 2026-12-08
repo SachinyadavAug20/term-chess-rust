@@ -6,7 +6,7 @@
 //!
 //! Pieces are defined as crisp 12×12 Staunton silhouettes with strict
 //! padding: columns 0-1 and 10-11 and rows 0 and 11 are always empty
-//! (1–2 empty pixels on all four sides) so pieces look elegantly framed
+//! (2 empty pixels left/right, 1 top/bottom) so pieces look elegantly framed
 //! inside their square and never touch adjacent ranks or files:
 //!   - 6×3 tiles: bitmap maps 1:1 to Braille cells (6 cols × 3 rows)
 //!   - 8×4 tiles: canvas centered with 1-cell margins left/right,
@@ -50,97 +50,95 @@ fn piece_color(color: ChessColor) -> RtColor {
 /// (bitmap cols 0-1 and 10-11) are always empty for left/right padding.
 /// '.' = transparent, 'X' = filled
 const PIECE_SILHOUETTES: [[&str; 12]; 6] = [
-    // Pawn — small head, narrow collar, wide flared base; visibly smaller
-    // and shorter than the major pieces.
+    // Pawn — small head, narrow collar, wide flared base.
     [
-        "............", // ty=0 top padding
         "............",
         "............",
-        "............",
-        "....XXXX....", // ty=1 head (cells 2-3 solid)
+        ".....XX.....",
         "....XXXX....",
         "....XXXX....",
         "....XXXX....",
-        "..XXXXXXXX..", // ty=2 wide base (cells 1-4 solid)
+        "...XXXXXX...",
+        "...XXXXXX...",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
+        "............",
     ],
-    // Knight — horse head/ear, mane curve, wide base.
+    // Knight — horse head with ear, muzzle, eye gap, mane and base.
     [
-        "............", // ty=0 top padding
         "............",
+        "......XX....",
+        ".....XXXX...",
+        "....XXXXX...",
+        "....XXXXXX..",
+        "....XX.XXX..",
+        "...XXXXXXX..",
+        "...XXXXXXX..",
+        "...XXXXXX...",
+        "..XXXXXXX...",
+        "..XXXXXXXX..",
         "............",
-        "............",
-        "....XXXX....", // ty=1 head (cells 2-3 solid)
-        "....XXXX....",
-        "....XXXX....",
-        "....XXXX....",
-        "..XXXXXXXX..", // ty=2 body + wide base (cells 1-4 solid)
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "..XXXXXXXX..",
     ],
-    // Bishop — pointed miter top, narrow waist, flared base.
+    // Bishop — cross finial, pointed mitre, narrow slit, collar, base.
     [
-        "............", // ty=0 top padding
         "............",
-        "............",
-        "............",
-        "....XXXX....", // ty=1 miter top (cells 2-3 solid)
+        ".....XX.....",
+        ".....XX.....",
         "....XXXX....",
+        "...XXXXXX...",
+        "..XXX.XXXX..",
+        "..XXX.XXXX..",
+        "...XXXXXX...",
         "....XXXX....",
-        "....XXXX....",
-        "..XXXXXXXX..", // ty=2 flared base (cells 1-4 solid)
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
+        "............",
     ],
-    // Rook — 3-tooth battlements with clear gaps, straight tower,
-    // flared base.
+    // Rook — three battlements, parapet, straight tower, flared base.
     [
-        "............", // ty=0 top padding
         "............",
-        "............",
-        "............",
-        "..XX....XX..", // ty=1 battlements (cells 1 and 4 solid, gap in middle)
-        "..XX....XX..",
-        "..XX....XX..",
-        "..XX....XX..",
-        "..XXXXXXXX..", // ty=2 tower + flared base (cells 1-4 solid)
+        "..XX.XX.XX..",
+        "..XX.XX.XX..",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "...XXXXXX...",
         "..XXXXXXXX..",
+        "..XXXXXXXX..",
+        "............",
     ],
-    // Queen — coronet points, graceful tapered waist, wide base.
+    // Queen — four coronet points, band, tapered waist, wide base.
     [
-        "............", // ty=0 top padding
         "............",
-        "............",
-        "............",
-        "..XX....XX..", // ty=1 coronet (cells 1 and 4 solid, center gap)
-        "..XX....XX..",
-        "..XX....XX..",
-        "..XX....XX..",
-        "..XXXXXXXX..", // ty=2 wide base (cells 1-4 solid)
+        "..X.X..X.X..",
+        "..X.X..X.X..",
+        "..XXXXXXXX..",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "....XXXX....",
+        "...XXXXXX...",
+        "...XXXXXX...",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
+        "............",
     ],
-    // King — clear crown with cross stem, collar, wide base (tallest).
+    // King — archiepiscopal cross, crown, collar, wide base (tallest).
     [
-        "............", // ty=0 top padding
         "............",
-        "............",
-        "............",
-        "..XXXXXXXX..", // ty=1 crown (cells 1-4 solid)
+        ".....XX.....",
+        ".....XX.....",
+        "..XXXXXXXX..",
+        ".....XX.....",
+        "....XXXX....",
+        "...XXXXXX...",
+        "...XXXXXX...",
+        "....XXXX....",
         "..XXXXXXXX..",
         "..XXXXXXXX..",
-        "..XXXXXXXX..",
-        "....XXXX....", // ty=2 narrow collar/stem (cells 2-3 solid)
-        "....XXXX....",
-        "....XXXX....",
-        "....XXXX....",
+        "............",
     ],
 ];
 
@@ -248,6 +246,57 @@ pub fn render_piece_to_square(buf: &mut Buffer, rect: Rect, piece: &Piece, squar
     // 4×2 tiles: handled by board.rs with Unicode glyphs
 }
 
+/// Render a piece using half-block (`▀`/`▄`/`█`) 8×8 pixel art.
+///
+/// Each terminal cell carries two vertical pixels, so an 8×8 bitmap fits in
+/// a 4×2 cell area. The art is sampled from the 12×12 Staunton silhouette so
+/// every style shares the same piece identity.
+pub fn render_block_piece(buf: &mut Buffer, rect: Rect, piece: &Piece, square_bg: RtColor) {
+    let kind_idx = match piece.kind {
+        PieceKind::Pawn => 0,
+        PieceKind::Knight => 1,
+        PieceKind::Bishop => 2,
+        PieceKind::Rook => 3,
+        PieceKind::Queen => 4,
+        PieceKind::King => 5,
+    };
+    let silhouette = PIECE_SILHOUETTES[kind_idx];
+    let color = piece_color(piece.color);
+
+    // Downsample 12×12 → 8×8.
+    let mut pixels = [[false; 8]; 8];
+    for (y, row) in pixels.iter_mut().enumerate() {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let sx = (x * 12 / 8).min(11);
+            let sy = (y * 12 / 8).min(11);
+            *pixel = silhouette[sy].as_bytes()[sx] == b'X';
+        }
+    }
+
+    let art_w = 4u16;
+    let art_h = 2u16;
+    let ox = rect.left() + rect.width.saturating_sub(art_w) / 2;
+    let oy = rect.top() + rect.height.saturating_sub(art_h) / 2;
+
+    for cy in 0..art_h {
+        for cx in 0..art_w {
+            let top = pixels[(cy * 2) as usize][cx as usize];
+            let bottom = pixels[(cy * 2 + 1) as usize][cx as usize];
+            let ch = match (top, bottom) {
+                (true, true) => '█',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (false, false) => ' ',
+            };
+            let pos = ratatui::layout::Position::from((ox + cx, oy + cy));
+            if let Some(cell) = buf.cell_mut(pos) {
+                cell.set_symbol(&ch.to_string());
+                cell.set_style(Style::new().fg(color).bg(square_bg));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,15 +310,16 @@ mod tests {
                 assert_eq!(bytes[0], b'.', "left margin must be empty in {row:?}");
                 assert_eq!(bytes[11], b'.', "right margin must be empty in {row:?}");
             }
-        }
-        // Top band (ty=0, rows 0-3) is always empty: top padding cell column
-        // and guarantees no piece touches the tile above (its row 0 is empty
-        // too, since ty=0 is empty for every piece).
-        for silhouette in PIECE_SILHOUETTES.iter() {
-            assert_eq!(silhouette[0], "............", "top band must be empty");
-            assert_eq!(silhouette[1], "............", "top band must be empty");
-            assert_eq!(silhouette[2], "............", "top band must be empty");
-            assert_eq!(silhouette[3], "............", "top band must be empty");
+            // Top and bottom rows are empty: 1-pixel vertical padding so no
+            // piece touches the tile above or below.
+            assert_eq!(silhouette[0], "............", "top row must be empty");
+            assert_eq!(silhouette[11], "............", "bottom row must be empty");
+            // Every piece must actually draw some pixels.
+            let filled: usize = silhouette
+                .iter()
+                .map(|r| r.bytes().filter(|b| *b == b'X').count())
+                .sum();
+            assert!(filled > 12, "piece silhouette looks empty: {silhouette:?}");
         }
     }
 

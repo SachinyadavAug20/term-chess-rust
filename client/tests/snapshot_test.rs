@@ -24,6 +24,7 @@ fn base_config() -> Config {
         version: "0.1.0".into(),
         manual_connect: false,
         offline: false,
+        engine: None,
     }
 }
 

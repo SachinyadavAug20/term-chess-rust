@@ -105,6 +105,8 @@ pub struct CliArgs {
     pub manual_connect: bool,
     /// Play fully offline against a local bot; no websocket/server needed.
     pub offline: bool,
+    /// Optional external UCI engine binary.
+    pub engine: Option<String>,
 }
 
 fn parse_color(s: &str) -> Option<ColorChoice> {
@@ -135,6 +137,7 @@ pub fn parse_args() -> CliArgs {
     let mut manual_connect = false;
     let mut offline = false;
     let mut pieces = None;
+    let mut engine = None;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -144,6 +147,7 @@ pub fn parse_args() -> CliArgs {
             "--username" => username = args.next(),
             "--color" => color = args.next().as_deref().and_then(parse_color),
             "--pieces" => pieces = args.next().as_deref().and_then(parse_piece_style),
+            "--engine" => engine = args.next(),
             "--manual-connect" => manual_connect = true,
             "--offline" => offline = true,
             s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
@@ -152,6 +156,7 @@ pub fn parse_args() -> CliArgs {
             }
             s if s.starts_with("--color=") => color = parse_color(&s["--color=".len()..]),
             s if s.starts_with("--pieces=") => pieces = parse_piece_style(&s["--pieces=".len()..]),
+            s if s.starts_with("--engine=") => engine = Some(s["--engine=".len()..].to_string()),
             _ => {}
         }
     }
@@ -164,6 +169,7 @@ pub fn parse_args() -> CliArgs {
         pieces,
         manual_connect,
         offline,
+        engine,
     }
 }
 
@@ -181,6 +187,8 @@ pub struct Config {
     pub manual_connect: bool,
     /// Play fully offline against a local bot; no websocket/server needed.
     pub offline: bool,
+    /// Optional external UCI engine binary for the offline opponent.
+    pub engine: Option<String>,
 }
 
 impl Config {
@@ -246,6 +254,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
         version,
         manual_connect: cli.manual_connect,
         offline: cli.offline,
+        engine: cli.engine,
     })
 }
 
@@ -259,6 +268,10 @@ pub fn show_config(config: &Config) {
     println!("color: {}", config.color);
     println!("pieces: {}", config.piece_style);
     println!("offline: {}", config.offline);
+    println!(
+        "engine: {}",
+        config.engine.as_deref().unwrap_or("(built-in)")
+    );
 }
 
 #[derive(Debug, thiserror::Error)]

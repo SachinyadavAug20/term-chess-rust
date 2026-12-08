@@ -1,6 +1,9 @@
-//! Centralized 24-bit TrueColor theme palette.
-//! Respects `NO_COLOR` / `TERMCHESS_COLOR` via `config::ColorChoice`.
-//! Falls back to monochrome/default terminal colors when color is disabled.
+//! Centralized 24-bit TrueColor theme palette with graceful 256/16-color and
+//! monochrome fallbacks. Also defines the hot-swappable board skins cycled
+//! with `s` on the match screen.
+//!
+//! Colour capability detection honours `NO_COLOR`, `COLORTERM`,
+//! `KITTY_WINDOW_ID`, `WT_SESSION`, `TERM_PROGRAM`, and `TERM`.
 
 use crate::config::ColorChoice;
 use ratatui::style::{Color, Style};
@@ -23,7 +26,7 @@ pub enum Role {
     Cursor,
 }
 
-/// A theme maps semantic roles to TrueColor `ratatui` styles.
+/// A theme maps semantic roles to `ratatui` styles.
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub bg: Color,
@@ -40,35 +43,59 @@ pub struct Theme {
     pub cursor: Color,
 }
 
+/// Terminal colour capability, used to choose the richest safe palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorCapability {
+    TrueColor,
+    Ansi256,
+    Ansi16,
+    Mono,
+}
+
 impl Theme {
-    /// Detect terminal color capability from environment variables.
+    /// Detect terminal colour capability from environment variables.
+    pub fn detect() -> ColorCapability {
+        if env::var("NO_COLOR").is_ok() {
+            return ColorCapability::Mono;
+        }
+        if let Ok(ct) = env::var("COLORTERM") {
+            let ct = ct.to_ascii_lowercase();
+            if ct.contains("truecolor") || ct.contains("24bit") {
+                return ColorCapability::TrueColor;
+            }
+        }
+        // Known TrueColor terminals.
+        if env::var("KITTY_WINDOW_ID").is_ok() || env::var("WT_SESSION").is_ok() {
+            return ColorCapability::TrueColor;
+        }
+        if let Ok(term_program) = env::var("TERM_PROGRAM") {
+            if matches!(
+                term_program.as_str(),
+                "iTerm.app" | "WezTerm" | "Apple_Terminal" | "vscode" | "ghostty"
+            ) {
+                return ColorCapability::TrueColor;
+            }
+        }
+        match env::var("TERM") {
+            Ok(term) => {
+                let term = term.to_ascii_lowercase();
+                if term.contains("direct") || term.contains("truecolor") || term == "alacritty" {
+                    ColorCapability::TrueColor
+                } else if term.contains("256color") {
+                    ColorCapability::Ansi256
+                } else if term == "dumb" || term.is_empty() {
+                    ColorCapability::Mono
+                } else {
+                    ColorCapability::Ansi16
+                }
+            }
+            Err(_) => ColorCapability::Mono,
+        }
+    }
+
     /// Returns true if 24-bit TrueColor should be used.
     pub fn supports_truecolor() -> bool {
-        if env::var("NO_COLOR").is_ok() {
-            return false;
-        }
-        if env::var("WT_SESSION").is_ok() {
-            return true; // Windows Terminal supports TrueColor
-        }
-        if env::var("KITTY_WINDOW_ID").is_ok() {
-            return true; // Kitty supports TrueColor
-        }
-        if let Ok(term) = env::var("TERM_PROGRAM") {
-            matches!(term.as_str(), "iTerm.app" | "WezTerm" | "Apple_Terminal")
-        } else if let Ok(term) = env::var("TERM") {
-            matches!(
-                term.as_str(),
-                "xterm-256color"
-                    | "xterm-truecolor"
-                    | "screen-256color"
-                    | "tmux-256color"
-                    | "alacritty"
-                    | "ghostty"
-                    | "kitty"
-            )
-        } else {
-            false
-        }
+        matches!(Self::detect(), ColorCapability::TrueColor)
     }
 
     /// Monochrome fallback — respects NO_COLOR / disabled color.
@@ -107,13 +134,52 @@ impl Theme {
         }
     }
 
+    /// 256-colour fallback palette (approximates the TrueColor theme).
+    pub fn ansi256() -> Self {
+        Self {
+            bg: Color::Indexed(234),
+            surface: Color::Indexed(235),
+            border: Color::Indexed(240),
+            border_focus: Color::Indexed(208),
+            fg: Color::Indexed(255),
+            muted: Color::Indexed(247),
+            accent: Color::Indexed(208),
+            success: Color::Indexed(41),
+            warn: Color::Indexed(208),
+            error: Color::Indexed(203),
+            highlight: Color::Indexed(220),
+            cursor: Color::Indexed(220),
+        }
+    }
+
+    /// 16-colour fallback palette.
+    pub fn ansi16() -> Self {
+        Self {
+            bg: Color::Reset,
+            surface: Color::Reset,
+            border: Color::DarkGray,
+            border_focus: Color::Yellow,
+            fg: Color::White,
+            muted: Color::Gray,
+            accent: Color::Yellow,
+            success: Color::Green,
+            warn: Color::Yellow,
+            error: Color::Red,
+            highlight: Color::Yellow,
+            cursor: Color::Yellow,
+        }
+    }
+
     pub fn from_config(color: ColorChoice, _ascii: bool) -> Self {
-        if color == ColorChoice::Never {
-            Self::mono()
-        } else if color == ColorChoice::Always || Self::supports_truecolor() {
-            Self::color()
-        } else {
-            Self::mono()
+        match color {
+            ColorChoice::Never => Self::mono(),
+            ColorChoice::Always => Self::color(),
+            ColorChoice::Auto => match Self::detect() {
+                ColorCapability::TrueColor => Self::color(),
+                ColorCapability::Ansi256 => Self::ansi256(),
+                ColorCapability::Ansi16 => Self::ansi16(),
+                ColorCapability::Mono => Self::mono(),
+            },
         }
     }
 
@@ -146,19 +212,122 @@ pub const LEGEND_COLORS: &[(u8, u8, u8)] = &[
     (0xA8, 0x55, 0xF7), // Morphy — violet
 ];
 
-/// Chessboard square colors (classic tournament contrast).
-pub const BOARD_LIGHT: (u8, u8, u8) = (0xC9, 0xB2, 0x8B); // warm tan
-pub const BOARD_DARK: (u8, u8, u8) = (0x4E, 0x6E, 0x4A); // deep forest green
+/// Hot-swappable board skins, cycled with `s`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoardSkin {
+    #[default]
+    TournamentGreen,
+    WalnutClassic,
+    TokyoNightSlate,
+    CatppuccinMacchiato,
+}
 
-/// Board highlight colors.
-pub const BOARD_CURSOR: (u8, u8, u8) = (0xFA, 0xCC, 0x15); // bright gold
-pub const BOARD_SELECTED: (u8, u8, u8) = (0xF5, 0x9E, 0x0B); // warm amber
-pub const BOARD_LEGAL_EMPTY: (u8, u8, u8) = (0x10, 0xB9, 0x81); // emerald dot
-pub const BOARD_LEGAL_CAPTURE: (u8, u8, u8) = (0xDC, 0x26, 0x26); // crimson ring
-pub const BOARD_LAST_MOVE_LIGHT: (u8, u8, u8) = (0xC8, 0xB9, 0x68); // warm olive
-pub const BOARD_LAST_MOVE_DARK: (u8, u8, u8) = (0x7E, 0x8F, 0x4E); // ochre
-pub const BOARD_CHECK: (u8, u8, u8) = (0xDC, 0x26, 0x26); // solid crimson
-pub const BOARD_FLASH: (u8, u8, u8) = (0xF5, 0x9E, 0x0B); // amber flash for moves
+impl BoardSkin {
+    pub const ALL: [BoardSkin; 4] = [
+        BoardSkin::TournamentGreen,
+        BoardSkin::WalnutClassic,
+        BoardSkin::TokyoNightSlate,
+        BoardSkin::CatppuccinMacchiato,
+    ];
+
+    pub fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BoardSkin::TournamentGreen => "Tournament Green",
+            BoardSkin::WalnutClassic => "Walnut Classic",
+            BoardSkin::TokyoNightSlate => "Tokyo Night Slate",
+            BoardSkin::CatppuccinMacchiato => "Catppuccin Macchiato",
+        }
+    }
+
+    pub fn palette(self) -> BoardPalette {
+        use BoardSkin::*;
+        match self {
+            TournamentGreen => BoardPalette {
+                light: (0xEB, 0xEC, 0xD0),
+                dark: (0x73, 0x95, 0x52),
+                cursor: (0xFA, 0xCC, 0x15),
+                selected: (0xF5, 0x9E, 0x0B),
+                legal_empty: (0x22, 0xC5, 0x5E),
+                legal_capture: (0xEF, 0x44, 0x44),
+                last_move_light: (0xF6, 0xF6, 0x69),
+                last_move_dark: (0xBB, 0xCB, 0x44),
+                check: (0xEF, 0x44, 0x44),
+                flash: (0xF5, 0x9E, 0x0B),
+            },
+            WalnutClassic => BoardPalette {
+                light: (0xF0, 0xD9, 0xB5),
+                dark: (0xB5, 0x88, 0x63),
+                cursor: (0xF2, 0xC0, 0x4D),
+                selected: (0xD9, 0x7A, 0x1F),
+                legal_empty: (0x2E, 0xA0, 0x43),
+                legal_capture: (0xC9, 0x2A, 0x2A),
+                last_move_light: (0xE8, 0xD0, 0x8A),
+                last_move_dark: (0xA5, 0x7A, 0x4A),
+                check: (0xC9, 0x2A, 0x2A),
+                flash: (0xE0, 0x9A, 0x35),
+            },
+            TokyoNightSlate => BoardPalette {
+                light: (0xC0, 0xCA, 0xF5),
+                dark: (0x3B, 0x42, 0x61),
+                cursor: (0x7A, 0xA2, 0xF7),
+                selected: (0xBB, 0x9A, 0xF7),
+                legal_empty: (0x9E, 0xCE, 0x6A),
+                legal_capture: (0xF7, 0x76, 0x8E),
+                last_move_light: (0x7D, 0xA6, 0xF7),
+                last_move_dark: (0x54, 0x5C, 0x7E),
+                check: (0xDB, 0x4B, 0x4B),
+                flash: (0xE0, 0xAF, 0x68),
+            },
+            CatppuccinMacchiato => BoardPalette {
+                light: (0xCA, 0xD3, 0xF5),
+                dark: (0x49, 0x4D, 0x64),
+                cursor: (0xF4, 0xDB, 0x4C),
+                selected: (0xC6, 0xA0, 0xF6),
+                legal_empty: (0xA6, 0xDA, 0x95),
+                legal_capture: (0xED, 0x87, 0x96),
+                last_move_light: (0x8A, 0xAD, 0xF4),
+                last_move_dark: (0x5B, 0x60, 0x78),
+                check: (0xED, 0x87, 0x96),
+                flash: (0xF5, 0xA7, 0x42),
+            },
+        }
+    }
+}
+
+/// RGB palette for a board skin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardPalette {
+    pub light: (u8, u8, u8),
+    pub dark: (u8, u8, u8),
+    pub cursor: (u8, u8, u8),
+    pub selected: (u8, u8, u8),
+    pub legal_empty: (u8, u8, u8),
+    pub legal_capture: (u8, u8, u8),
+    pub last_move_light: (u8, u8, u8),
+    pub last_move_dark: (u8, u8, u8),
+    pub check: (u8, u8, u8),
+    pub flash: (u8, u8, u8),
+}
+
+/// Default board colours (Tournament Green) retained for callers that only
+/// need a square background without a full skin.
+pub const BOARD_LIGHT: (u8, u8, u8) = (0xEB, 0xEC, 0xD0);
+pub const BOARD_DARK: (u8, u8, u8) = (0x73, 0x95, 0x52);
+
+/// Backwards-compatible default highlight colours.
+pub const BOARD_CURSOR: (u8, u8, u8) = (0xFA, 0xCC, 0x15);
+pub const BOARD_SELECTED: (u8, u8, u8) = (0xF5, 0x9E, 0x0B);
+pub const BOARD_LEGAL_EMPTY: (u8, u8, u8) = (0x22, 0xC5, 0x5E);
+pub const BOARD_LEGAL_CAPTURE: (u8, u8, u8) = (0xEF, 0x44, 0x44);
+pub const BOARD_LAST_MOVE_LIGHT: (u8, u8, u8) = (0xF6, 0xF6, 0x69);
+pub const BOARD_LAST_MOVE_DARK: (u8, u8, u8) = (0xBB, 0xCB, 0x44);
+pub const BOARD_CHECK: (u8, u8, u8) = (0xEF, 0x44, 0x44);
+pub const BOARD_FLASH: (u8, u8, u8) = (0xF5, 0x9E, 0x0B);
 
 /// Piece sprite colors for 2.5D block-art.
 pub const PIECE_WHITE_BODY: (u8, u8, u8) = (0xFF, 0xFF, 0xFF); // bright ivory

@@ -5,6 +5,7 @@ use crate::chess::board::{Board, Color, PieceKind, Square};
 use crate::chess::input::MoveCandidate;
 use crate::config::Config;
 use crate::protocol::{TimeControl, User};
+use crate::ui::theme::BoardSkin;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -267,6 +268,26 @@ pub struct CommandPaletteModel {
     pub error: Option<String>,
 }
 
+/// A single visual animation event emitted by the pure update loop.
+///
+/// The runtime drains these after each update and turns them into
+/// `tachyonfx` effects. Keeping them as plain data preserves update purity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimEvent {
+    /// A piece landed from `from` to `to` (landing glow).
+    Move { from: Square, to: Square },
+    /// A capture happened on `sq` (burst + material badge).
+    Capture { sq: Square },
+    /// The side to move is in check; `sq` is the checked king.
+    Check { sq: Square },
+    /// A castle moved the king and rook.
+    Castle { king: Square, rook: Square },
+    /// A pawn promoted on `sq`.
+    Promotion { sq: Square },
+    /// A modal was opened (entrance animation).
+    Modal,
+}
+
 /// Board screen state.
 #[derive(Debug, Clone, Default)]
 pub struct BoardModel {
@@ -311,6 +332,12 @@ pub struct BoardModel {
     pub move_flash_at: Option<Instant>,
     /// Square-typing state: first char (file) typed while waiting for rank.
     pub square_typing_file: Option<char>,
+    /// Active board skin (cycled with `s`).
+    pub board_skin: BoardSkin,
+    /// Whether the 1-column material advantage bar is visible (`e`).
+    pub show_material: bool,
+    /// Visual effects queued by `update`, drained by the runtime.
+    pub anim_events: Vec<AnimEvent>,
     // Match-level overlay states
     pub focus: FocusMode,
     pub chat: ChatModel,
@@ -355,6 +382,9 @@ impl BoardModel {
             move_flash_to: None,
             move_flash_at: None,
             square_typing_file: None,
+            board_skin: BoardSkin::default(),
+            show_material: true,
+            anim_events: Vec::new(),
             focus: FocusMode::Board,
             chat: ChatModel::new(),
             command: CommandPaletteModel::default(),
@@ -453,6 +483,7 @@ impl Default for Model {
             version: env!("CARGO_PKG_VERSION").to_string(),
             manual_connect: false,
             offline: false,
+            engine: None,
         })
     }
 }

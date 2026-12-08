@@ -164,6 +164,10 @@ pub enum BoardMsg {
     JumpToSquare(Square),
     /// Cycle piece rendering style (block / unicode / ascii).
     CyclePieceStyle,
+    /// Cycle to the next board skin.
+    CycleSkin,
+    /// Toggle the material advantage bar.
+    ToggleMaterial,
     /// Cycle to the next legal target square for the selected piece.
     CycleTarget,
 }
@@ -212,6 +216,8 @@ impl std::fmt::Display for BoardMsg {
             BoardMsg::CyclePiece(c) => write!(f, "CyclePiece({c})"),
             BoardMsg::JumpToSquare(sq) => write!(f, "JumpToSquare({sq})"),
             BoardMsg::CyclePieceStyle => write!(f, "CyclePieceStyle"),
+            BoardMsg::CycleSkin => write!(f, "CycleSkin"),
+            BoardMsg::ToggleMaterial => write!(f, "ToggleMaterial"),
             BoardMsg::CycleTarget => write!(f, "CycleTarget"),
         }
     }

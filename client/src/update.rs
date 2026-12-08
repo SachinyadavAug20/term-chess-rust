@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TICK_MS: u64 = 250;
 const ERROR_FLASH_MS: u64 = 600;
 const MAX_INBOUND_PER_FRAME: usize = 256;
-const BOT_THINK_MS: u64 = 300;
+const BOT_THINK_MS: u64 = 200;
 const CLOCK_TIMEOUT_MS: i32 = 0;
 
 /// Apply a message to the model, returning the next model and an optional
@@ -108,15 +108,23 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                         if remaining == 0 {
                             model.board.bot_thinking = false;
                             model.board.bot_move_timer_ms = None;
-                            // Bot moves now.
-                            use crate::chess::board::parse_fen;
-                            let mut board = parse_fen(&model.board.fen).unwrap_or_default();
-                            let mut bot = crate::chess::bot::OfflineBot::new(
-                                &model.board.local_bot_legend,
-                                bot_color,
-                            );
-                            if let Some(mv) = bot.pick_move(&board) {
-                                apply_offline_move(model, mv.from, mv.to, mv.promotion, &mut board);
+                            // Bot moves now, using the authoritative engine.
+                            use crate::chess::bot::OfflineBot;
+                            use crate::chess::engine::Engine;
+                            let engine = Engine::from_fen_or_start(&model.board.fen);
+                            let mut bot = OfflineBot::new(&model.board.local_bot_legend, bot_color)
+                                .with_engine(
+                                    model.config.engine.clone().map(std::path::PathBuf::from),
+                                );
+                            if let Some(mv) = bot.pick_engine_move_from(&engine) {
+                                if let Some(applied) = engine.apply(mv) {
+                                    apply_offline_move(
+                                        model,
+                                        applied.from,
+                                        applied.to,
+                                        applied.promotion,
+                                    );
+                                }
                             }
                         }
                     }
@@ -229,44 +237,142 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
     }
 }
 
-/// Apply a move locally in offline mode: update board state, record history,
-/// flip side_to_move, set last-move highlights, and track captured pieces.
-fn apply_offline_move(
-    model: &mut Model,
-    from: Square,
-    to: Square,
-    promotion: Option<PieceKind>,
-    board: &mut crate::chess::board::Board,
-) {
-    // Record captured piece before the move overwrites it.
-    if let Some(captured) = board.piece_at(to) {
-        match captured.color {
-            Color::White => model.board.captured_white.push(captured.kind),
-            Color::Black => model.board.captured_black.push(captured.kind),
+/// Apply a move locally in offline mode using the shakmaty rules engine.
+///
+/// This is the single place that mutates the local position. It produces SAN
+/// history, tracks captures, flips `side_to_move` exactly once (derived from
+/// the resulting position), keeps `clocks_active` in sync, emits animation
+/// events, and ends the game on checkmate/stalemate/insufficient material.
+fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Option<PieceKind>) {
+    use crate::chess::engine::Engine;
+    use crate::model::AnimEvent;
+
+    let engine = Engine::from_fen_or_start(&model.board.fen);
+    if engine.turn() != model.board.side_to_move {
+        return;
+    }
+    let Some(mv) = engine.find_move(from, to, promotion) else {
+        model.board.error_flash = Some(format!("illegal move {from}{to}"));
+        model.board.error_flash_at = Some(Instant::now());
+        return;
+    };
+    let Some(applied) = engine.apply(mv) else {
+        return;
+    };
+
+    let mover = engine.turn();
+    let next_engine = Engine {
+        pos: applied.next.clone(),
+    };
+
+    // Captured piece bookkeeping (keyed by the colour of the captured piece).
+    if let Some(kind) = applied.capture {
+        match mover {
+            Color::White => model.board.captured_black.push(kind),
+            Color::Black => model.board.captured_white.push(kind),
+        }
+        model
+            .board
+            .anim_events
+            .push(AnimEvent::Capture { sq: applied.to });
+    }
+
+    // Promotion shimmer.
+    if applied.promotion.is_some() {
+        model
+            .board
+            .anim_events
+            .push(AnimEvent::Promotion { sq: applied.to });
+    }
+
+    // Castling shimmer.
+    if let (Some((rook_from, rook_to)), true) = (applied.castle, true) {
+        model.board.anim_events.push(AnimEvent::Castle {
+            king: applied.to,
+            rook: rook_from,
+        });
+        let _ = rook_to;
+    }
+
+    // Record SAN and commit the new position.
+    model.board.move_history.push(applied.san);
+    model.board.fen = next_engine.fen();
+    model.board.last_move_from = Some(applied.from);
+    model.board.last_move_to = Some(applied.to);
+    model.board.in_check = applied.check;
+    model.board.side_to_move = next_engine.turn();
+    model.board.clocks_active = model.board.side_to_move;
+    model.board.selected_square = None;
+    model.board.legal_targets.clear();
+    model.board.pending_move = None;
+    model.board.promotion_overlay = false;
+    model.board.square_typing_file = None;
+    model.board.move_flash_from = Some(applied.from);
+    model.board.move_flash_to = Some(applied.to);
+    model.board.move_flash_at = Some(Instant::now());
+
+    // Landing glow, and check pulse on the king that is now in check.
+    model.board.anim_events.push(AnimEvent::Move {
+        from: applied.from,
+        to: applied.to,
+    });
+    if applied.check && !applied.checkmate {
+        if let Some(king) = next_engine.king_square(next_engine.turn()) {
+            model.board.anim_events.push(AnimEvent::Check { sq: king });
         }
     }
-    if let Some(next) = board.apply_move(from, to, promotion) {
-        let san = format!("{}{}", from.to_alg(), to.to_alg());
-        model.board.move_history.push(san);
-        model.board.fen = next.to_simple_fen();
-        model.board.last_move_from = Some(from);
-        model.board.last_move_to = Some(to);
-        // Flash the move for animation.
-        model.board.move_flash_from = Some(from);
-        model.board.move_flash_to = Some(to);
-        model.board.move_flash_at = Some(std::time::Instant::now());
-        // Flip side_to_move explicitly based on current value.
-        model.board.side_to_move = match model.board.side_to_move {
-            Color::White => Color::Black,
-            Color::Black => Color::White,
+    model.board.history_ply = model.board.move_history.len() as i32;
+
+    // Terminal states.
+    if applied.checkmate {
+        let (result, reason) = match mover {
+            Color::White => ("white_win", "checkmate — White wins"),
+            Color::Black => ("black_win", "checkmate — Black wins"),
         };
-        // Keep clocks_active in sync with side_to_move so the correct clock ticks.
-        model.board.clocks_active = model.board.side_to_move;
-        model.board.in_check = false;
-        model.board.selected_square = None;
-        model.board.legal_targets.clear();
-        model.board.pending_move = None;
+        let final_move = model.board.move_history.last().cloned();
+        crate::update::update_board(
+            model,
+            crate::message::BoardMsg::GameOverShown {
+                result: result.to_string(),
+                reason: reason.to_string(),
+                final_move,
+                rating_delta: 0,
+            },
+        );
+    } else if applied.stalemate {
+        let final_move = model.board.move_history.last().cloned();
+        crate::update::update_board(
+            model,
+            crate::message::BoardMsg::GameOverShown {
+                result: "draw".to_string(),
+                reason: "stalemate".to_string(),
+                final_move,
+                rating_delta: 0,
+            },
+        );
+    } else if applied.insufficient_material {
+        let final_move = model.board.move_history.last().cloned();
+        crate::update::update_board(
+            model,
+            crate::message::BoardMsg::GameOverShown {
+                result: "draw".to_string(),
+                reason: "insufficient material".to_string(),
+                final_move,
+                rating_delta: 0,
+            },
+        );
     }
+}
+
+/// Legal destination squares for `from`, derived from the authoritative
+/// local engine. Empty unless it is `side_to_move`'s turn.
+fn engine_legal_targets(model: &Model, from: Square) -> Vec<Square> {
+    use crate::chess::engine::Engine;
+    let engine = Engine::from_fen_or_start(&model.board.fen);
+    if engine.turn() != model.board.side_to_move {
+        return Vec::new();
+    }
+    engine.legal_targets(from)
 }
 
 /// Max number of inbound messages processed per frame.
@@ -471,11 +577,17 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
 }
 
 fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     if let Event::Key(KeyEvent {
-        code, modifiers, ..
+        code,
+        modifiers,
+        kind,
+        ..
     }) = event
     {
+        if kind != KeyEventKind::Press {
+            return None;
+        }
         if modifiers.contains(KeyModifiers::CONTROL) {
             if code == KeyCode::Char('r') && !model.board.game_over.shown {
                 return crate::update::update_board(model, BoardMsg::Resign);
@@ -492,6 +604,9 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update(model, Msg::HelpToggle);
             }
             KeyCode::Tab => {
+                if focus == FocusMode::Board {
+                    return crate::update::update_board(model, BoardMsg::CycleTarget);
+                }
                 return crate::update::update_board(model, BoardMsg::ToggleFocus);
             }
             KeyCode::Char(':') => {
@@ -621,8 +736,11 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 KeyCode::Char('v') => {
                     return crate::update::update_board(model, BoardMsg::CyclePieceStyle);
                 }
-                KeyCode::Tab => {
-                    return crate::update::update_board(model, BoardMsg::CycleTarget);
+                KeyCode::Char('s') => {
+                    return crate::update::update_board(model, BoardMsg::CycleSkin);
+                }
+                KeyCode::Char('e') => {
+                    return crate::update::update_board(model, BoardMsg::ToggleMaterial);
                 }
                 KeyCode::Char('c') | KeyCode::Enter => {
                     return crate::update::update_board(model, BoardMsg::Enter);
@@ -724,99 +842,59 @@ fn handle_mouse_input(model: &mut Model, event: crossterm::event::MouseEvent) {
     }
 }
 
-/// Compute board geometry from terminal size and map screen coordinates to a square.
-/// Uses the same cell geometry logic as board.rs::pick_cell_geometry.
-fn screen_to_square(_model: &Model, col: u16, row: u16) -> Option<Square> {
+/// Map a terminal cell to a board square using the same layout and geometry
+/// as the renderer, so clicks always land on the square the user sees.
+fn screen_to_square(model: &Model, col: u16, row: u16) -> Option<Square> {
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((80, 24));
-
-    // Board panel is left 60% of the match screen area.
-    let panel_width = (term_cols as f32 * 0.6) as u16;
-    let (cell_w, cell_h) = if panel_width >= 8 * 8 + 4 {
-        (8u16, 4u16)
-    } else if panel_width >= 8 * 6 + 4 {
-        (6u16, 3u16)
-    } else {
-        (4u16, 2u16)
-    };
-
-    let board_w = 8 * cell_w;
-    let board_h = 8 * cell_h;
-    let board_x = panel_width.saturating_sub(board_w + 4) / 2;
-    let board_y = term_rows.saturating_sub(board_h + 4) / 2;
-
-    if col < board_x || col >= board_x + board_w || row < board_y || row >= board_y + board_h {
-        return None;
-    }
-
-    let file = (col - board_x) / cell_w;
-    let rank = (row - board_y) / cell_h;
-
-    if file >= 8 || rank >= 8 {
-        return None;
-    }
-
-    let sq_idx = (rank * 8 + file) as u8;
-    Some(Square(sq_idx))
+    let screen = ratatui::layout::Rect::new(0, 0, term_cols, term_rows);
+    let panel = crate::view::board_panel_rect(screen, model);
+    crate::ui::board::square_at(panel, model, col, row)
 }
 
 /// Handle a board square click: select/move piece or cycle selection.
 fn handle_board_click(model: &mut Model, sq: Square) {
-    let b = &mut model.board;
-
-    // If it's not the player's turn in offline mode, ignore.
-    if model.config.offline && b.side_to_move != b.my_color.unwrap_or(Color::White) {
+    // If it's not the player's turn, ignore.
+    if model.board.side_to_move != model.board.my_color.unwrap_or(Color::White) {
         return;
     }
 
-    let mut board = b.board();
-    let my_color = b.my_color.unwrap_or(Color::White);
+    let my_color = model.board.my_color.unwrap_or(Color::White);
+    let board = model.board.board();
 
     // If a piece is already selected and this square is a legal target, move there.
-    if let Some(from) = b.selected_square {
-        if b.legal_targets.contains(&sq) {
+    if let Some(from) = model.board.selected_square {
+        if model.board.legal_targets.contains(&sq) {
             if model.config.offline {
-                apply_offline_move(model, from, sq, None, &mut board);
+                apply_offline_move(model, from, sq, None);
             }
             return;
         }
         // Click on another of your own pieces: switch selection directly.
         if let Some(piece) = board.piece_at(sq) {
             if piece.color == my_color {
-                let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
-                let moves: Vec<Square> = bot
-                    .legal_moves(&board)
-                    .iter()
-                    .filter(|m| m.from == sq)
-                    .map(|m| m.to)
-                    .collect();
+                let moves = engine_legal_targets(model, sq);
                 if !moves.is_empty() {
-                    b.cursor_square = sq;
-                    b.selected_square = Some(sq);
-                    b.legal_targets = moves;
+                    model.board.cursor_square = sq;
+                    model.board.selected_square = Some(sq);
+                    model.board.legal_targets = moves;
                     return;
                 }
             }
         }
         // Click elsewhere: deselect.
-        b.selected_square = None;
-        b.legal_targets.clear();
+        model.board.selected_square = None;
+        model.board.legal_targets.clear();
         return;
     }
 
     // No piece selected: select this square if it has one of your pieces.
     if let Some(piece) = board.piece_at(sq) {
         if piece.color == my_color {
-            let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
-            let moves: Vec<Square> = bot
-                .legal_moves(&board)
-                .iter()
-                .filter(|m| m.from == sq)
-                .map(|m| m.to)
-                .collect();
+            let moves = engine_legal_targets(model, sq);
             if !moves.is_empty() {
-                b.cursor_square = sq;
-                b.selected_square = Some(sq);
-                b.legal_targets = moves;
+                model.board.cursor_square = sq;
+                model.board.selected_square = Some(sq);
+                model.board.legal_targets = moves;
             }
         }
     }
@@ -983,8 +1061,8 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
         LobbyMsg::StartBotMatch => {
             let legend =
                 crate::model::LEGENDS[model.lobby.legend_idx % crate::model::LEGENDS.len()];
-            // Offline mode: start a local bot match immediately.
-            if model.config.offline {
+            // Offline mode or disconnected from server: start a local bot match immediately.
+            if model.config.offline || model.lobby.disconnected {
                 let bot_color = if model.lobby.legend_color == "black" {
                     Color::Black
                 } else {
@@ -1035,7 +1113,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             file = file.clamp(0, 7);
             rank = rank.clamp(0, 7);
             b.cursor_square = Square((rank * 8 + file) as u8);
-            b.selected_square = None;
+            // Keep any active selection so arrow keys can choose a target
+            // after Enter has selected the moving piece.
             None
         }
         BoardMsg::JumpCursor { dx, dy } => {
@@ -1048,80 +1127,53 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             None
         }
         BoardMsg::Select => {
-            let b = &mut model.board;
-            if b.selected_square == Some(b.cursor_square) {
-                b.selected_square = None;
-                b.legal_targets.clear();
+            if model.board.selected_square == Some(model.board.cursor_square) {
+                model.board.selected_square = None;
+                model.board.legal_targets.clear();
             } else {
-                b.selected_square = Some(b.cursor_square);
-                b.legal_targets.clear();
-                // In offline mode, compute legal targets for the selected piece
-                // so Enter can validate the move target.
-                if model.config.offline && b.side_to_move == b.my_color.unwrap_or(Color::White) {
-                    let board = b.board();
-                    let my_color = b.my_color.unwrap_or(Color::White);
-                    let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
-                    let moves: Vec<Square> = bot
-                        .legal_moves(&board)
-                        .iter()
-                        .filter(|m| m.from == b.cursor_square)
-                        .map(|m| m.to)
-                        .collect();
-                    b.legal_targets = moves;
-                }
+                let cursor = model.board.cursor_square;
+                model.board.selected_square = Some(cursor);
+                model.board.legal_targets = engine_legal_targets(model, cursor);
             }
             None
         }
         BoardMsg::Enter => {
-            let b = &mut model.board;
             // White cannot move when it's not their turn.
-            if model.config.offline && b.side_to_move != b.my_color.unwrap_or(Color::White) {
+            if model.board.side_to_move != model.board.my_color.unwrap_or(Color::White) {
                 return None;
             }
-            if let Some(from) = b.selected_square {
-                let to = b.cursor_square;
+            if let Some(from) = model.board.selected_square {
+                let to = model.board.cursor_square;
                 // Check if this is a legal target
-                if b.legal_targets.contains(&to) {
+                if model.board.legal_targets.contains(&to) {
+                    if model.config.offline {
+                        // Apply the move locally for offline play.
+                        apply_offline_move(model, from, to, None);
+                        return None;
+                    }
                     let cand = MoveCandidate {
                         from,
                         to,
                         promotion: None,
                     };
-                    if model.config.offline {
-                        // Apply the move locally for offline play.
-                        let mut board = b.board();
-                        apply_offline_move(model, from, to, None, &mut board);
-                        return None;
-                    }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
                         match_id: String::new(),
                         from: from.to_alg(),
                         to: to.to_alg(),
                         promotion: None,
                     })));
-                    b.selected_square = None;
-                    b.legal_targets.clear();
-                    b.pending_move = Some(cand);
+                    model.board.selected_square = None;
+                    model.board.legal_targets.clear();
+                    model.board.pending_move = Some(cand);
                     cmd
                 } else {
-                    b.selected_square = None;
+                    model.board.selected_square = None;
                     None
                 }
             } else {
-                b.selected_square = Some(b.cursor_square);
-                // In offline mode, compute legal targets for the selected piece.
-                if model.config.offline && b.side_to_move == b.my_color.unwrap_or(Color::White) {
-                    let board = b.board();
-                    let my_color = b.my_color.unwrap_or(Color::White);
-                    let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
-                    let moves: Vec<Square> = bot
-                        .legal_moves(&board)
-                        .iter()
-                        .filter(|m| m.from == b.cursor_square)
-                        .map(|m| m.to)
-                        .collect();
-                    b.legal_targets = moves;
-                }
+                let cursor = model.board.cursor_square;
+                model.board.selected_square = Some(cursor);
+                model.board.legal_targets = engine_legal_targets(model, cursor);
                 None
             }
         }
@@ -1138,17 +1190,17 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             None
         }
         BoardMsg::SubmitInput => {
-            let b = &mut model.board;
-            let input = std::mem::take(&mut b.move_input);
-            let mut board = b.board();
+            let input = std::mem::take(&mut model.board.move_input);
+            let board = model.board.board();
             match parse_input(&input, &board) {
                 Ok(cand) => {
                     if model.config.offline {
                         // Block if it's not the player's turn.
-                        if b.side_to_move != b.my_color.unwrap_or(Color::White) {
+                        if model.board.side_to_move != model.board.my_color.unwrap_or(Color::White)
+                        {
                             return None;
                         }
-                        apply_offline_move(model, cand.from, cand.to, cand.promotion, &mut board);
+                        apply_offline_move(model, cand.from, cand.to, cand.promotion);
                         return None;
                     }
                     let cmd = Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
@@ -1166,12 +1218,12 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                             })
                             .map(|s| s.to_string()),
                     })));
-                    b.pending_move = Some(cand);
+                    model.board.pending_move = Some(cand);
                     cmd
                 }
                 Err(e) => {
-                    b.error_flash = Some(e.to_string());
-                    b.error_flash_at = Some(Instant::now());
+                    model.board.error_flash = Some(e.to_string());
+                    model.board.error_flash_at = Some(Instant::now());
                     None
                 }
             }
@@ -1184,13 +1236,9 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 PromoPiece::Knight => crate::chess::board::PieceKind::Knight,
             };
             if model.config.offline {
-                let (from, to) = {
-                    let b = &mut model.board;
-                    let cand = b.pending_move.take()?;
-                    (cand.from, cand.to)
-                };
-                let mut board = model.board.board();
-                apply_offline_move(model, from, to, Some(promo), &mut board);
+                let cand = model.board.pending_move.take()?;
+                model.board.promotion_overlay = false;
+                apply_offline_move(model, cand.from, cand.to, Some(promo));
                 return None;
             }
             let b = &mut model.board;
@@ -1335,6 +1383,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         BoardMsg::Resign => {
             model.board.resign_confirm.shown = true;
             model.board.promotion_overlay = false;
+            model.board.game_over.shown = false;
+            model.board.anim_events.push(crate::model::AnimEvent::Modal);
             None
         }
         BoardMsg::ResignConfirm { confirmed } => {
@@ -1364,6 +1414,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 rating_delta,
                 shown: true,
             };
+            b.anim_events.push(crate::model::AnimEvent::Modal);
             None
         }
         BoardMsg::Rematch => {
@@ -1377,14 +1428,11 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             None
         }
         BoardMsg::CyclePiece(kind_char) => {
-            let b = &mut model.board;
-            // Block if it's not the player's turn in offline mode.
-            if model.config.offline && b.side_to_move != b.my_color.unwrap_or(Color::White) {
+            // Block if it's not the player's turn.
+            if model.board.side_to_move != model.board.my_color.unwrap_or(Color::White) {
                 return None;
             }
-            let board = b.board();
-            let my_color = b.my_color.unwrap_or(Color::White);
-            // Map char to PieceKind.
+            let my_color = model.board.my_color.unwrap_or(Color::White);
             let kind = match kind_char {
                 'p' => PieceKind::Pawn,
                 'n' => PieceKind::Knight,
@@ -1394,31 +1442,22 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 'k' => PieceKind::King,
                 _ => return None,
             };
-            // Collect all squares of this kind belonging to the player that have legal targets.
-            let mut candidates: Vec<Square> = Vec::new();
-            for sq in 0..64u8 {
-                let square = Square(sq);
-                let piece = match board.piece_at(square) {
-                    Some(p) if p.color == my_color && p.kind == kind => p,
-                    _ => continue,
-                };
-                let _ = piece;
-                candidates.push(square);
-            }
-            // Filter to pieces that have legal moves.
-            let movable: Vec<Square> = candidates
-                .into_iter()
+            let board = model.board.board();
+            let movable: Vec<Square> = (0..64u8)
+                .map(Square)
                 .filter(|sq| {
-                    let moves =
-                        crate::chess::bot::OfflineBot::new("tmp", my_color).legal_moves(&board);
-                    moves.iter().any(|m| m.from == *sq)
+                    matches!(
+                        board.piece_at(*sq),
+                        Some(p) if p.color == my_color && p.kind == kind
+                    )
                 })
+                .filter(|sq| !engine_legal_targets(model, *sq).is_empty())
                 .collect();
             if movable.is_empty() {
                 return None;
             }
-            // Cycle: find current position in movable list, or start at 0.
-            let current_idx = b
+            let current_idx = model
+                .board
                 .selected_square
                 .and_then(|s| movable.iter().position(|&m| m == s));
             let next_idx = match current_idx {
@@ -1426,72 +1465,15 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 None => 0,
             };
             let next_sq = movable[next_idx];
-            b.cursor_square = next_sq;
-            b.selected_square = Some(next_sq);
-            // Compute legal targets for this piece.
-            let moves: Vec<Square> = crate::chess::bot::OfflineBot::new("tmp", my_color)
-                .legal_moves(&board)
-                .iter()
-                .filter(|m| m.from == next_sq)
-                .map(|m| m.to)
-                .collect();
-            b.legal_targets = moves;
+            model.board.cursor_square = next_sq;
+            model.board.selected_square = Some(next_sq);
+            model.board.legal_targets = engine_legal_targets(model, next_sq);
             None
         }
         BoardMsg::JumpToSquare(sq) => {
-            let b = &mut model.board;
-            b.cursor_square = sq;
-            b.square_typing_file = None;
-            if model.config.offline {
-                let board = b.board();
-                let my_color = b.my_color.unwrap_or(Color::White);
-                // If a piece is already selected and this square is a legal target, move there.
-                if let Some(from) = b.selected_square {
-                    if b.legal_targets.contains(&sq) {
-                        let mut board = b.board();
-                        apply_offline_move(model, from, sq, None, &mut board);
-                        return None;
-                    }
-                    // Click on another of your own pieces: switch selection directly.
-                    if let Some(piece) = board.piece_at(sq) {
-                        if piece.color == my_color {
-                            let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
-                            let moves: Vec<Square> = bot
-                                .legal_moves(&board)
-                                .iter()
-                                .filter(|m| m.from == sq)
-                                .map(|m| m.to)
-                                .collect();
-                            if !moves.is_empty() {
-                                b.selected_square = Some(sq);
-                                b.legal_targets = moves;
-                                return None;
-                            }
-                        }
-                    }
-                    // Deselect if clicking elsewhere.
-                    b.selected_square = None;
-                    b.legal_targets.clear();
-                    return None;
-                }
-                // No piece selected: select this square if it has one of your pieces.
-                if let Some(piece) = board.piece_at(sq) {
-                    if piece.color == my_color {
-                        let bot = crate::chess::bot::OfflineBot::new("tmp", my_color);
-                        let moves: Vec<Square> = bot
-                            .legal_moves(&board)
-                            .iter()
-                            .filter(|m| m.from == sq)
-                            .map(|m| m.to)
-                            .collect();
-                        if !moves.is_empty() {
-                            b.selected_square = Some(sq);
-                            b.legal_targets = moves;
-                            return None;
-                        }
-                    }
-                }
-            }
+            model.board.square_typing_file = None;
+            model.board.cursor_square = sq;
+            handle_board_click(model, sq);
             None
         }
         BoardMsg::CycleTarget => {
@@ -1499,7 +1481,6 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             if b.selected_square.is_none() || b.legal_targets.is_empty() {
                 return None;
             }
-            let _from = b.selected_square.unwrap();
             let targets: Vec<Square> = b.legal_targets.clone();
             let current_idx = targets.iter().position(|&t| t == b.cursor_square);
             let next_idx = match current_idx {
@@ -1512,6 +1493,14 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
         BoardMsg::CyclePieceStyle => {
             let config = &mut model.config;
             config.piece_style = config.piece_style.next();
+            None
+        }
+        BoardMsg::CycleSkin => {
+            model.board.board_skin = model.board.board_skin.next();
+            None
+        }
+        BoardMsg::ToggleMaterial => {
+            model.board.show_material = !model.board.show_material;
             None
         }
     }
@@ -1764,6 +1753,7 @@ mod tests {
             version: "0.1.0".into(),
             manual_connect: false,
             offline: false,
+            engine: None,
         })
     }
 
@@ -2075,8 +2065,7 @@ mod tests {
         // ---- Turn 1: White plays g2-g3 ----
         let from = Square::from_alg("g2").unwrap();
         let to = Square::from_alg("g3").unwrap();
-        let mut board = model.board.board();
-        apply_offline_move(&mut model, from, to, None, &mut board);
+        apply_offline_move(&mut model, from, to, None);
 
         assert_eq!(
             model.board.side_to_move,
@@ -2088,7 +2077,7 @@ mod tests {
             history_before + 1,
             "history should record White's move"
         );
-        assert_eq!(model.board.move_history[0], "g2g3");
+        assert_eq!(model.board.move_history[0], "g3");
 
         // ---- Turn 2: Black bot moves ----
         model.board.bot_move_timer_ms = Some(0);
@@ -2150,10 +2139,9 @@ mod tests {
 
         // ---- Turn 3: White plays again, then bot responds ----
         model.board.side_to_move = Color::White;
-        let from2 = Square::from_alg("d1").unwrap();
-        let to2 = Square::from_alg("h5").unwrap();
-        let mut board2 = model.board.board();
-        apply_offline_move(&mut model, from2, to2, None, &mut board2);
+        let from2 = Square::from_alg("e2").unwrap();
+        let to2 = Square::from_alg("e4").unwrap();
+        apply_offline_move(&mut model, from2, to2, None);
 
         assert_eq!(
             model.board.side_to_move,
@@ -2164,6 +2152,11 @@ mod tests {
             model.board.move_history.len(),
             history_before + 2,
             "history should record both White moves"
+        );
+        assert_eq!(
+            model.board.move_history.last().map(String::as_str),
+            Some("e4"),
+            "second White move should be recorded in SAN"
         );
 
         model.board.bot_move_timer_ms = Some(0);
