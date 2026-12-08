@@ -76,7 +76,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         ".....#######....",
         "..############..",
     ],
-    // Bishop — tall pointed mitre with diagonal slit.
+    // Bishop — tall pointed mitre with diagonal slit, cross on top.
     [
         "................",
         ".......##.......",
@@ -87,7 +87,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         ".....######.....",
         "..############..",
     ],
-    // Rook — castle tower with 3 battlements, straight shaft.
+    // Rook — castle tower with 3 battlements, straight shaft, flared base.
     [
         "................",
         "...##..##..##...",
@@ -98,7 +98,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         "....########....",
         "..############..",
     ],
-    // Queen — wide spiky coronet, elegant waist, wide base.
+    // Queen — wide spiky coronet, elegant hourglass waist, wide base.
     [
         "................",
         "..##....##....",
@@ -109,7 +109,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         "....########....",
         "..############..",
     ],
-    // King — tallest: high cross above coronet, narrow waist.
+    // King — tallest: high cross above coronet, narrow waist, wide base.
     [
         "................",
         ".....######.....",
@@ -128,7 +128,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
 /// Columns 0-1 and 10-11 and rows 0 and 5 are always empty for side/top/bottom
 /// padding.
 const PIECE_12X6: [[&str; 6]; 6] = [
-    // Pawn — visibly shorter than major pieces.
+    // Pawn — small round head, flared base.
     [
         "............",
         "....####....",
@@ -137,7 +137,7 @@ const PIECE_12X6: [[&str; 6]; 6] = [
         "...######...",
         "..########..",
     ],
-    // Knight — horse head with arched mane.
+    // Knight — horse head profile facing left.
     [
         "............",
         "....###.....",
@@ -146,7 +146,7 @@ const PIECE_12X6: [[&str; 6]; 6] = [
         ".....####...",
         "..########..",
     ],
-    // Bishop — pointed dome with diagonal notch cutout.
+    // Bishop — tall pointed mitre with diagonal slit.
     [
         "............",
         ".....##.....",
@@ -155,32 +155,32 @@ const PIECE_12X6: [[&str; 6]; 6] = [
         "....####....",
         "..########..",
     ],
-    // Rook — 3-tooth battlements with clear gaps.
+    // Rook — battlements on straight tower shaft.
     [
         "............",
-        ".########...",
-        ".########...",
-        ".####.......",
-        ".########...",
+        "..##..##....",
+        "..######....",
+        "..######....",
+        "..########..",
         "..########..",
     ],
-    // Queen — 3-point coronet, graceful waist, wide base.
+    // Queen — pointed coronet, elegant waist, wide base.
     [
         "............",
-        "..##.##..#..",
+        "..###..###..",
         "...######...",
         "....####....",
         "...######...",
         "..########..",
     ],
-    // King — + cross crown, collar, wide base (tallest).
+    // King — tallest: cross crown, narrow waist, wide base.
     [
         "............",
+        ".....##.....",
         ".....##.....",
         "..######....",
         "..########..",
         "..######....",
-        "............",
     ],
 ];
 

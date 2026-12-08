@@ -680,12 +680,11 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 KeyCode::Char('K') => {
                     return crate::update::update_board(model, BoardMsg::CyclePiece('k'));
                 }
-                // Cursor movement: arrow keys and vim-style jkl (h is reserved for
-                // square-typing file entry). Rank 0 = '1' is at the bottom of the screen,
-                // rank 7 = '8' at the top, so increasing rank moves visually UP. Down arrow
-                // (and j) must decrease rank to move visually down; Up arrow (and k) must
-                // increase rank to move up.
-                KeyCode::Left => {
+                // Cursor movement: arrow keys and vim-style hjkl.
+                // Rank 0 = '1' is at the bottom of the screen, rank 7 = '8' at the top,
+                // so increasing rank moves visually UP. Down arrow (and j) must decrease
+                // rank to move visually down; Up arrow (and k) must increase rank to move up.
+                KeyCode::Left | KeyCode::Char('h') => {
                     return crate::update::update_board(
                         model,
                         BoardMsg::MoveCursor { dx: -1, dy: 0 },
