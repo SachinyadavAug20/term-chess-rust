@@ -1,7 +1,7 @@
 //! Lobby dashboard: centered master–detail layout with mutually exclusive
 //! `LobbyMode` states. Render-only: never mutates `Model`.
 
-use crate::model::{ConnStatus, LobbyItem, LobbyMode, Model, PlayColor};
+use crate::model::{ConnStatus, LobbyItem, LobbyMode, Model};
 use crate::ui::components::{card_block, meter_bar};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
@@ -214,8 +214,30 @@ fn conn_status_line(model: &Model, theme: &UiPalette) -> Line<'static> {
     Line::from(Span::styled(text, style))
 }
 
-/// Main body: left menu + right inspector.
+/// Main body: left menu + right inspector. In `LegendSelect` mode the body
+/// becomes a master–detail split: left = legends list, right = dossier.
 fn render_body(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, tick: u64) {
+    if matches!(model.lobby.mode, LobbyMode::LegendSelect { .. }) {
+        // Breadcrumb spans the full dashboard width.
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(0)])
+            .split(area);
+        render_legend_breadcrumb(buf, chunks[0], theme);
+        let body_chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+            .split(chunks[1]);
+        let list_block = card_block(Some(" legends "), true, theme);
+        let list_inner = list_block.inner(body_chunks[0]);
+        list_block.render(body_chunks[0], buf);
+        render_legends_list(buf, list_inner, model, theme);
+        let dossier_block = card_block(Some(" dossier "), true, theme);
+        let dossier_inner = dossier_block.inner(body_chunks[1]);
+        dossier_block.render(body_chunks[1], buf);
+        render_legend_dossier_panel(buf, dossier_inner, model, theme);
+        return;
+    }
     let wide = area.width >= 96;
     let (menu_w, inspector_w) = if wide {
         (Constraint::Percentage(44), Constraint::Percentage(56))
@@ -342,8 +364,7 @@ fn render_inspector(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalet
             render_inspector_for_item(buf, inner, LobbyItem::QuickMatch, model, theme, tick);
         }
         LobbyMode::LegendSelect { .. } => {
-            // Handled by full-screen legend selector? No—legend select replaces body.
-            render_legend_dossier(buf, inner, model, theme);
+            // Handled by render_body master–detail split.
         }
         LobbyMode::FriendRoomHost { code } => {
             render_friend_host(buf, inner, code, theme);
@@ -554,35 +575,30 @@ fn render_join_hint(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
 }
 
 /// Full-screen legend selector dossier (replaces body when LegendSelect).
-fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
-    let (idx, _) = match model.lobby.mode {
-        LobbyMode::LegendSelect { selected_idx, .. } => (selected_idx, PlayColor::White),
-        _ => (0, PlayColor::White),
-    };
-    let (_id, name, elo, tag, _, tactics, positional, aggression, endgame) =
-        LEGEND_ENTRIES[idx % LEGEND_ENTRIES.len()];
-
-    let (_lore_name, lore) = LORE[idx % LORE.len()];
-
-    let mut y = area.top();
-    // Breadcrumb.
+/// Legend selector breadcrumb: `Lobby › Play vs Legend   [Esc] Back`.
+fn render_legend_breadcrumb(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
     let breadcrumb = Line::from(vec![
         Span::styled("Lobby › Play vs Legend", theme.style(Role::Secondary)),
         Span::styled("   [Esc] Back", theme.style(Role::Muted)),
     ]);
     let rect = Rect {
         x: area.left(),
-        y,
+        y: area.top(),
         width: area.width,
         height: 1,
     };
     breadcrumb.render(rect, buf);
-    y += 1;
+}
 
-    let inner_w = area.width.saturating_sub(2);
-    let half = inner_w as usize / 2;
-
-    // Left: legend list.
+/// Left panel of the legend selector: clean legend list with right-aligned ELO.
+fn render_legends_list(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    let idx = match model.lobby.mode {
+        LobbyMode::LegendSelect { selected_idx, .. } => selected_idx,
+        _ => 0,
+    };
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let half = inner_w / 2;
+    let mut y = area.top();
     for (i, (_id, n, e, _t, _, _, _, _, _)) in LEGEND_ENTRIES.iter().enumerate() {
         let selected = i == idx;
         let prefix = if selected { "▸ " } else { "  " };
@@ -614,25 +630,36 @@ fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
         line.render(rect, buf);
         y += 1;
     }
+}
 
-    // Right: dossier.
+/// Right panel of the legend selector: selected legend dossier (no list).
+fn render_legend_dossier_panel(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    let idx = match model.lobby.mode {
+        LobbyMode::LegendSelect { selected_idx, .. } => selected_idx,
+        _ => 0,
+    };
+    let (_id, name, elo, tag, _, tactics, positional, aggression, endgame) =
+        LEGEND_ENTRIES[idx % LEGEND_ENTRIES.len()];
+    let (_lore_name, lore) = LORE[idx % LORE.len()];
+
+    let y = area.top();
     let name_line = Line::from(Span::styled(
         name,
         theme.style(Role::Fg).add_modifier(Modifier::BOLD),
     ));
     let rect = Rect {
-        x: area.left() + half as u16 + 2,
-        y: area.top(),
-        width: area.width.saturating_sub(half as u16 + 2),
+        x: area.left(),
+        y,
+        width: area.width,
         height: 1,
     };
     name_line.render(rect, buf);
 
     let tag_line = Line::from(Span::styled(tag, theme.style(Role::Secondary)));
     let rect = Rect {
-        x: area.left() + half as u16 + 2,
-        y: area.top() + 1,
-        width: area.width.saturating_sub(half as u16 + 2),
+        x: area.left(),
+        y: y + 1,
+        width: area.width,
         height: 1,
     };
     tag_line.render(rect, buf);
@@ -642,23 +669,23 @@ fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
         theme.style(Role::Accent).add_modifier(Modifier::BOLD),
     ));
     let rect = Rect {
-        x: area.left() + half as u16 + 2,
-        y: area.top() + 2,
-        width: area.width.saturating_sub(half as u16 + 2),
+        x: area.left(),
+        y: y + 2,
+        width: area.width,
         height: 1,
     };
     elo_line.render(rect, buf);
 
-    let lore_y = area.top() + 4;
-    for (i, ln) in wrap_text(lore, (area.width.saturating_sub(half as u16 + 2)) as usize)
+    let lore_y = y + 4;
+    for (i, ln) in wrap_text(lore, area.width as usize)
         .iter()
         .enumerate()
         .take(2)
     {
         let rect = Rect {
-            x: area.left() + half as u16 + 2,
+            x: area.left(),
             y: lore_y + i as u16,
-            width: area.width.saturating_sub(half as u16 + 2),
+            width: area.width,
             height: 1,
         };
         Line::from(Span::styled(ln, theme.style(Role::Secondary))).render(rect, buf);
@@ -680,9 +707,9 @@ fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
             bar,
         ]);
         let rect = Rect {
-            x: area.left() + half as u16 + 2,
+            x: area.left(),
             y: meter_y + i as u16,
-            width: area.width.saturating_sub(half as u16 + 2),
+            width: area.width,
             height: 1,
         };
         line.render(rect, buf);
@@ -698,9 +725,9 @@ fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
         Span::styled("  (←/→)", theme.style(Role::Muted)),
     ]);
     let rect = Rect {
-        x: area.left() + half as u16 + 2,
+        x: area.left(),
         y: side_y,
-        width: area.width.saturating_sub(half as u16 + 2),
+        width: area.width,
         height: 1,
     };
     side.render(rect, buf);
@@ -711,9 +738,9 @@ fn render_legend_dossier(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
         theme.style(Role::Accent).add_modifier(Modifier::BOLD),
     ));
     let rect = Rect {
-        x: area.left() + half as u16 + 2,
+        x: area.left(),
         y: cta_y,
-        width: area.width.saturating_sub(half as u16 + 2),
+        width: area.width,
         height: 1,
     };
     cta.render(rect, buf);
@@ -931,7 +958,7 @@ fn render_confirm(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
 mod tests {
     use super::*;
     use crate::config::{ColorChoice, Config};
-    use crate::model::{Model, Screen};
+    use crate::model::{Model, PlayColor, Screen};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
