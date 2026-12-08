@@ -31,10 +31,10 @@ fn conn_pill(model: &Model, theme: &UiPalette) -> Line<'static> {
             theme.style(Role::Success),
         ),
         ConnStatus::Reconnecting {
-            attempt: _,
+            attempt,
             retry_in_s,
         } => (
-            format!("◌ Reconnecting ({retry_in_s}s)"),
+            format!("◌ Reconnecting #{attempt} ({retry_in_s}s)"),
             theme.style(Role::Warn),
         ),
         ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Error)),
@@ -70,23 +70,18 @@ fn render_lobby_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
 fn render_match_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
     let hints =
         "click or arrows/Enter · a-h/1-8 · Tab target · v pieces · s skin · Ctrl+R resign · ? help";
-    let prefix = match &model.conn {
-        ConnStatus::Online { .. } => "● online  ",
-        ConnStatus::Connecting => "  connecting...  ",
-        ConnStatus::Reconnecting { .. } => {
-            // In offline/bot mode there is no server to reconnect to; show
-            // a clean offline indicator instead of a reconnect countdown.
-            if model.config.offline {
-                "● offline  "
-            } else {
-                " ◐ reconnecting  "
-            }
-        }
-        ConnStatus::Disconnected => "  ○ disconnected  ",
-        ConnStatus::Offline => "● offline  ",
+    let prefix: String = match &model.conn {
+        ConnStatus::Online { .. } => "● online  ".to_string(),
+        ConnStatus::Connecting => "  connecting...  ".to_string(),
+        ConnStatus::Reconnecting {
+            attempt,
+            retry_in_s,
+        } => format!(" ◐ reconnecting #{attempt} ({retry_in_s}s)  "),
+        ConnStatus::Disconnected => "  ○ disconnected  ".to_string(),
+        ConnStatus::Offline => "● offline  ".to_string(),
     };
     let prefix = if model.config.offline {
-        "● offline  "
+        "● offline  ".to_string()
     } else {
         prefix
     };
