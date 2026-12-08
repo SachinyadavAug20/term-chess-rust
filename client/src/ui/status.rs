@@ -5,6 +5,7 @@ use crate::model::{ConnStatus, LobbyMode, Model, Screen};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
@@ -16,7 +17,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
             Span::styled("Enter connect · q quit · ? help", theme.style(Role::Muted)),
         ]),
         Screen::Lobby => render_lobby_footer(model, theme),
-        Screen::Match => render_match_footer(model, theme),
+        Screen::Match => render_match_footer(model, theme, area.width),
     };
     Paragraph::new(line).render(area, buf);
 }
@@ -65,27 +66,58 @@ fn render_lobby_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Match footer — short enough to fit cleanly under 94 columns on narrow
-/// terminals (e.g. 98-col split screens).
-fn render_match_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
-    let hints = "Click/Arrows move · a-h/1-8 · Tab target · v pieces · s skin · ^R resign · ? help";
-    let prefix: String = match &model.conn {
-        ConnStatus::Online { .. } => "● online  ".to_string(),
-        ConnStatus::Connecting => "  connecting...  ".to_string(),
+/// Match footer — bold amber keys with muted gray labels so shortcuts scan
+/// effortlessly. Lowest-priority hints (`[a] VFX`, `[f] Flip`) are dropped
+/// when the terminal is too narrow to keep the footer from clipping.
+fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
+    let prefix = match &model.conn {
+        ConnStatus::Online { .. } => "● online  ",
+        ConnStatus::Connecting => "  connecting...  ",
         ConnStatus::Reconnecting {
             attempt,
             retry_in_s,
-        } => format!(" ◐ reconnecting #{attempt} ({retry_in_s}s)  "),
-        ConnStatus::Disconnected => "  ○ disconnected  ".to_string(),
-        ConnStatus::Offline => "● offline  ".to_string(),
+        } => {
+            return Line::from(Span::styled(
+                format!(" ◐ reconnecting #{attempt} ({retry_in_s}s)  "),
+                theme.style(Role::Muted),
+            ))
+        }
+        ConnStatus::Disconnected => "  ○ disconnected  ",
+        ConnStatus::Offline => "● offline  ",
     };
     let prefix = if model.config.offline {
-        "● offline  ".to_string()
+        "● offline  "
     } else {
         prefix
     };
-    Line::from(vec![
-        Span::styled(prefix, theme.style(Role::Muted)),
-        Span::styled(hints, theme.style(Role::Muted)),
-    ])
+    let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
+    let label = theme.style(Role::Muted);
+    let gap = || Span::styled("  ", label);
+    let mut spans: Vec<Span> = vec![Span::styled(prefix, label)];
+    spans.push(Span::styled("[Click/Arrows]", key));
+    spans.push(Span::styled(" Move", label));
+    spans.push(gap());
+    spans.push(Span::styled("[a-h/1-8]", key));
+    spans.push(Span::styled(" Square", label));
+    spans.push(gap());
+    spans.push(Span::styled("[v]", key));
+    spans.push(Span::styled(" Art", label));
+    spans.push(gap());
+    spans.push(Span::styled("[s]", key));
+    spans.push(Span::styled(" Skin", label));
+    if width >= 105 {
+        spans.push(gap());
+        spans.push(Span::styled("[a]", key));
+        spans.push(Span::styled(" VFX", label));
+        spans.push(gap());
+        spans.push(Span::styled("[f]", key));
+        spans.push(Span::styled(" Flip", label));
+    }
+    spans.push(gap());
+    spans.push(Span::styled("[^R]", key));
+    spans.push(Span::styled(" Resign", label));
+    spans.push(gap());
+    spans.push(Span::styled("[?]", key));
+    spans.push(Span::styled(" Help", label));
+    Line::from(spans)
 }

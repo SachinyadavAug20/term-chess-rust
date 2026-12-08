@@ -86,13 +86,13 @@ fn sprite_rgb(code: char, square_bg: RtColor, palette: PiecePalette) -> RtColor 
 const PAWN_12: [&str; 12] = [
     "............",
     "............",
-    "............",
     "....OOOO....",
     "...OHHMSO...",
     "...OHMSSO...",
     "....OOOO....",
     "....OHSO....",
-    "...OHMMSO...",
+    "...OHMSSO...",
+    "...OHMSSO...",
     "..OHHMMSSO..",
     "..OSSSSSSO..",
     "..OOOOOOOO..",
@@ -112,18 +112,18 @@ const KNIGHT_12: [&str; 12] = [
     "..OOOOOOOO..",
 ];
 const BISHOP_12: [&str; 12] = [
-    "............",
     ".....OO.....",
-    "....OHMO....",
-    "...OHMOHO...",
-    "...OHMMOO...",
-    "...OOHSOO...",
+    "....OHHO....",
+    "...OHHMSO...",
+    "..OHHMOOSO..",
+    "..OHMMOSSO..",
+    "...OOHSSO...",
     "....OHSO....",
-    "....OHSO....",
-    "...OHMMSO...",
+    "...OHMSSO...",
     "..OHHMMSSO..",
-    "..OSSSSSSO..",
-    "..OOOOOOOO..",
+    ".OHHHMMMSSO.",
+    ".OSSSSSSSSO.",
+    ".OOOOOOOOOO.",
 ];
 const ROOK_12: [&str; 12] = [
     "............",
@@ -140,32 +140,32 @@ const ROOK_12: [&str; 12] = [
     "..OOOOOOOO..",
 ];
 const QUEEN_12: [&str; 12] = [
-    "............",
-    ".O...OO...O.",
-    ".OO.OHMO.OO.",
-    "..OOHMMHOO..",
+    ".....OO.....",
+    ".OO.OHHO.OO.",
+    ".OHOOHMOOHO.",
+    "..OHHMMMSO..",
+    "..OOHMMSSO..",
+    "...OOHMSO...",
+    "...OHMSSO...",
+    "...OHMSSO...",
     "..OHHMMSSO..",
-    "...OOHSOO...",
-    "....OHSO....",
-    "....OHSO....",
-    "...OHMMSO...",
-    "..OHHMMSSO..",
-    "..OSSSSSSO..",
-    "..OOOOOOOO..",
+    ".OHHHMMMSSO.",
+    ".OSSSSSSSSO.",
+    ".OOOOOOOOOO.",
 ];
 const KING_12: [&str; 12] = [
     ".....OO.....",
-    "....OHMO....",
+    "...OOHHOO...",
     ".....OO.....",
-    "..OOOMMOOO..",
+    ".OOOOHHOOOO.",
+    ".OHHMMMMSSO.",
+    "..OOHMMSSO..",
+    "...OOHMSO...",
+    "...OHMSSO...",
     "..OHHMMSSO..",
-    "...OOHSOO...",
-    "....OHSO....",
-    "....OHSO....",
-    "...OHMMSO...",
-    "..OHHMMSSO..",
-    "..OSSSSSSO..",
-    "..OOOOOOOO..",
+    ".OHHHMMMSSO.",
+    ".OSSSSSSSSO.",
+    ".OOOOOOOOOO.",
 ];
 
 const PIECES_12: [&[&str; 12]; 6] = [
@@ -176,13 +176,13 @@ const PIECES_12: [&[&str; 12]; 6] = [
 const PAWN_10: [&str; 10] = [
     "..........",
     "..........",
-    "...OOOO...",
-    "..OHHMSO..",
-    "...OOOO...",
+    "....OO....",
+    "...OHMSO..",
+    "...OMSSO..",
+    "....OO....",
     "...OHSO...",
-    "..OHMMSO..",
-    ".OHHMMSSO.",
-    ".OSSSSSSO.",
+    "..OHMMO...",
+    "..OSSSSO..",
     ".OOOOOOOO.",
 ];
 const KNIGHT_10: [&str; 10] = [
@@ -199,14 +199,14 @@ const KNIGHT_10: [&str; 10] = [
 ];
 const BISHOP_10: [&str; 10] = [
     "....OO....",
-    "...OHMO...",
-    "..OHMOHO..",
-    "..OHMMOO..",
-    "...OHSO...",
-    "...OHSO...",
-    "..OHMMSO..",
-    ".OHHMMSSO.",
-    ".OSSSSSSO.",
+    "...OHHO...",
+    "..OHHMSO..",
+    ".OHHMOOSO.",
+    ".OHMMOSSO.",
+    "..OOHSSO..",
+    "....OHSO..",
+    "..OHHMMSSO",
+    ".OHHHMMMSO",
     ".OOOOOOOO.",
 ];
 const ROOK_10: [&str; 10] = [
@@ -222,26 +222,26 @@ const ROOK_10: [&str; 10] = [
     ".OOOOOOOO.",
 ];
 const QUEEN_10: [&str; 10] = [
-    "..........",
-    ".O..OO..O.",
-    ".OOOHMOOO.",
-    "..OHMSSO..",
-    "...OHSO...",
-    "...OHSO...",
-    "..OHMMSO..",
-    ".OHHMMSSO.",
-    ".OSSSSSSO.",
+    "....OO....",
+    ".OO.OHHO.O",
+    ".OHOOHMOOH",
+    "..OHHMMMSO",
+    "..OOHMMSSO",
+    "...OOHMSO.",
+    "...OHMSSO.",
+    "..OHHMMSSO",
+    ".OHHHMMMSO",
     ".OOOOOOOO.",
 ];
 const KING_10: [&str; 10] = [
     "....OO....",
-    "...OHMO...",
-    "..OOMMOO..",
-    "..OHMSSO..",
-    "...OHSO...",
-    "...OHSO...",
+    "...OOHHO..",
+    "....OO....",
+    ".OOOOHHOO.",
+    ".OHMMMSSO.",
+    "..OOHMSO..",
     "..OHMMSO..",
-    ".OHHMMSSO.",
+    ".OHHMMMSO.",
     ".OSSSSSSO.",
     ".OOOOOOOO.",
 ];
@@ -927,11 +927,11 @@ mod tests {
         let footer = text.lines().nth(44).unwrap_or("");
         let trimmed = footer.trim_end();
         assert!(
-            trimmed.ends_with("? help"),
+            trimmed.contains("[?] Help"),
             "footer truncated at 98 cols: {trimmed:?}"
         );
         assert!(
-            trimmed.contains("^R resign"),
+            trimmed.contains("[^R] Resign"),
             "resign hint missing: {trimmed:?}"
         );
         assert!(
@@ -939,7 +939,7 @@ mod tests {
             "offline prefix missing: {trimmed:?}"
         );
         assert!(
-            trimmed.contains("Click/Arrows move"),
+            trimmed.contains("[Click/Arrows] Move"),
             "move hint missing: {trimmed:?}"
         );
     }
@@ -972,7 +972,7 @@ mod tests {
         );
         let footer = text.lines().nth(48).unwrap_or("");
         assert!(
-            footer.trim_end().ends_with("? help"),
+            footer.trim_end().contains("[?] Help"),
             "footer truncated at 140 cols: {:?}",
             footer.trim_end()
         );
@@ -999,14 +999,156 @@ mod tests {
             0,
         );
         let text = buf_text(&buf);
+        assert!(text.contains("board"), "board title missing: {text}");
         assert!(
-            text.contains("board · pixel · Tournament Green"),
-            "board title missing: {text}"
+            text.contains("pixel · Tournament Green"),
+            "skin title missing: {text}"
         );
         assert!(
             !text.contains(" ♟ board"),
             "piece emoji leaked into board title: {text}"
         );
+    }
+
+    #[test]
+    fn refined_sprites_are_distinct_and_well_formed() {
+        let valid = |row: &str| {
+            row.chars()
+                .all(|c| matches!(c, '.' | 'O' | 'H' | 'M' | 'S'))
+        };
+        let twelve: [&[&str; 12]; 4] = [&KING_12, &QUEEN_12, &BISHOP_12, &PAWN_12];
+        let ten: [&[&str; 10]; 4] = [&KING_10, &QUEEN_10, &BISHOP_10, &PAWN_10];
+        for sprites in twelve {
+            assert_eq!(sprites.len(), 12, "12px sprite must have 12 rows");
+            for row in sprites.iter() {
+                assert_eq!(row.len(), 12, "12px sprite rows must be 12 wide");
+                assert!(valid(row), "invalid palette char in 12px sprite: {row:?}");
+            }
+        }
+        for sprites in ten {
+            assert_eq!(sprites.len(), 10, "10px sprite must have 10 rows");
+            for row in sprites.iter() {
+                assert_eq!(row.len(), 10, "10px sprite rows must be 10 wide");
+                assert!(valid(row), "invalid palette char in 10px sprite: {row:?}");
+            }
+        }
+        let all: Vec<&[&str]> = twelve
+            .iter()
+            .map(|s| s.as_slice())
+            .chain(ten.iter().map(|s| s.as_slice()))
+            .collect();
+        for i in 0..all.len() {
+            for j in (i + 1)..all.len() {
+                assert_ne!(all[i], all[j], "sprites {i} and {j} must differ");
+            }
+        }
+        assert!(
+            KING_12[1].contains("OOHHOO"),
+            "king cross bar missing: {:?}",
+            KING_12[1]
+        );
+        let body_width = |sprites: &[&str]| {
+            sprites
+                .iter()
+                .map(|r| r.chars().filter(|c| *c != '.').count())
+                .max()
+                .unwrap_or(0)
+        };
+        let nonempty_rows = |sprites: &[&str]| {
+            sprites
+                .iter()
+                .filter(|r| r.chars().any(|c| c != '.'))
+                .count()
+        };
+        assert!(
+            nonempty_rows(&PAWN_12) < nonempty_rows(&KING_12),
+            "pawn must be shorter than king"
+        );
+        assert!(
+            body_width(&PAWN_12) < body_width(&KING_12),
+            "pawn must be narrower than king"
+        );
+    }
+
+    #[test]
+    fn sidebar_is_never_crushed() {
+        for (w, h) in [(150u16, 48), (120, 40), (98, 36)] {
+            let mut m = offline_match_model();
+            m.board.opponent_name = "Magnus Carlsen".to_string();
+            let screen = Rect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            };
+            let mut buf = Buffer::empty(screen);
+            view::render(&mut buf, screen, &m, 0);
+            let text = buf_text(&buf);
+            let panel = view::board_panel_rect(screen, &m);
+            let sidebar_w = w.saturating_sub(panel.width).saturating_sub(1);
+            assert!(
+                sidebar_w >= 24,
+                "sidebar {sidebar_w} cols at {w}x{h} (panel {})",
+                panel.width
+            );
+            assert!(
+                text.contains("Magnus Carlsen"),
+                "opponent missing at {w}x{h}: {text}"
+            );
+            assert!(
+                text.contains("moves"),
+                "moves card missing at {w}x{h}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_rank_gutters_count_down() {
+        let m = offline_match_model();
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 40,
+        };
+        let mut buf = Buffer::empty(screen);
+        view::render(&mut buf, screen, &m, 0);
+        let panel = view::board_panel_rect(screen, &m);
+        let g = board::geometry(panel, &m);
+        let left_x = g.board_x.saturating_sub(3);
+        let right_x = g.board_x.saturating_add(g.board_w).saturating_add(1);
+        // Left gutter: 8..1 top to bottom; right gutter must mirror it, never
+        // repeat `8`.
+        let mut left_labels = String::new();
+        let mut right_labels = String::new();
+        for rank in 0..8u8 {
+            let y = g.board_y + rank as u16 * g.cell_h + g.cell_h / 2;
+            left_labels.push(buf[(left_x, y)].symbol().chars().next().unwrap_or(' '));
+            right_labels.push(buf[(right_x + 1, y)].symbol().chars().next().unwrap_or(' '));
+        }
+        assert_eq!(left_labels, "87654321", "left gutter: {left_labels}");
+        assert_eq!(right_labels, "87654321", "right gutter: {right_labels}");
+    }
+
+    #[test]
+    fn top_border_intact_around_board_panel() {
+        let m = offline_match_model();
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 40,
+        };
+        let mut buf = Buffer::empty(screen);
+        view::render(&mut buf, screen, &m, 0);
+        let panel = view::board_panel_rect(screen, &m);
+        let top = panel.top();
+        let has_corner_left = buf[(panel.left(), top)].symbol() == "╭";
+        let has_corner_right = buf[(panel.right().saturating_sub(1), top)].symbol() == "╮";
+        let has_horiz = (panel.left()..panel.right()).any(|x| buf[(x, top)].symbol() == "─");
+        assert!(has_corner_left, "top-left corner missing");
+        assert!(has_corner_right, "top-right corner missing");
+        assert!(has_horiz, "top horizontal border missing");
     }
 
     use crate::message::Msg;

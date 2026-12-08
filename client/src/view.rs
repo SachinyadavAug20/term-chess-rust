@@ -26,17 +26,20 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
         Screen::Connect => render_connect(buf, chunks[0], model, &theme),
         Screen::Lobby => lobby::render(buf, chunks[0], model, &theme, tick),
         Screen::Match => {
-            // Reclaim horizontal space: the right sidebar is a fixed length
-            // (26 cols on narrow terminals, 32 on wide ones) so the board
-            // pane gets the rest. Fits "Magnus Carlsen [BOT]", "20:00" and
-            // "12. Qxd5+ Kh8" cleanly while leaving ~70 cols for the board
-            // on a 98-col split window.
-            let sidebar_width = if area.width < 120 { 26 } else { 32 };
-            let bchunks = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Min(0), Constraint::Length(sidebar_width)])
-                .split(chunks[0]);
-            board::BoardWidget::render(buf, bchunks[0], model, &theme);
+            // Fixed sidebar length so it can never be starved or clipped;
+            // the board pane gets the remaining width via Fill(1).
+            let sidebar_w = if area.width >= 125 {
+                34
+            } else if area.width >= 96 {
+                28
+            } else {
+                24
+            };
+            let [board_pane, sidebar_pane] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(sidebar_w)])
+                    .spacing(1)
+                    .areas(chunks[0]);
+            board::BoardWidget::render(buf, board_pane, model, &theme);
             let right_chunks = if model.config.offline {
                 // Hide chat in offline mode; give vertical space to history.
                 Layout::default()
@@ -46,7 +49,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                         Constraint::Min(0),
                         Constraint::Length(4),
                     ])
-                    .split(bchunks[1])
+                    .split(sidebar_pane)
             } else {
                 Layout::default()
                     .direction(Direction::Vertical)
@@ -56,7 +59,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                         Constraint::Length(4),
                         Constraint::Length(8),
                     ])
-                    .split(bchunks[1])
+                    .split(sidebar_pane)
             };
             render_player_bar(buf, right_chunks[0], model, &theme, false);
             history::HistoryWidget::render(buf, right_chunks[1], model, &theme);
@@ -71,7 +74,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                 );
             }
             if model.board.command.open {
-                render_command_palette(buf, bchunks[0], model, &theme);
+                render_command_palette(buf, board_pane, model, &theme);
             }
         }
     }
@@ -249,12 +252,18 @@ pub fn board_panel_rect(area: Rect, _model: &Model) -> Rect {
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(4)])
         .split(area);
-    let sidebar_width = if area.width < 120 { 26 } else { 32 };
-    let bchunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(0), Constraint::Length(sidebar_width)])
-        .split(chunks[0]);
-    bchunks[0]
+    let sidebar_w = if area.width >= 125 {
+        34
+    } else if area.width >= 96 {
+        28
+    } else {
+        24
+    };
+    let [board_pane, _sidebar] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(sidebar_w)])
+            .spacing(1)
+            .areas(chunks[0]);
+    board_pane
 }
 
 fn resign_modal_rect(area: Rect) -> Option<Rect> {

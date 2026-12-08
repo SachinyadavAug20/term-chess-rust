@@ -4,15 +4,16 @@
 //!
 //! Render-only: never mutates `Model`.
 
-use crate::chess::board::{Piece, Square};
+use crate::chess::board::{Color, Piece, Square};
 use crate::config::PieceStyle;
 use crate::model::Model;
 use crate::ui::pieces::{render_fallback_glyph, render_piece_to_square};
 use crate::ui::theme::{BoardPalette, Role, UiPalette};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color as RtColor, Modifier};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::block::{Position, Title};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget};
 
 const BOARD_SIZE: u8 = 8;
@@ -170,6 +171,7 @@ fn king_square(model: &Model) -> Option<Square> {
 pub struct BoardWidget;
 
 impl BoardWidget {
+    #[allow(deprecated)]
     pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         let flipped = !model.board.orientation_white_bottom;
         let cursor = model.board.cursor_square;
@@ -187,28 +189,85 @@ impl BoardWidget {
         let flash_to = model.board.move_flash_to;
         let palette = model.board.board_skin.palette();
 
-        let title = format!(
-            "board · {} · {} ",
-            model.config.piece_style,
-            model.board.board_skin.name()
-        );
+        let skin_name = model.board.board_skin.name();
+        let title = format!(" board · {} · {} ", model.config.piece_style, skin_name);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(theme.style(Role::Border))
-            .title(Span::styled(title, theme.style(Role::Accent)))
-            .title_style(theme.style(Role::Accent));
+            .title(
+                Title::from(title)
+                    .position(Position::Top)
+                    .alignment(Alignment::Left),
+            );
+        let block = block.title_style(theme.style(Role::Accent).add_modifier(Modifier::BOLD));
         let inner = block.inner(area);
         block.render(area, buf);
 
         let g = geometry(area, model);
 
-        // Top file coordinates.
+        // Tournament board rim: a crisp 1-cell thin rounded frame hugging the
+        // outside of the 8×8 grid (between the squares and the coordinates).
+        let rim_color = match model.board.board_skin {
+            crate::ui::theme::BoardSkin::WalnutWood => RtColor::Rgb(0x5C, 0x40, 0x24),
+            _ => RtColor::Rgb(0x2D, 0x35, 0x45),
+        };
+        let rim_style = theme.style(Role::Border).fg(rim_color);
+        let rim_x = g.board_x.saturating_sub(1);
+        let rim_y = g.board_y.saturating_sub(1);
+        let rim_w = g.board_w.saturating_add(2);
+        let rim_h = g.board_h.saturating_add(2);
+        if rim_x < area.right() && rim_y < area.bottom() {
+            // Corners.
+            for (x, y, ch) in [
+                (rim_x, rim_y, "╭"),
+                (rim_x.saturating_add(rim_w.saturating_sub(1)), rim_y, "╮"),
+                (rim_x, rim_y.saturating_add(rim_h.saturating_sub(1)), "╰"),
+                (
+                    rim_x.saturating_add(rim_w.saturating_sub(1)),
+                    rim_y.saturating_add(rim_h.saturating_sub(1)),
+                    "╯",
+                ),
+            ] {
+                if x < area.right() && y < area.bottom() {
+                    if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
+                        cell.set_symbol(ch);
+                        cell.set_style(rim_style);
+                    }
+                }
+            }
+            // Top and bottom sides.
+            for x in (rim_x.saturating_add(1))..(rim_x.saturating_add(rim_w).saturating_sub(1)) {
+                for y in [rim_y, rim_y.saturating_add(rim_h.saturating_sub(1))] {
+                    if x < area.right() && y < area.bottom() {
+                        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
+                            cell.set_symbol("─");
+                            cell.set_style(rim_style);
+                        }
+                    }
+                }
+            }
+            // Left and right sides.
+            for y in (rim_y.saturating_add(1))..(rim_y.saturating_add(rim_h).saturating_sub(1)) {
+                for x in [rim_x, rim_x.saturating_add(rim_w.saturating_sub(1))] {
+                    if x < area.right() && y < area.bottom() {
+                        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
+                            cell.set_symbol("│");
+                            cell.set_style(rim_style);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top file coordinates (one row above the board rim so the panel's
+        // top border is never overwritten).
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
             let cx = g.board_x + file as u16 * g.cell_w + g.cell_w / 2;
-            if cx < inner.right() {
+            let y = g.board_y.saturating_sub(2);
+            if y > area.top() && cx < inner.right() {
                 Paragraph::new(Line::from(Span::styled(
                     ch.to_string(),
                     theme.style(Role::Muted),
@@ -216,7 +275,7 @@ impl BoardWidget {
                 .render(
                     Rect {
                         x: cx,
-                        y: g.board_y.saturating_sub(1),
+                        y,
                         width: 1,
                         height: 1,
                     },
@@ -230,14 +289,15 @@ impl BoardWidget {
             let rank_label = (b'1' + display_rank) as char;
             let left_y = g.board_y + rank as u16 * g.cell_h + g.cell_h / 2;
 
-            if g.board_x >= 2 {
+            // Left rank gutter — two cols clear of the board rim.
+            if g.board_x >= 3 {
                 Paragraph::new(Line::from(Span::styled(
-                    format!("{rank_label}"),
+                    format!("{rank_label} "),
                     theme.style(Role::Muted),
                 )))
                 .render(
                     Rect {
-                        x: g.board_x - 2,
+                        x: g.board_x - 3,
                         y: left_y,
                         width: 2,
                         height: 1,
@@ -246,13 +306,17 @@ impl BoardWidget {
                 );
             }
 
-            // Right rank gutter — only when width permits. Wide panels leave
-            // spare space to the right of the centred board; mirror the rank
-            // labels there so the gutter stays tight (2 cols) on both sides.
-            if g.board_x + g.board_w + 3 <= area.right() {
-                Paragraph::new(Line::from(Span::styled(" 8", theme.style(Role::Muted)))).render(
+            // Right rank gutter — mirrors the left gutter so both edges print
+            // 8..1 (or 1..8 when flipped), never repeated `8`s.
+            let right_x = g.board_x + g.board_w + 1;
+            if right_x + 2 <= area.right() {
+                Paragraph::new(Line::from(Span::styled(
+                    format!(" {rank_label}"),
+                    theme.style(Role::Muted),
+                )))
+                .render(
                     Rect {
-                        x: g.board_x + g.board_w,
+                        x: right_x,
                         y: left_y,
                         width: 2,
                         height: 1,
@@ -377,12 +441,13 @@ impl BoardWidget {
             }
         }
 
-        // Bottom file coordinates.
+        // Bottom file coordinates (one row below the board rim).
         for file in 0..8u8 {
             let display_file = if flipped { 7 - file } else { file };
             let ch = (b'a' + display_file) as char;
             let cx = g.board_x + file as u16 * g.cell_w + g.cell_w / 2;
-            if cx < inner.right() {
+            let y = g.board_y + g.board_h + 1;
+            if y < area.bottom() && cx < inner.right() {
                 Paragraph::new(Line::from(Span::styled(
                     ch.to_string(),
                     theme.style(Role::Muted),
@@ -390,7 +455,7 @@ impl BoardWidget {
                 .render(
                     Rect {
                         x: cx,
-                        y: g.board_y + g.board_h,
+                        y,
                         width: 1,
                         height: 1,
                     },
@@ -398,6 +463,10 @@ impl BoardWidget {
                 );
             }
         }
+
+        // Live status strip directly below the board: active turn / check /
+        // partial coordinate buffer.
+        render_status_strip(buf, inner, g, model, theme);
 
         // Promotion picker hint.
         if model.board.promotion_overlay {
@@ -461,14 +530,18 @@ impl BoardWidget {
     }
 }
 
-/// Draw the 1-column material advantage bar just to the right of the board.
+/// Draw the 1-column vertical material advantage bar, 2 cols to the left of
+/// the left rank gutter (same height as the 8×8 board). Bottom fill in warm
+/// ivory for White's share, top fill in slate for Black's share, using `█` /
+/// `▀` half-steps so material swings animate smoothly on captures. Shows the
+/// compact net advantage (`+3`) at the top when non-zero. Toggled with `e`.
 fn render_material_bar(
     buf: &mut Buffer,
     inner: Rect,
     g: BoardGeometry,
     model: &Model,
     theme: &UiPalette,
-    palette: &BoardPalette,
+    _palette: &BoardPalette,
 ) {
     use crate::chess::engine::Engine;
     let engine = Engine::from_fen_or_start(&model.board.fen);
@@ -476,31 +549,124 @@ fn render_material_bar(
     if balance == 0 {
         return;
     }
-    let x = g.board_x + g.board_w + 1;
-    if x >= inner.right() {
+    // 2 cols to the left of the left rank gutter (gutter starts at board_x-3).
+    let x = g.board_x.saturating_sub(5);
+    if x >= inner.left() && x < inner.right() {
+        let units = (balance.abs() / 100).min(g.board_h as i32) as u16;
+        let (start_y, fill_symbol, fill_style) = if balance > 0 {
+            // White ahead: fill from the bottom up in warm ivory.
+            (
+                g.board_y.saturating_add(g.board_h.saturating_sub(units)),
+                "█",
+                theme.style(Role::Fg).fg(RtColor::Rgb(0xE8, 0xDE, 0xC8)),
+            )
+        } else {
+            // Black ahead: fill from the top down in slate.
+            (
+                g.board_y,
+                "▀",
+                theme.style(Role::Fg).fg(RtColor::Rgb(0x3D, 0x42, 0x5A)),
+            )
+        };
+        for i in 0..units {
+            let y = start_y.saturating_add(i);
+            if y >= g.board_y.saturating_add(g.board_h) {
+                break;
+            }
+            if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
+                cell.set_symbol(fill_symbol);
+                cell.set_style(fill_style);
+            }
+        }
+        // Compact net advantage at the top of the bar.
+        let advantage = if balance > 0 {
+            format!("+{}", balance / 100)
+        } else {
+            format!("{}", balance / 100)
+        };
+        let top_y = g.board_y.saturating_sub(1);
+        if top_y >= inner.top() && top_y < inner.bottom() {
+            let rect = Rect {
+                x: x.saturating_sub(2),
+                y: top_y,
+                width: advantage.len().saturating_add(3) as u16,
+                height: 1,
+            };
+            if rect.right() <= inner.right() {
+                Paragraph::new(Line::from(Span::styled(
+                    format!(" {advantage} "),
+                    theme
+                        .style(Role::Accent)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                )))
+                .render(rect, buf);
+            }
+        }
+    }
+}
+
+/// Live status strip directly below the board: active turn / check /
+/// partial coordinate buffer. Centered one line under the bottom `a–h`
+/// coordinates.
+fn render_status_strip(
+    buf: &mut Buffer,
+    inner: Rect,
+    g: BoardGeometry,
+    model: &Model,
+    theme: &UiPalette,
+) {
+    use ratatui::style::Modifier;
+    let in_check = model.board.in_check;
+    let game_over = model.board.game_over.shown;
+    let my_color = model.board.my_color.unwrap_or(Color::White);
+    let is_turn = model.board.side_to_move == my_color && !game_over;
+
+    let mut parts: Vec<ratatui::text::Span> = Vec::new();
+    if in_check {
+        parts.push(Span::styled(
+            " >> CHECK! << ",
+            theme
+                .style(Role::Error)
+                .fg(RtColor::Rgb(0xEF, 0x44, 0x44))
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else if is_turn {
+        parts.push(Span::styled(
+            " ● Your turn ",
+            theme.style(Role::Success).add_modifier(Modifier::BOLD),
+        ));
+    } else if model.board.local_bot_active || model.board.opponent_is_bot {
+        parts.push(Span::styled(
+            format!(" ◌ {} thinking... ", model.board.opponent_name),
+            theme.style(Role::Warn),
+        ));
+    }
+    if let Some(file) = model.board.square_typing_file {
+        parts.push(Span::styled(
+            format!(" Square: {file}_ "),
+            theme.style(Role::Highlight),
+        ));
+    } else if let Some(sel) = model.board.selected_square {
+        parts.push(Span::styled(
+            format!(" Selected: {} ", sel.to_alg()),
+            theme.style(Role::Highlight),
+        ));
+    }
+    if parts.is_empty() {
         return;
     }
-    let units = (balance.abs() / 100).min(g.board_h as i32) as u16;
-    let (start_y, color) = if balance > 0 {
-        // White ahead: fill from the bottom up in ivory.
-        (
-            g.board_y + g.board_h - units,
-            RtColor::Rgb(0xFF, 0xFF, 0xFF),
-        )
-    } else {
-        // Black ahead: fill from the top down in obsidian.
-        (g.board_y, RtColor::Rgb(0x11, 0x11, 0x11))
-    };
-    let _ = palette;
-    for i in 0..units {
-        let y = start_y + i;
-        if y >= g.board_y + g.board_h {
-            break;
-        }
-        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
-            cell.set_symbol("█");
-            cell.set_style(theme.style(Role::Fg).fg(color));
-        }
+    let text: String = parts.iter().map(|p| p.content.as_ref()).collect();
+    let width = text.chars().count() as u16;
+    let x = g.board_x + g.board_w.saturating_sub(width) / 2;
+    let y = g.board_y.saturating_add(g.board_h).saturating_add(2);
+    if y >= inner.top() && y < inner.bottom() && x < inner.right() {
+        let rect = Rect {
+            x: x.max(inner.left()),
+            y,
+            width: width.min(inner.width),
+            height: 1,
+        };
+        Paragraph::new(Line::from(Span::styled(text, theme.style(Role::Fg)))).render(rect, buf);
     }
 }
 

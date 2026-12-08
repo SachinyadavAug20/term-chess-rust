@@ -4,12 +4,10 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use std::time::Duration;
 use termchess::chess::board::Square;
 use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, LobbyMsg, Msg};
 use termchess::model::{LobbyMode, Model, PlayColor, Screen};
-use termchess::ui::anim::Effects;
 use termchess::ui::board as board_ui;
 use termchess::ui::theme::BoardSkin;
 use termchess::update::update;
@@ -356,7 +354,7 @@ fn bot_captures_hanging_queen() {
 
 #[test]
 fn clock_ticks_only_active_side_and_freezes_on_timeout() {
-    use termchess::chess::board::Color;
+    use termchess::chess::board::{Color, Square};
 
     let mut model = offline_model();
     model.board.my_color = Some(Color::White);
@@ -364,16 +362,36 @@ fn clock_ticks_only_active_side_and_freezes_on_timeout() {
     model.board.clocks_active = Color::White;
     model.board.clocks_white_ms = 100;
     model.board.clocks_black_ms = 100;
+    model.board.local_bot_active = false;
 
+    // Move 0: clocks are frozen until the first move is played.
     update(&mut model, Msg::Tick);
-    assert_eq!(model.board.clocks_white_ms, 0);
-    assert_eq!(model.board.clocks_black_ms, 100, "inactive clock is frozen");
+    assert_eq!(model.board.clocks_white_ms, 100, "clock frozen at move 0");
+    assert_eq!(model.board.clocks_black_ms, 100);
+
+    // Play Move 1 (e2e4).
+    model.board.cursor_square = Square::from_alg("e2").unwrap();
+    update(&mut model, Msg::Board(BoardMsg::Enter));
+    update(
+        &mut model,
+        Msg::Board(BoardMsg::MoveCursor { dx: 0, dy: 2 }),
+    );
+    update(&mut model, Msg::Board(BoardMsg::Enter));
+    assert_eq!(model.board.move_history, vec!["e4".to_string()]);
+
+    // Now the active clock (Black, to move) decrements normally.
+    update(&mut model, Msg::Tick);
+    assert_eq!(
+        model.board.clocks_black_ms, 0,
+        "active clock decrements after move 1"
+    );
+    assert_eq!(model.board.clocks_white_ms, 100, "inactive clock is frozen");
     assert!(model.board.game_over.shown, "timeout ends the game");
 
     // Game over freezes both clocks.
     update(&mut model, Msg::Tick);
-    assert_eq!(model.board.clocks_white_ms, 0);
-    assert_eq!(model.board.clocks_black_ms, 100);
+    assert_eq!(model.board.clocks_black_ms, 0);
+    assert_eq!(model.board.clocks_white_ms, 100);
 }
 
 #[test]
@@ -433,83 +451,6 @@ fn skins_cycle_and_recolor_the_board() {
     );
 }
 
-#[test]
-fn animations_change_the_buffer_without_blocking() {
-    use termchess::model::AnimEvent;
-
-    let model = match_model(PieceStyle::Unicode);
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 100,
-        height: 32,
-    };
-    let mut buf = render_buffer(&model, 100, 32);
-    let before = style_signature(&buf, area);
-
-    let mut effects = Effects::new();
-    effects.spawn(
-        &[
-            AnimEvent::Move {
-                from: Square::from_alg("e2").unwrap(),
-                to: Square::from_alg("e4").unwrap(),
-            },
-            AnimEvent::Check {
-                sq: Square::from_alg("e1").unwrap(),
-            },
-        ],
-        area,
-        &model,
-    );
-    // First frame after spawning applies the glow foreground colours.
-    effects.process(Duration::from_millis(16), &mut buf, area);
-    let after = style_signature(&buf, area);
-    assert_ne!(
-        before, after,
-        "effects should alter cell styles without touching model state"
-    );
-}
-
-/// A per-cell `fg/bg` signature used to observe colour-only effects.
-fn style_signature(buf: &Buffer, area: Rect) -> u64 {
-    fn code(c: Option<ratatui::style::Color>) -> u64 {
-        use ratatui::style::Color;
-        match c {
-            None => 0,
-            Some(Color::Rgb(r, g, b)) => ((r as u64) << 16) | ((g as u64) << 8) | b as u64,
-            Some(Color::Indexed(i)) => 0x1_0000 + i as u64,
-            Some(Color::Reset) => 0x2_0000,
-            Some(Color::Black) => 0x3_0001,
-            Some(Color::Red) => 0x3_0002,
-            Some(Color::Green) => 0x3_0003,
-            Some(Color::Yellow) => 0x3_0004,
-            Some(Color::Blue) => 0x3_0005,
-            Some(Color::Magenta) => 0x3_0006,
-            Some(Color::Cyan) => 0x3_0007,
-            Some(Color::Gray) => 0x3_0008,
-            Some(Color::DarkGray) => 0x3_0009,
-            Some(Color::LightRed) => 0x3_000A,
-            Some(Color::LightGreen) => 0x3_000B,
-            Some(Color::LightYellow) => 0x3_000C,
-            Some(Color::LightBlue) => 0x3_000D,
-            Some(Color::LightMagenta) => 0x3_000E,
-            Some(Color::LightCyan) => 0x3_000F,
-            Some(Color::White) => 0x3_0010,
-        }
-    }
-    let mut hash = 0u64;
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            let style = buf[(x, y)].style();
-            hash = hash
-                .wrapping_mul(31)
-                .wrapping_add(code(style.fg))
-                .wrapping_add(code(style.bg) << 8);
-        }
-    }
-    hash
-}
-
 fn buffer_text(buf: &Buffer) -> String {
     let mut out = String::new();
     let area = buf.area();
@@ -529,7 +470,7 @@ fn footer_matches_the_exact_spec_string() {
     let text = buffer_text(&buf);
     assert!(
         text.contains(
-            "● offline  Click/Arrows move · a-h/1-8 · Tab target · v pieces · s skin · ^R resign · ? help"
+            "● offline  [Click/Arrows] Move  [a-h/1-8] Square  [v] Art  [s] Skin  [a] VFX  [f] Flip  [^R] Resign  [?] Help"
         ),
         "footer mismatch:\n{text}"
     );
@@ -662,51 +603,6 @@ fn block_style_keeps_a_one_pixel_margin() {
             assert_eq!(right, " ", "right margin polluted on {square}");
         }
     }
-}
-
-#[test]
-fn effects_expire_and_leave_a_clean_frame() {
-    use termchess::model::AnimEvent;
-
-    let model = match_model(PieceStyle::Unicode);
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 100,
-        height: 32,
-    };
-    let baseline = style_signature(&render_buffer(&model, 100, 32), area);
-
-    let mut effects = Effects::new();
-    effects.spawn(
-        &[
-            AnimEvent::Move {
-                from: Square::from_alg("e2").unwrap(),
-                to: Square::from_alg("e4").unwrap(),
-            },
-            AnimEvent::Capture {
-                sq: Square::from_alg("d5").unwrap(),
-            },
-            AnimEvent::Check {
-                sq: Square::from_alg("e1").unwrap(),
-            },
-        ],
-        area,
-        &model,
-    );
-
-    // Animate past every effect duration (longest leg is the 400ms pulse).
-    let mut buf = render_buffer(&model, 100, 32);
-    effects.process(Duration::from_millis(16), &mut buf, area);
-    assert_ne!(style_signature(&buf, area), baseline, "effect should draw");
-
-    let mut buf = render_buffer(&model, 100, 32);
-    effects.process(Duration::from_secs(2), &mut buf, area);
-    assert_eq!(
-        style_signature(&buf, area),
-        baseline,
-        "expired effects must not linger or panic"
-    );
 }
 
 #[test]

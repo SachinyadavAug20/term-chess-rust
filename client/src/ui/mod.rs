@@ -1,6 +1,5 @@
 //! UI widgets: render-only views over the `Model`.
 
-pub mod anim;
 pub mod board;
 pub mod chat;
 pub mod components;

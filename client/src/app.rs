@@ -6,7 +6,6 @@ use crate::config::Config;
 use crate::message::Msg;
 use crate::model::{ConnStatus, Model, Screen};
 use crate::net::ws::WsClient;
-use crate::ui::anim::Effects;
 use crate::view;
 use crossterm::execute;
 use crossterm::terminal::{
@@ -95,7 +94,6 @@ impl App {
         }
         let mut tick_count: u64 = 0;
         let mut quit = false;
-        let mut effects = Effects::new();
         let mut last_frame = Instant::now();
 
         let _ = terminal.draw(|frame| {
@@ -203,8 +201,7 @@ impl App {
                     let size = frame.area();
                     let buf = frame.buffer_mut();
                     view::render(buf, size, &model, tick_count);
-                    effects.spawn(&events, size, &model);
-                    effects.process(elapsed, buf, size);
+                    let _ = (events, elapsed);
                 });
             }
         }

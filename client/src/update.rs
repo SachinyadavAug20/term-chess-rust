@@ -53,8 +53,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     model.board.move_flash_at = None;
                 }
             }
-            // Local clock tick: only decrement the active side's clock, clamp at 0.
-            if model.screen == Screen::Match && !model.board.game_over.shown {
+            // Local clock tick: only decrement the active side's clock, clamp
+            // at 0. Clocks are frozen at move 0 (no moves played yet) so both
+            // sides start cleanly at their initial time.
+            if model.screen == Screen::Match
+                && !model.board.game_over.shown
+                && !model.board.move_history.is_empty()
+            {
                 let active = model.board.clocks_active;
                 let remaining = match active {
                     Color::White => &mut model.board.clocks_white_ms,
