@@ -54,32 +54,29 @@ const QUADRANTS: [char; 16] = [
 /// Columns 0-1 and 14-15 and rows 0 and 7 are always empty for side/top/bottom
 /// padding so pieces never touch adjacent tiles.
 const PIECE_16X8: [[&str; 8]; 6] = [
-    // Pawn — visibly shorter than major pieces, round head, tapered waist,
-    // wide flared base.
+    // Pawn — round head, narrow neck, flared base (shortest major piece).
     [
         "................",
-        "....####........",
-        "....##..........",
+        "........##........",
         "......####......",
-        "....####........",
-        "......######....",
+        "....######....",
+        "....######....",
+        "......####......",
         "....########....",
         "..############..",
     ],
-    // Knight — horse head facing left: pointed ear, snout jutting left,
-    // clean throat cutout, arched mane.
+    // Knight — horse head facing left: pointed ear, long snout, arched mane.
     [
         "................",
         ".....###........",
-        "...########.....",
+        "..########....",
         "..##########....",
         "..###..####.....",
         "......######....",
         ".....#######....",
         "..############..",
     ],
-    // Bishop — pointed dome with top finial orb, diagonal notch cutout,
-    // narrow collar, wide base.
+    // Bishop — tall pointed mitre with diagonal slit, cross on top, wide base.
     [
         "................",
         ".......##.......",
@@ -90,8 +87,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         ".....######.....",
         "..############..",
     ],
-    // Rook — 3 crisp battlements with clear gaps, straight tower,
-    // flared castle base.
+    // Rook — castle tower with 3 battlements, straight shaft, flared base.
     [
         "................",
         "...##..##..##...",
@@ -102,11 +98,10 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         "....########....",
         "..############..",
     ],
-    // Queen — wide splayed 3-point royal coronet with crown orbs,
-    // slender hourglass waist, wide base.
+    // Queen — 5-point coronet, elegant hourglass waist, wide base.
     [
         "................",
-        "..##..##..##....",
+        "..##....##....",
         "..###.####.###..",
         "....########....",
         "....########....",
@@ -114,8 +109,7 @@ const PIECE_16X8: [[&str; 8]; 6] = [
         "....########....",
         "..############..",
     ],
-    // King — clear + cross standing cleanly above wide royal crown,
-    // tapered waist, wide base (tallest).
+    // King — tallest: high cross above coronet, narrow waist, wide base.
     [
         "................",
         ".....######.....",
