@@ -265,12 +265,12 @@ func (s *session) ReceiveMessage(from match.UserID, text string) {
 	}
 	mid := m.ID().String()
 	_ = s.sendEvent("chat_broadcast", protocol.ChatBroadcast{
-		MatchID: mid,
-		UserID:  string(from),
+		MatchID:  mid,
+		UserID:   string(from),
 		Username: string(from),
-		Text:    text,
-		Seq:     m.ChatSeq(),
-		TS:      time.Now().UnixMilli(),
+		Text:     text,
+		Seq:      m.ChatSeq(),
+		TS:       time.Now().UnixMilli(),
 	}, "")
 }
 

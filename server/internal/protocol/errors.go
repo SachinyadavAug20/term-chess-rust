@@ -53,19 +53,19 @@ func (e *ProtocolError) WithMsgID(id string) *ProtocolError {
 
 // Error is the wire representation of a protocol error.
 type Error struct {
-	V     int          `json:"v"`
-	ID    *string      `json:"id,omitempty"`
-	Type  string       `json:"type"`
-	TS    *int64       `json:"ts,omitempty"`
+	V       int           `json:"v"`
+	ID      *string       `json:"id,omitempty"`
+	Type    string        `json:"type"`
+	TS      *int64        `json:"ts,omitempty"`
 	Payload ProtocolError `json:"payload"`
 }
 
 // NewError creates a server error event.
 func NewError(msgID *string, code ErrorCode, message string) Error {
 	return Error{
-		V:     1,
-		ID:    msgID,
-		Type:  TypeError,
+		V:       1,
+		ID:      msgID,
+		Type:    TypeError,
 		Payload: ProtocolError{Code: code, Message: message, MsgID: msgID},
 	}
 }

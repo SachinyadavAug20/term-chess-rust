@@ -12,10 +12,10 @@ type ClientMsg struct {
 
 // Envelope is the wire envelope shared by clients and servers.
 type Envelope struct {
-	V     int      `json:"v"`
-	ID    *string  `json:"id,omitempty"`
-	Type  string   `json:"type"`
-	TS    *int64   `json:"ts,omitempty"`
+	V    int     `json:"v"`
+	ID   *string `json:"id,omitempty"`
+	Type string  `json:"type"`
+	TS   *int64  `json:"ts,omitempty"`
 }
 
 // --- auth ---
@@ -34,9 +34,9 @@ type TimeControl struct {
 
 // --- queue ---
 type QueueJoin struct {
-	TimeControl       TimeControl `json:"time_control"`
-	Rated             *bool       `json:"rated,omitempty"`
-	AllowBotFallback  *bool       `json:"allow_bot_fallback,omitempty"`
+	TimeControl      TimeControl `json:"time_control"`
+	Rated            *bool       `json:"rated,omitempty"`
+	AllowBotFallback *bool       `json:"allow_bot_fallback,omitempty"`
 }
 type QueueLeave struct{}
 
@@ -52,10 +52,10 @@ type JoinFriendRoom struct {
 
 // --- moves ---
 type MakeMove struct {
-	MatchID    string `json:"match_id"`
-	From       string `json:"from"`
-	To         string `json:"to"`
-	Promotion  string `json:"promotion,omitempty"`
+	MatchID   string `json:"match_id"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Promotion string `json:"promotion,omitempty"`
 }
 
 // --- chat ---
@@ -87,10 +87,10 @@ type DeclineDraw struct {
 
 // --- bot ---
 type CreateBotMatch struct {
-	LegendID    string       `json:"legend_id"`
-	TimeControl TimeControl  `json:"time_control"`
-	ColorPref   string       `json:"color_pref,omitempty"`
-	Rated       *bool        `json:"rated,omitempty"`
+	LegendID    string      `json:"legend_id"`
+	TimeControl TimeControl `json:"time_control"`
+	ColorPref   string      `json:"color_pref,omitempty"`
+	Rated       *bool       `json:"rated,omitempty"`
 }
 
 // --- ping ---

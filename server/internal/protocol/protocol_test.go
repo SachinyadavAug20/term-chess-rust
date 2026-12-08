@@ -9,10 +9,10 @@ import (
 func TestEnvelopeRoundTrip(t *testing.T) {
 	orig := ClientMsg{
 		Envelope: Envelope{
-			V:     1,
-			ID:    strPtr("c-000001"),
-			Type:  TypeAuth,
-			TS:    int64Ptr(1764500000123),
+			V:    1,
+			ID:   strPtr("c-000001"),
+			Type: TypeAuth,
+			TS:   int64Ptr(1764500000123),
 		},
 		Payload: json.RawMessage(`{"username":"alice","password":"s3cr3t"}`),
 	}

@@ -28,16 +28,16 @@ type AuthOK struct {
 
 // AuthOk (capital Ok) is used by the WebSocket session for auth responses.
 type AuthOk struct {
-	User  User  `json:"user"`
+	User  User   `json:"user"`
 	Token string `json:"token,omitempty"`
 }
 
 // User is an authenticated user.
 type User struct {
-	UserID        string `json:"user_id"`
-	Username      string `json:"username"`
-	Rating        int    `json:"rating"`
-	GamesPlayed   int    `json:"games_played"`
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	Rating      int    `json:"rating"`
+	GamesPlayed int    `json:"games_played"`
 }
 
 // --- queue ---
