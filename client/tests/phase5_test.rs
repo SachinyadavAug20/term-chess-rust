@@ -71,6 +71,14 @@ fn is_piece_glyph(sym: &str) -> bool {
     braille || chess || ascii
 }
 
+fn is_block_art(sym: &str) -> bool {
+    matches!(sym, "▀" | "▄" | "█")
+}
+
+fn is_any_art(sym: &str) -> bool {
+    is_piece_glyph(sym) || is_block_art(sym)
+}
+
 fn board_rect(model: &Model, width: u16, height: u16) -> Rect {
     let screen = Rect {
         x: 0,
@@ -108,7 +116,7 @@ fn occupied_squares(buf: &Buffer, model: &Model, width: u16, height: u16) -> usi
         let mut found = false;
         for y in cell_rect.top()..cell_rect.bottom() {
             for x in cell_rect.left()..cell_rect.right() {
-                if is_piece_glyph(buf[(x, y)].symbol()) {
+                if is_any_art(buf[(x, y)].symbol()) {
                     found = true;
                 }
             }
@@ -154,7 +162,7 @@ fn render_all_styles_all_sizes_have_32_pieces_and_empty_middle() {
                     for y in r.top()..r.bottom() {
                         for x in r.left()..r.right() {
                             assert!(
-                                !is_piece_glyph(buf[(x, y)].symbol()),
+                                !is_any_art(buf[(x, y)].symbol()),
                                 "style {style:?} {w}x{h}: ghost piece on rank {} at ({x},{y})",
                                 rank + 1
                             );
@@ -411,7 +419,7 @@ fn animations_change_the_buffer_without_blocking() {
         height: 32,
     };
     let mut buf = render_buffer(&model, 100, 32);
-    let before = buffer_text(&buf);
+    let before = style_signature(&buf, area);
 
     let mut effects = Effects::new();
     effects.spawn(
@@ -427,15 +435,53 @@ fn animations_change_the_buffer_without_blocking() {
         area,
         &model,
     );
-    effects.process(Duration::from_millis(50), &mut buf, area);
-    let after = buffer_text(&buf);
-    let styled_before = buffer_styles(&before, &model, area);
-    let _ = styled_before;
+    // First frame after spawning applies the glow foreground colours.
+    effects.process(Duration::from_millis(16), &mut buf, area);
+    let after = style_signature(&buf, area);
     assert_ne!(
-        buffer_text_before_effects(&model, area),
-        after_style_signature(&buf),
-        "effects should visibly alter the frame"
+        before, after,
+        "effects should alter cell styles without touching model state"
     );
+}
+
+/// A per-cell `fg/bg` signature used to observe colour-only effects.
+fn style_signature(buf: &Buffer, area: Rect) -> u64 {
+    fn code(c: Option<ratatui::style::Color>) -> u64 {
+        use ratatui::style::Color;
+        match c {
+            None => 0,
+            Some(Color::Rgb(r, g, b)) => ((r as u64) << 16) | ((g as u64) << 8) | b as u64,
+            Some(Color::Indexed(i)) => 0x1_0000 + i as u64,
+            Some(Color::Reset) => 0x2_0000,
+            Some(Color::Black) => 0x3_0001,
+            Some(Color::Red) => 0x3_0002,
+            Some(Color::Green) => 0x3_0003,
+            Some(Color::Yellow) => 0x3_0004,
+            Some(Color::Blue) => 0x3_0005,
+            Some(Color::Magenta) => 0x3_0006,
+            Some(Color::Cyan) => 0x3_0007,
+            Some(Color::Gray) => 0x3_0008,
+            Some(Color::DarkGray) => 0x3_0009,
+            Some(Color::LightRed) => 0x3_000A,
+            Some(Color::LightGreen) => 0x3_000B,
+            Some(Color::LightYellow) => 0x3_000C,
+            Some(Color::LightBlue) => 0x3_000D,
+            Some(Color::LightMagenta) => 0x3_000E,
+            Some(Color::LightCyan) => 0x3_000F,
+            Some(Color::White) => 0x3_0010,
+        }
+    }
+    let mut hash = 0u64;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let style = buf[(x, y)].style();
+            hash = hash
+                .wrapping_mul(31)
+                .wrapping_add(code(style.fg))
+                .wrapping_add(code(style.bg) << 8);
+        }
+    }
+    hash
 }
 
 fn buffer_text(buf: &Buffer) -> String {

@@ -730,7 +730,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                         BoardMsg::JumpCursor { dx: 4, dy: 0 },
                     );
                 }
-                KeyCode::Char('f') => {
+                KeyCode::Char('F') => {
                     return crate::update::update_board(model, BoardMsg::Flip);
                 }
                 KeyCode::Char('v') => {
@@ -739,7 +739,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 KeyCode::Char('s') => {
                     return crate::update::update_board(model, BoardMsg::CycleSkin);
                 }
-                KeyCode::Char('e') => {
+                KeyCode::Char('E') => {
                     return crate::update::update_board(model, BoardMsg::ToggleMaterial);
                 }
                 KeyCode::Char('c') | KeyCode::Enter => {
