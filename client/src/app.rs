@@ -22,8 +22,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// Target render interval (60 FPS ≈ 16 ms) when an animation is active.
-const IDLE_RENDER_MS: u64 = 100;
+/// Target render interval (60 FPS ≈ 16 ms) — always responsive, even when idle.
+const IDLE_RENDER_MS: u64 = 16;
 /// Game tick interval (250 ms).
 const TICK_MS: u64 = 250;
 /// Max inbound messages processed per frame.
