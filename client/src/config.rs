@@ -295,7 +295,7 @@ pub fn load_config() -> Result<Config, ConfigError> {
         version,
         manual_connect: cli.manual_connect,
         offline: cli.offline,
-        no_splash: cli.no_splash || cli.reduced_motion,
+        no_splash: cli.no_splash || cli.reduced_motion || cli.offline,
         engine: cli.engine,
     })
 }

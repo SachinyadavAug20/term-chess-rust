@@ -178,7 +178,7 @@ fn render_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette)
     let pill_lines = vec![
         Line::from(vec![
             Span::styled(username, theme.style(Role::Fg).add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  · ELO {rating}"), theme.style(Role::Secondary)),
+            profile_subtitle(model, rating, theme),
         ]),
         conn_status_line(model, theme),
     ];
@@ -193,11 +193,22 @@ fn render_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette)
     pill.render(chunks[1], buf);
 }
 
-/// Single honest connection badge.
+/// Line-1 profile subtitle: `· ELO <rating>` when online, muted `OFFLINE
+/// PRACTICE` when offline. Never prints `· ELO 0` for an offline player.
+fn profile_subtitle(model: &Model, _rating: i32, theme: &UiPalette) -> Span<'static> {
+    match &model.conn {
+        ConnStatus::Online { rating, .. } => {
+            Span::styled(format!("  · ELO {rating}"), theme.style(Role::Muted))
+        }
+        _ => Span::styled("  OFFLINE PRACTICE", theme.style(Role::Muted)),
+    }
+}
+
+/// Single honest connection badge (line 2 of the profile pill).
 fn conn_status_line(model: &Model, theme: &UiPalette) -> Line<'static> {
     let (text, style) = match &model.conn {
-        ConnStatus::Online { username, rating } => (
-            format!("● Online  {username} · ELO {rating}"),
+        ConnStatus::Online { username, .. } => (
+            format!("● Online  {username}"),
             theme.style(Role::Success),
         ),
         ConnStatus::Reconnecting {
@@ -207,7 +218,7 @@ fn conn_status_line(model: &Model, theme: &UiPalette) -> Line<'static> {
             format!("◌ Reconnecting ({retry_in_s}s)"),
             theme.style(Role::Warn),
         ),
-        ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Error)),
+        ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Muted)),
         ConnStatus::Connecting => ("  connecting...  ".to_string(), theme.style(Role::Warn)),
         ConnStatus::Disconnected => ("  ○ disconnected  ".to_string(), theme.style(Role::Muted)),
     };

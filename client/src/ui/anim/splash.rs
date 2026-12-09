@@ -39,7 +39,7 @@ impl Default for SplashModel {
         Self {
             active: false,
             started_at: None,
-            duration_ms: 700,
+            duration_ms: 250,
             phase: SplashPhase::Emblem,
             skipped: false,
         }
