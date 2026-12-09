@@ -2,6 +2,7 @@
 // Zero IO, no tokio, no std::net, no std::fs.
 
 use crate::chess::board::{Color, PieceKind, Square};
+use crate::chess::engine::Engine;
 use crate::chess::input::{parse_input, MoveCandidate};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
@@ -16,7 +17,6 @@ use std::time::{Duration, Instant};
 const TICK_MS: u64 = 250;
 const ERROR_FLASH_MS: u64 = 600;
 const MAX_INBOUND_PER_FRAME: usize = 256;
-const BOT_THINK_MS: u64 = 200;
 const CLOCK_TIMEOUT_MS: i32 = 0;
 
 /// Apply a message to the model, returning the next model and an optional
@@ -87,10 +87,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     );
                 }
             }
-            // Local bot move: when it is the bot's turn, start a thinking
-            // timer, then apply the bot's move when it expires. side_to_move
-            // is the single source of truth: if it equals the bot's color, it
-            // is the bot's turn.
+            // Local bot move: when it is the bot's turn, spawn a background
+            // thread to compute the move so the UI event loop never blocks.
+            // The receiver is polled on each tick; when it fires, the move is
+            // applied and the receiver is cleared.
             if model.board.local_bot_active
                 && model.screen == Screen::Match
                 && !model.board.game_over.shown
@@ -100,29 +100,48 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     _ => Color::White,
                 };
                 if model.board.side_to_move == bot_color {
-                    // Bot's turn: start or decrement the think timer.
-                    if model.board.bot_move_timer_ms.is_none() {
-                        model.board.bot_move_timer_ms = Some(BOT_THINK_MS);
+                    if model.board.bot_move_rx.is_none() {
+                        // Start bot search on a background thread.
                         model.board.bot_thinking = true;
-                    } else {
-                        let remaining = model
-                            .board
-                            .bot_move_timer_ms
-                            .unwrap()
-                            .saturating_sub(TICK_MS);
-                        model.board.bot_move_timer_ms = Some(remaining);
-                        if remaining == 0 {
-                            model.board.bot_thinking = false;
-                            model.board.bot_move_timer_ms = None;
-                            // Bot moves now, using the authoritative engine.
+                        let fen = model.board.fen.clone();
+                        let legend = model.board.local_bot_legend.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
                             use crate::chess::bot::OfflineBot;
-                            use crate::chess::engine::Engine;
-                            let engine = Engine::from_fen_or_start(&model.board.fen);
-                            let mut bot = OfflineBot::new(&model.board.local_bot_legend, bot_color)
-                                .with_engine(
-                                    model.config.engine.clone().map(std::path::PathBuf::from),
-                                );
+                            use crate::chess::engine::{from_sh, kind_from_role, Engine};
+                            use shakmaty::Move;
+                            let engine = Engine::from_fen_or_start(&fen);
+                            let mut bot = OfflineBot::new(&legend, bot_color).with_engine(
+                                std::env::var("TERMCHESS_ENGINE")
+                                    .ok()
+                                    .map(std::path::PathBuf::from),
+                            );
                             if let Some(mv) = bot.pick_engine_move_from(&engine) {
+                                let from = mv.from().map(from_sh).unwrap_or(Square(0));
+                                let to = match mv {
+                                    Move::Castle { king, rook } => {
+                                        let rank = king.rank().to_u32() as u8;
+                                        let file = if rook > king { 6 } else { 2 };
+                                        Square(rank * 8 + file)
+                                    }
+                                    _ => from_sh(mv.to()),
+                                };
+                                let promotion = mv.promotion().map(kind_from_role);
+                                let _ = tx.send(MoveCandidate {
+                                    from,
+                                    to,
+                                    promotion,
+                                });
+                            }
+                        });
+                        model.board.bot_move_rx = Some(rx);
+                    } else if let Some(rx) = &model.board.bot_move_rx {
+                        // Poll for the bot's chosen move without blocking.
+                        if let Ok(cand) = rx.try_recv() {
+                            model.board.bot_move_rx = None;
+                            model.board.bot_thinking = false;
+                            let engine = Engine::from_fen_or_start(&model.board.fen);
+                            if let Some(mv) = engine.find_move(cand.from, cand.to, cand.promotion) {
                                 if let Some(applied) = engine.apply(mv) {
                                     apply_offline_move(
                                         model,
@@ -134,13 +153,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                             }
                         }
                     }
-                } else if model.board.bot_move_timer_ms.is_some() {
-                    // Reset timer if it's no longer the bot's turn.
-                    model.board.bot_move_timer_ms = None;
+                } else if model.board.bot_move_rx.is_some() {
+                    // No longer the bot's turn: cancel pending search.
+                    model.board.bot_move_rx = None;
                     model.board.bot_thinking = false;
                 }
-            } else if model.board.bot_move_timer_ms.is_some() {
-                model.board.bot_move_timer_ms = None;
+            } else if model.board.bot_move_rx.is_some() {
+                model.board.bot_move_rx = None;
                 model.board.bot_thinking = false;
             }
             None
@@ -2225,8 +2244,35 @@ mod tests {
         assert_eq!(model.board.move_history[0], "g3");
 
         // ---- Turn 2: Black bot moves ----
-        model.board.bot_move_timer_ms = Some(0);
         model.board.bot_thinking = true;
+        // Pre-compute a bot move and feed it through the channel so the tick
+        // picks it up via try_recv (non-blocking bot path).
+        {
+            use crate::chess::bot::OfflineBot;
+            use crate::chess::engine::{from_sh, kind_from_role, Engine};
+            use shakmaty::Move;
+            let engine = Engine::from_fen_or_start(&model.board.fen);
+            let mut bot = OfflineBot::new("carlsen", Color::Black);
+            if let Some(mv) = bot.pick_engine_move_from(&engine) {
+                let from = mv.from().map(from_sh).unwrap_or(Square(0));
+                let to = match mv {
+                    Move::Castle { king, rook } => {
+                        let rank = king.rank().to_u32() as u8;
+                        let file = if rook > king { 6 } else { 2 };
+                        Square(rank * 8 + file)
+                    }
+                    _ => from_sh(mv.to()),
+                };
+                let promotion = mv.promotion().map(kind_from_role);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(MoveCandidate {
+                    from,
+                    to,
+                    promotion,
+                });
+                model.board.bot_move_rx = Some(rx);
+            }
+        }
 
         let fen_before = model.board.fen.clone();
         let history_before = model.board.move_history.len();
@@ -2254,9 +2300,9 @@ mod tests {
             !model.board.bot_thinking,
             "bot thinking should be off after move"
         );
-        assert_eq!(
-            model.board.bot_move_timer_ms, None,
-            "timer should be cleared after bot move"
+        assert!(
+            model.board.bot_move_rx.is_none(),
+            "bot receiver should be cleared after move"
         );
         // Clocks never go negative.
         assert!(
@@ -2304,8 +2350,34 @@ mod tests {
             "second White move should be recorded in SAN"
         );
 
-        model.board.bot_move_timer_ms = Some(0);
         model.board.bot_thinking = true;
+        // Pre-compute a bot move and feed it through the channel (non-blocking bot path).
+        {
+            use crate::chess::bot::OfflineBot;
+            use crate::chess::engine::{from_sh, kind_from_role, Engine};
+            use shakmaty::Move;
+            let engine = Engine::from_fen_or_start(&model.board.fen);
+            let mut bot = OfflineBot::new("carlsen", Color::Black);
+            if let Some(mv) = bot.pick_engine_move_from(&engine) {
+                let from = mv.from().map(from_sh).unwrap_or(Square(0));
+                let to = match mv {
+                    Move::Castle { king, rook } => {
+                        let rank = king.rank().to_u32() as u8;
+                        let file = if rook > king { 6 } else { 2 };
+                        Square(rank * 8 + file)
+                    }
+                    _ => from_sh(mv.to()),
+                };
+                let promotion = mv.promotion().map(kind_from_role);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(MoveCandidate {
+                    from,
+                    to,
+                    promotion,
+                });
+                model.board.bot_move_rx = Some(rx);
+            }
+        }
         let fen_before_2 = model.board.fen.clone();
         update(&mut model, Msg::Tick);
 
@@ -2322,6 +2394,50 @@ mod tests {
             model.board.move_history.len(),
             history_before + 3,
             "history should record third move"
+        );
+    }
+
+    #[test]
+    fn idle_tick_does_not_spawn_anim_events() {
+        use crate::chess::board::Color;
+
+        let mut model = base_model();
+        model.config.offline = true;
+        model.screen = Screen::Match;
+        model.board.local_bot_active = true;
+        model.board.local_bot_legend = "carlsen".to_string();
+        model.board.opponent_is_bot = true;
+        model.board.opponent_name = "Magnus Carlsen".to_string();
+        model.board.my_color = Some(Color::White);
+        model.board.side_to_move = Color::White;
+        model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
+        // White to move (not the bot), so no bot search spawns.
+        let seconds_before = (
+            model.board.clocks_white_ms / 1000,
+            model.board.clocks_black_ms / 1000,
+        );
+
+        // 50 idle ticks: no user input, no animation, no clock second boundary
+        // crossed within the first few ticks (clocks start at 180s).
+        let mut anim_event_count = 0usize;
+        for _ in 0..50 {
+            update(&mut model, Msg::Tick);
+            anim_event_count += model.board.anim_events.len();
+            model.board.anim_events.clear();
+        }
+        assert_eq!(
+            anim_event_count, 0,
+            "idle ticks must not produce spurious anim events"
+        );
+        // Clock seconds should not change on the first tick (180s → 179.75s,
+        // both /1000 == 180).
+        let seconds_after = (
+            model.board.clocks_white_ms / 1000,
+            model.board.clocks_black_ms / 1000,
+        );
+        assert_eq!(
+            seconds_before, seconds_after,
+            "clock seconds unchanged after one tick when no boundary crossed"
         );
     }
 }

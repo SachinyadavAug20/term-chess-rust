@@ -315,7 +315,7 @@ pub enum AnimEvent {
 }
 
 /// Board screen state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct BoardModel {
     pub fen: String,
     pub orientation_white_bottom: bool,
@@ -344,8 +344,8 @@ pub struct BoardModel {
     pub opponent_style: String,
     /// True while it is the bot's turn (thinking indicator).
     pub bot_thinking: bool,
-    /// Milliseconds remaining before the bot moves (thinking delay).
-    pub bot_move_timer_ms: Option<u64>,
+    /// Receiver for the non-blocking offline bot's chosen move (None when not searching).
+    pub bot_move_rx: Option<std::sync::mpsc::Receiver<MoveCandidate>>,
     /// Set when playing a local offline bot match.
     pub local_bot_active: bool,
     /// The legend the local bot is playing as.
@@ -404,7 +404,7 @@ impl BoardModel {
             opponent_name: String::new(),
             opponent_style: String::new(),
             bot_thinking: false,
-            bot_move_timer_ms: None,
+            bot_move_rx: None,
             local_bot_active: false,
             local_bot_legend: String::new(),
             move_history: Vec::new(),
@@ -427,6 +427,58 @@ impl BoardModel {
 
     pub fn board(&self) -> Board {
         crate::chess::board::parse_fen(&self.fen).unwrap_or_default()
+    }
+}
+
+// Clone manually: `bot_move_rx` (an mpsc::Receiver) is not Clone, so it is
+// reset to None on copy. Callers that need the receiver must re-create it.
+impl Clone for BoardModel {
+    fn clone(&self) -> Self {
+        Self {
+            fen: self.fen.clone(),
+            orientation_white_bottom: self.orientation_white_bottom,
+            cursor_square: self.cursor_square,
+            selected_square: self.selected_square,
+            legal_targets: self.legal_targets.clone(),
+            last_move_from: self.last_move_from,
+            last_move_to: self.last_move_to,
+            in_check: self.in_check,
+            pending_move: self.pending_move.clone(),
+            error_flash: self.error_flash.clone(),
+            error_flash_at: self.error_flash_at,
+            move_input: self.move_input.clone(),
+            promotion_overlay: self.promotion_overlay,
+            clocks_white_ms: self.clocks_white_ms,
+            clocks_black_ms: self.clocks_black_ms,
+            clocks_active: self.clocks_active,
+            captured_white: self.captured_white.clone(),
+            captured_black: self.captured_black.clone(),
+            history_ply: self.history_ply,
+            my_color: self.my_color,
+            side_to_move: self.side_to_move,
+            opponent_is_bot: self.opponent_is_bot,
+            opponent_name: self.opponent_name.clone(),
+            opponent_style: self.opponent_style.clone(),
+            bot_thinking: self.bot_thinking,
+            bot_move_rx: None,
+            local_bot_active: self.local_bot_active,
+            local_bot_legend: self.local_bot_legend.clone(),
+            move_history: self.move_history.clone(),
+            move_flash_from: self.move_flash_from,
+            move_flash_to: self.move_flash_to,
+            move_flash_at: self.move_flash_at,
+            square_typing_file: self.square_typing_file,
+            board_skin: self.board_skin,
+            show_material: self.show_material,
+            zen_mode: self.zen_mode,
+            capture_badge: self.capture_badge,
+            anim_events: self.anim_events.clone(),
+            focus: self.focus,
+            chat: self.chat.clone(),
+            command: self.command.clone(),
+            resign_confirm: self.resign_confirm.clone(),
+            game_over: self.game_over.clone(),
+        }
     }
 }
 

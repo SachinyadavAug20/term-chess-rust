@@ -526,6 +526,7 @@ mod tests {
     use super::*;
     use crate::chess::board::Color as ChessColor;
     use crate::config::{ColorChoice, Config, PieceStyle, UrlSource};
+    use crate::message::LobbyMsg;
     use crate::model::Model;
     use crate::protocol::{MatchFound, ServerEvent, TimeControl, User};
     use crate::ui::board;
@@ -1253,6 +1254,40 @@ mod tests {
         assert!(has_corner_left, "top-left corner missing");
         assert!(has_corner_right, "top-right corner missing");
         assert!(has_horiz, "top horizontal border missing");
+    }
+
+    /// Regression test: `PieceStyle::Hd` must still render pieces when no
+    /// terminal graphics protocol is available (TestBackend). Previously the
+    /// `Hd` arm in the half-block fallback did nothing, producing an empty
+    /// board (squares with colour but no pieces).
+    #[test]
+    fn hd_style_renders_pieces_without_graphics_protocol() {
+        let mut config = base_config();
+        config.piece_style = PieceStyle::Hd;
+        config.offline = true;
+        let mut m = Model::new(config);
+        update(&mut m, Msg::Connect);
+        m.lobby.mode = crate::model::LobbyMode::LegendSelect {
+            selected_idx: 0,
+            play_as: crate::model::PlayColor::White,
+        };
+        update(&mut m, Msg::Lobby(LobbyMsg::StartBotMatch));
+
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 40,
+        };
+        let mut buf = Buffer::empty(screen);
+        view::render(&mut buf, screen, &m, 0);
+        let text = buf_text(&buf);
+
+        // Board must not be empty: pieces must render via half-block fallback.
+        assert!(
+            text.contains('▀') || text.contains('♔') || text.contains('♚'),
+            "pieces missing from board with Hd style and no graphics protocol:\n{text}"
+        );
     }
 
     use crate::message::Msg;

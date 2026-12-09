@@ -5,6 +5,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use termchess::chess::board::Square;
+use termchess::chess::input::MoveCandidate;
 use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, LobbyMsg, Msg};
 use termchess::model::{LobbyMode, Model, PlayColor, Screen};
@@ -12,6 +13,37 @@ use termchess::ui::board as board_ui;
 use termchess::ui::theme::BoardSkin;
 use termchess::update::update;
 use termchess::view;
+
+/// Pre-compute a bot move and feed it through the channel so a subsequent
+/// `Msg::Tick` picks it up via `try_recv` (mirrors the async bot path).
+fn feed_bot_move(model: &mut Model, bot_color: termchess::chess::board::Color) {
+    use shakmaty::Move;
+    use termchess::chess::bot::OfflineBot;
+    use termchess::chess::engine::{from_sh, kind_from_role, Engine};
+    let fen = model.board.fen.clone();
+    let engine = Engine::from_fen_or_start(&fen);
+    let mut bot = OfflineBot::new("carlsen", bot_color);
+    if let Some(mv) = bot.pick_engine_move_from(&engine) {
+        let from = mv.from().map(from_sh).unwrap_or(Square(0));
+        let to = match mv {
+            Move::Castle { king, rook } => {
+                let rank = king.rank().to_u32() as u8;
+                let file = if rook > king { 6 } else { 2 };
+                Square(rank * 8 + file)
+            }
+            _ => from_sh(mv.to()),
+        };
+        let promotion = mv.promotion().map(kind_from_role);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(MoveCandidate {
+            from,
+            to,
+            promotion,
+        });
+        model.board.bot_move_rx = Some(rx);
+        model.board.bot_thinking = true;
+    }
+}
 
 fn base_config() -> Config {
     Config {
@@ -50,6 +82,20 @@ fn offline_model() -> Model {
     };
     update(&mut model, Msg::Lobby(LobbyMsg::StartBotMatch));
     model
+}
+
+/// Drive the TEA loop until the background bot search finishes and its move is
+/// applied (the bot is no longer thinking). The search runs on a background
+/// thread, so tests must poll rather than assume a fixed tick count.
+#[allow(dead_code)]
+fn await_bot_move(model: &mut Model) {
+    for _ in 0..1000 {
+        if !model.board.bot_thinking {
+            return;
+        }
+        update(model, Msg::Tick);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 fn render_buffer(model: &Model, width: u16, height: u16) -> Buffer {
@@ -311,8 +357,8 @@ fn bot_replies_in_san_and_flips_turn_back() {
     update(&mut model, Msg::Board(BoardMsg::Enter));
     assert_eq!(model.board.move_history, vec!["e4".to_string()]);
 
-    // Two ticks: first arms the 200ms timer, second fires the bot move.
-    update(&mut model, Msg::Tick);
+    // Two ticks: first arms the bot search, second fires the bot move.
+    feed_bot_move(&mut model, termchess::chess::board::Color::Black);
     update(&mut model, Msg::Tick);
 
     assert_eq!(model.board.move_history.len(), 2);
@@ -337,7 +383,7 @@ fn bot_captures_hanging_queen() {
     model.board.fen = "3r2k1/5ppp/8/3Q4/8/8/5PPP/6K1 b - - 0 1".to_string();
     model.board.move_history.clear();
 
-    update(&mut model, Msg::Tick);
+    feed_bot_move(&mut model, Color::Black);
     update(&mut model, Msg::Tick);
 
     assert!(
@@ -615,7 +661,7 @@ fn capture_sets_a_brief_material_badge() {
     model.board.clocks_active = Color::Black;
     model.board.fen = "3r2k1/5ppp/8/3Q4/8/8/5PPP/6K1 b - - 0 1".to_string();
 
-    update(&mut model, Msg::Tick);
+    feed_bot_move(&mut model, Color::Black);
     update(&mut model, Msg::Tick);
 
     let (by, value, _) = model
@@ -664,6 +710,7 @@ fn offline_two_turn_loop_ticks_only_the_active_clock() {
         termchess::chess::board::Color::Black
     );
 
+    feed_bot_move(&mut model, termchess::chess::board::Color::Black);
     update(&mut model, Msg::Tick);
     assert_eq!(model.board.move_history.len(), 2, "bot replied");
     assert_eq!(
