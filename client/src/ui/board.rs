@@ -415,9 +415,11 @@ impl BoardWidget {
                                     model.config.piece_style,
                                 );
                             }
-                            // HD: drawn via the HD pixel-art layer above; the
-                            // per-square half-block loop is skipped for Hd.
-                            PieceStyle::Hd => {}
+                            PieceStyle::Hd => {
+                                // HD protocol unavailable: fall back to
+                                // half-block pixel art so pieces still show.
+                                render_piece_to_square(buf, cell_rect, &piece, bg, theme);
+                            }
                         }
                     }
 
