@@ -7,6 +7,7 @@
 use crate::chess::board::{Color, Piece, Square};
 use crate::config::PieceStyle;
 use crate::model::Model;
+use crate::ui::hd_board::HD_BOARD;
 use crate::ui::pieces::{render_fallback_glyph, render_piece_to_square};
 use crate::ui::theme::{BoardPalette, Role, UiPalette};
 use ratatui::buffer::Buffer;
@@ -325,108 +326,139 @@ impl BoardWidget {
                 );
             }
 
-            for file in 0..8u8 {
-                let display_file = if flipped { 7 - file } else { file };
-                let square = Square(display_rank * 8 + display_file);
-                let x = g.board_x + file as u16 * g.cell_w;
-                let y = g.board_y + rank as u16 * g.cell_h;
-
-                let is_light = (display_rank + display_file) % 2 == 0;
-                let base = if is_light {
-                    palette.light
-                } else {
-                    palette.dark
+            // HD pixel-art layer: composite squares, pieces, highlights and
+            // legal markers into a single nearest-neighbour-scaled image.
+            // Skips the half-block grid below; falls back to half-blocks when
+            // no graphics protocol is detected.
+            let drew_hd = if model.config.piece_style == PieceStyle::Hd {
+                let interior = Rect {
+                    x: g.board_x,
+                    y: g.board_y,
+                    width: g.board_w,
+                    height: g.board_h,
                 };
-                let mut bg = rgb(theme, base);
+                HD_BOARD.with(|cell| {
+                    cell.borrow_mut()
+                        .render(buf, interior, model, theme, &palette)
+                })
+            } else {
+                false
+            };
+            if drew_hd {
+                // drawn via the HD pixel-art renderer
+            } else {
+                for file in 0..8u8 {
+                    let display_file = if flipped { 7 - file } else { file };
+                    let square = Square(display_rank * 8 + display_file);
+                    let x = g.board_x + file as u16 * g.cell_w;
+                    let y = g.board_y + rank as u16 * g.cell_h;
 
-                if flash_active && (flash_from == Some(square) || flash_to == Some(square)) {
-                    bg = rgb(theme, palette.flash);
-                }
-                if last_move_from == Some(square) || last_move_to == Some(square) {
-                    let lm = if is_light {
-                        palette.last_move_light
+                    let is_light = (display_rank + display_file) % 2 == 0;
+                    let base = if is_light {
+                        palette.light
                     } else {
-                        palette.last_move_dark
+                        palette.dark
                     };
-                    bg = rgb(theme, lm);
-                }
-                if in_check && king_square(model) == Some(square) {
-                    bg = rgb(theme, palette.check);
-                }
-                if selection == Some(square) {
-                    bg = rgb(theme, palette.selected);
-                }
-                if cursor == square {
-                    bg = rgb(theme, palette.cursor);
-                }
+                    let mut bg = rgb(theme, base);
 
-                let bg_style = theme.style(Role::Bg).bg(bg);
-                for dy in 0..g.cell_h {
-                    Line::from(Span::styled(" ".repeat(g.cell_w as usize), bg_style)).render(
-                        Rect {
-                            x,
-                            y: y + dy,
-                            width: g.cell_w,
-                            height: 1,
-                        },
-                        buf,
-                    );
-                }
-
-                if let Some(piece) = piece_at(model, square) {
-                    let cell_rect = Rect {
-                        x,
-                        y,
-                        width: g.cell_w,
-                        height: g.cell_h,
-                    };
-                    match model.config.piece_style {
-                        PieceStyle::Pixel => {
-                            render_piece_to_square(buf, cell_rect, &piece, bg, theme);
-                        }
-                        PieceStyle::Unicode | PieceStyle::Ascii => {
-                            render_fallback_glyph(
-                                buf,
-                                cell_rect,
-                                &piece,
-                                bg,
-                                model.config.piece_style,
-                            );
-                        }
+                    if flash_active && (flash_from == Some(square) || flash_to == Some(square)) {
+                        bg = rgb(theme, palette.flash);
                     }
-                }
+                    if last_move_from == Some(square) || last_move_to == Some(square) {
+                        let lm = if is_light {
+                            palette.last_move_light
+                        } else {
+                            palette.last_move_dark
+                        };
+                        bg = rgb(theme, lm);
+                    }
+                    if in_check && king_square(model) == Some(square) {
+                        bg = rgb(theme, palette.check);
+                    }
+                    if selection == Some(square) {
+                        bg = rgb(theme, palette.selected);
+                    }
+                    if cursor == square {
+                        bg = rgb(theme, palette.cursor);
+                    }
 
-                if legal_targets.contains(&square) {
-                    let has_piece = piece_at(model, square).is_some();
-                    if has_piece {
-                        // Capture brackets in red.
-                        let color = rgb(theme, palette.legal_capture);
-                        let style = theme.style(Role::Fg).fg(color).bg(bg);
-                        let y = y + g.cell_h / 2;
-                        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((x, y))) {
-                            cell.set_symbol("[");
-                            cell.set_style(style);
-                        }
-                        let rx = x + g.cell_w.saturating_sub(1);
-                        if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((rx, y))) {
-                            cell.set_symbol("]");
-                            cell.set_style(style);
-                        }
-                    } else {
-                        let color = rgb(theme, palette.legal_empty);
-                        let dot = "●";
-                        let dx = x + g.cell_w / 2;
-                        let dy = y + g.cell_h / 2;
-                        Paragraph::new(Span::styled("", theme.style(Role::Fg))).render(
+                    let bg_style = theme.style(Role::Bg).bg(bg);
+                    for dy in 0..g.cell_h {
+                        Line::from(Span::styled(" ".repeat(g.cell_w as usize), bg_style)).render(
                             Rect {
-                                x: dx,
-                                y: dy,
-                                width: 1,
+                                x,
+                                y: y + dy,
+                                width: g.cell_w,
                                 height: 1,
                             },
                             buf,
                         );
-                        Paragraph::new(Span::styled(dot, theme.style(Role::Fg).fg(color).bg(bg)))
+                    }
+
+                    if let Some(piece) = piece_at(model, square) {
+                        let cell_rect = Rect {
+                            x,
+                            y,
+                            width: g.cell_w,
+                            height: g.cell_h,
+                        };
+                        match model.config.piece_style {
+                            PieceStyle::Pixel => {
+                                render_piece_to_square(buf, cell_rect, &piece, bg, theme);
+                            }
+                            PieceStyle::Unicode | PieceStyle::Ascii => {
+                                render_fallback_glyph(
+                                    buf,
+                                    cell_rect,
+                                    &piece,
+                                    bg,
+                                    model.config.piece_style,
+                                );
+                            }
+                            // HD: drawn via the HD pixel-art layer above; the
+                            // per-square half-block loop is skipped for Hd.
+                            PieceStyle::Hd => {}
+                        }
+                    }
+
+                    if legal_targets.contains(&square) {
+                        let has_piece = piece_at(model, square).is_some();
+                        if has_piece {
+                            // Capture brackets in red.
+                            let color = rgb(theme, palette.legal_capture);
+                            let style = theme.style(Role::Fg).fg(color).bg(bg);
+                            let y = y + g.cell_h / 2;
+                            if let Some(cell) =
+                                buf.cell_mut(ratatui::layout::Position::from((x, y)))
+                            {
+                                cell.set_symbol("[");
+                                cell.set_style(style);
+                            }
+                            let rx = x + g.cell_w.saturating_sub(1);
+                            if let Some(cell) =
+                                buf.cell_mut(ratatui::layout::Position::from((rx, y)))
+                            {
+                                cell.set_symbol("]");
+                                cell.set_style(style);
+                            }
+                        } else {
+                            let color = rgb(theme, palette.legal_empty);
+                            let dot = "●";
+                            let dx = x + g.cell_w / 2;
+                            let dy = y + g.cell_h / 2;
+                            Paragraph::new(Span::styled("", theme.style(Role::Fg))).render(
+                                Rect {
+                                    x: dx,
+                                    y: dy,
+                                    width: 1,
+                                    height: 1,
+                                },
+                                buf,
+                            );
+                            Paragraph::new(Span::styled(
+                                dot,
+                                theme.style(Role::Fg).fg(color).bg(bg),
+                            ))
                             .render(
                                 Rect {
                                     x: dx,
@@ -436,6 +468,7 @@ impl BoardWidget {
                                 },
                                 buf,
                             );
+                        }
                     }
                 }
             }

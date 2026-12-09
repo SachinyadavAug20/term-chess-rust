@@ -62,10 +62,11 @@ impl std::fmt::Display for ColorChoice {
 /// Piece rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PieceStyle {
-    #[default]
     Pixel,
     Unicode,
     Ascii,
+    #[default]
+    Hd,
 }
 
 impl PieceStyle {
@@ -73,7 +74,8 @@ impl PieceStyle {
         match self {
             PieceStyle::Pixel => PieceStyle::Unicode,
             PieceStyle::Unicode => PieceStyle::Ascii,
-            PieceStyle::Ascii => PieceStyle::Pixel,
+            PieceStyle::Ascii => PieceStyle::Hd,
+            PieceStyle::Hd => PieceStyle::Pixel,
         }
     }
 }
@@ -84,6 +86,7 @@ impl std::fmt::Display for PieceStyle {
             PieceStyle::Pixel => write!(f, "pixel"),
             PieceStyle::Unicode => write!(f, "unicode"),
             PieceStyle::Ascii => write!(f, "ascii"),
+            PieceStyle::Hd => write!(f, "hd"),
         }
     }
 }
@@ -122,6 +125,7 @@ fn parse_piece_style(s: &str) -> Option<PieceStyle> {
         "pixel" => Some(PieceStyle::Pixel),
         "unicode" => Some(PieceStyle::Unicode),
         "ascii" => Some(PieceStyle::Ascii),
+        "hd" => Some(PieceStyle::Hd),
         _ => None,
     }
 }
@@ -232,6 +236,16 @@ pub fn load_config() -> Result<Config, ConfigError> {
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
     let piece_style = cli.pieces.unwrap_or_default();
+
+    // HD needs a terminal graphics protocol; fall back to pixel for
+    // monochrome / headless / non-graphics terminals.
+    let piece_style = if piece_style == PieceStyle::Hd
+        && (color == ColorChoice::Never || std::env::var("NO_COLOR").is_ok())
+    {
+        PieceStyle::Pixel
+    } else {
+        piece_style
+    };
 
     let username = cli.username.unwrap_or_else(|| {
         std::env::var("USER")

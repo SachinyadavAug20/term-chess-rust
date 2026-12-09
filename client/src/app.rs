@@ -22,8 +22,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// Target render interval (60 FPS ≈ 16 ms).
-const RENDER_MS: u64 = 16;
+/// Target render interval (60 FPS ≈ 16 ms) when an animation is active.
+const IDLE_RENDER_MS: u64 = 100;
 /// Game tick interval (250 ms).
 const TICK_MS: u64 = 250;
 /// Max inbound messages processed per frame.
@@ -78,11 +78,8 @@ impl App {
             }
         });
 
-        let mut render_interval = tokio::time::interval(Duration::from_millis(RENDER_MS));
         let mut tick_interval = tokio::time::interval(Duration::from_millis(TICK_MS));
-        render_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        tokio::pin!(render_interval);
         tokio::pin!(tick_interval);
 
         let mut model = Model::new(self.config.clone());
@@ -110,9 +107,14 @@ impl App {
             let mut needs_render = false;
             let mut processed = 0usize;
 
+            // Adaptive pacing: 60 FPS (~16 ms) while an animation is running,
+            // ~100 ms when idle so CPU stays near 0%.
+            let render_sleep = tokio::time::sleep(Duration::from_millis(IDLE_RENDER_MS));
+            tokio::pin!(render_sleep);
+
             tokio::select! {
                 biased;
-                _ = render_interval.tick() => needs_render = true,
+                _ = &mut render_sleep => needs_render = true,
                 _ = tick_interval.tick() => {
                     if let Some(cmd) = crate::update::update(&mut model, Msg::Tick) {
                         exec(&outbound_tx, &mut model, cmd)?;
@@ -192,17 +194,36 @@ impl App {
             }
 
             tick_count += 1;
-            if needs_render || processed > 0 {
-                let events: Vec<crate::model::AnimEvent> =
-                    std::mem::take(&mut model.board.anim_events);
-                let elapsed = last_frame.elapsed();
-                last_frame = Instant::now();
+            let now = Instant::now();
+            let dt_ms = now.duration_since(last_frame).as_millis() as u64;
+            last_frame = now;
+
+            let needs_render = needs_render || processed > 0 || !model.board.anim_events.is_empty();
+            if needs_render {
+                let dt = Duration::from_millis(dt_ms);
+
+                // Begin/End synchronized update keeps Kitty, Ghostty, WezTerm
+                // and Windows Terminal tear-free during fast particle motion.
+                {
+                    let backend = terminal.backend_mut();
+                    let _ =
+                        crossterm::execute!(backend, crossterm::terminal::BeginSynchronizedUpdate);
+                }
                 let _ = terminal.draw(|frame| {
                     let size = frame.area();
                     let buf = frame.buffer_mut();
                     view::render(buf, size, &model, tick_count);
-                    let _ = (events, elapsed);
+                    let events: Vec<crate::model::AnimEvent> =
+                        std::mem::take(&mut model.board.anim_events);
+                    // VFX (tachyonfx / AnimManager) disabled while the parallel
+                    // `anim` tab finishes; anim events are drained here.
+                    let _ = (events, dt);
                 });
+                {
+                    let backend = terminal.backend_mut();
+                    let _ =
+                        crossterm::execute!(backend, crossterm::terminal::EndSynchronizedUpdate);
+                }
             }
         }
 

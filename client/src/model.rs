@@ -293,10 +293,15 @@ pub struct CommandPaletteModel {
 /// `tachyonfx` effects. Keeping them as plain data preserves update purity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimEvent {
-    /// A piece landed from `from` to `to` (landing glow).
-    Move { from: Square, to: Square },
-    /// A capture happened on `sq` (burst + material badge).
-    Capture { sq: Square },
+    /// A piece landed from `from` to `to` (landing glow + glide slide).
+    Move {
+        from: Square,
+        to: Square,
+        kind: PieceKind,
+        color: Color,
+    },
+    /// A capture happened on `sq` of material `value` (burst + badge).
+    Capture { sq: Square, value: u32 },
     /// The side to move is in check; `sq` is the checked king.
     Check { sq: Square },
     /// A castle moved the king and rook.
@@ -305,6 +310,8 @@ pub enum AnimEvent {
     Promotion { sq: Square },
     /// A modal was opened (entrance animation).
     Modal,
+    /// The game ended (checkmate / stalemate / time); triggers the header.
+    GameOver,
 }
 
 /// Board screen state.

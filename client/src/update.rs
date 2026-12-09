@@ -291,10 +291,10 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
             PieceKind::King => 0,
         };
         model.board.capture_badge = Some((mover, value, Instant::now()));
-        model
-            .board
-            .anim_events
-            .push(AnimEvent::Capture { sq: applied.to });
+        model.board.anim_events.push(AnimEvent::Capture {
+            sq: applied.to,
+            value,
+        });
     }
 
     // Promotion shimmer.
@@ -316,6 +316,13 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
 
     // Record SAN and commit the new position.
     model.board.move_history.push(applied.san);
+    // The kind of the piece that moved, read from the pre-move board.
+    let move_kind = model
+        .board
+        .board()
+        .piece_at(applied.from)
+        .map(|piece| piece.kind)
+        .unwrap_or(PieceKind::Pawn);
     model.board.fen = next_engine.fen();
     model.board.last_move_from = Some(applied.from);
     model.board.last_move_to = Some(applied.to);
@@ -335,6 +342,8 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
     model.board.anim_events.push(AnimEvent::Move {
         from: applied.from,
         to: applied.to,
+        kind: move_kind,
+        color: mover,
     });
     if applied.check && !applied.checkmate {
         if let Some(king) = next_engine.king_square(next_engine.turn()) {
@@ -684,6 +693,17 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 }
                 KeyCode::Char('K') => {
                     return crate::update::update_board(model, BoardMsg::CyclePiece('k'));
+                }
+                KeyCode::Char('a') => {
+                    // Live reduced-motion toggle: disables particles, slides,
+                    // shakes, sweeps and skill-bar easing.
+                    if model.board.square_typing_file.is_none()
+                        && !model.board.promotion_overlay
+                        && !model.board.game_over.shown
+                    {
+                        model.config.reduced_motion = !model.config.reduced_motion;
+                    }
+                    return None;
                 }
                 // Cursor movement: arrow keys and vim-style hjkl.
                 // Rank 0 = '1' is at the bottom of the screen, rank 7 = '8' at the top,
@@ -1470,6 +1490,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 shown: true,
             };
             b.anim_events.push(crate::model::AnimEvent::Modal);
+            b.anim_events.push(crate::model::AnimEvent::GameOver);
             None
         }
         BoardMsg::Rematch => {
