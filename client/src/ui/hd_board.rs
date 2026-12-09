@@ -248,16 +248,17 @@ fn composite(model: &Model, flipped: bool, palette: &BoardPalette) -> RgbaImage 
     canvas
 }
 
-/// Pixel tile origin (top-left) for a square on the 160×160 canvas.
+/// Tile index (file, rank) for a square on the 160×160 canvas. Callers pass
+/// the result straight to `fill_tile`/`frame_tile`/`blit`, which scale by
+/// `TILE` internally — so this must NOT return pixel coordinates.
 fn square_px(sq: Square, flipped: bool) -> (u32, u32) {
     let file = sq.file() as u32;
     let rank = sq.rank() as u32;
-    let (df, dr) = if flipped {
+    if flipped {
         (7 - file, 7 - rank)
     } else {
         (file, rank)
-    };
-    (df * TILE, dr * TILE)
+    }
 }
 
 /// Base checkerboard colour of a square (a1 light).

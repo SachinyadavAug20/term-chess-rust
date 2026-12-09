@@ -705,6 +705,17 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     }
                     return None;
                 }
+                KeyCode::Char('z') => {
+                    // Zen Mode: hide the right sidebar so the board fills full
+                    // width, letting pieces render at the next resolution tier.
+                    if model.board.square_typing_file.is_none()
+                        && !model.board.promotion_overlay
+                        && !model.board.game_over.shown
+                    {
+                        model.board.zen_mode = !model.board.zen_mode;
+                    }
+                    return None;
+                }
                 // Cursor movement: arrow keys and vim-style hjkl.
                 // Rank 0 = '1' is at the bottom of the screen, rank 7 = '8' at the top,
                 // so increasing rank moves visually UP. Down arrow (and j) must decrease

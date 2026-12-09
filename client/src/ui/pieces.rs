@@ -25,6 +25,7 @@
 //! colliding.
 
 use crate::chess::board::{Color as ChessColor, Piece, PieceKind};
+use crate::ui::sprites_16::{BISHOP_16, KING_16, KNIGHT_16, PAWN_16, QUEEN_16, ROOK_16};
 use crate::ui::theme::UiPalette;
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect};
@@ -272,8 +273,14 @@ const KING_8: [&str; 8] = [
 
 const PIECES_8: [&[&str; 8]; 6] = [&PAWN_8, &KNIGHT_8, &BISHOP_8, &ROOK_8, &QUEEN_8, &KING_8];
 
+// Tier D — 16×16 pixels (16×8 tiles) for maximized pure-text terminals.
+const PIECES_16: [&[&str; 16]; 6] = [
+    &PAWN_16, &KNIGHT_16, &BISHOP_16, &ROOK_16, &QUEEN_16, &KING_16,
+];
+
 fn sprite_rows(cell_w: u16, cell_h: u16, kind: usize) -> Option<(&'static [&'static str], usize)> {
     match (cell_w, cell_h) {
+        (16, 8) => Some((PIECES_16[kind], 16)),
         (12, 6) => Some((PIECES_12[kind], 12)),
         (10, 5) => Some((PIECES_10[kind], 10)),
         (8, 4) => Some((PIECES_8[kind], 8)),
@@ -643,6 +650,7 @@ mod tests {
         check_tier("12", &PIECES_12, 12);
         check_tier("10", &PIECES_10, 10);
         check_tier("8", &PIECES_8, 8);
+        check_tier("16", &PIECES_16, 16);
     }
 
     #[test]
@@ -679,6 +687,61 @@ mod tests {
                         "pieces {i} and {j} collide at {cell_w}×{cell_h}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn rendered_16x16_pieces_distinct_and_4_tone() {
+        let theme = UiPalette::color();
+        let bg = light_square_bg();
+        let mut sigs = Vec::new();
+        for piece in white_pieces() {
+            let mut buf = Buffer::empty(Rect {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 8,
+            });
+            render_piece_to_square(
+                &mut buf,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 16,
+                    height: 8,
+                },
+                &piece,
+                bg,
+                &theme,
+            );
+            let mut colours: Vec<RtColor> = Vec::new();
+            let area = buf.area();
+            for y in 0..area.height {
+                for x in 0..area.width {
+                    let cell = &buf[(x, y)];
+                    let symbol = cell.symbol();
+                    assert!(
+                        symbol == " " || symbol == "▀",
+                        "illegal symbol {symbol:?} in 16x16 {piece:?}"
+                    );
+                    assert_ne!(symbol, "▄");
+                    for colour in [cell.fg, cell.bg] {
+                        if colour != bg && !colours.contains(&colour) {
+                            colours.push(colour);
+                        }
+                    }
+                }
+            }
+            assert!(
+                colours.len() >= 3,
+                "16x16 piece {piece:?} renders fewer than 3 non-background colours: {colours:?}"
+            );
+            sigs.push(signature(&buf));
+        }
+        for i in 0..sigs.len() {
+            for j in (i + 1)..sigs.len() {
+                assert_ne!(sigs[i], sigs[j], "16x16 pieces {i} and {j} collide");
             }
         }
     }
@@ -1100,6 +1163,47 @@ mod tests {
                 "moves card missing at {w}x{h}: {text}"
             );
         }
+    }
+
+    #[test]
+    fn zen_mode_hides_sidebar_and_shows_clock_bar() {
+        let mut m = offline_match_model();
+        m.board.opponent_name = "Magnus Carlsen".to_string();
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 98,
+            height: 48,
+        };
+        // Zen ON: sidebar collapses, board expands to (nearly) full width.
+        m.board.zen_mode = true;
+        let mut buf = Buffer::empty(screen);
+        view::render(&mut buf, screen, &m, 0);
+        let text = buf_text(&buf);
+        let panel_zen = view::board_panel_rect(screen, &m);
+        assert!(
+            text.contains("You: "),
+            "zen clock bar missing your clock: {text}"
+        );
+        assert!(
+            text.contains("Magnus Carlsen"),
+            "zen clock bar missing opponent: {text}"
+        );
+        // Zen OFF: sidebar returns, board narrows.
+        m.board.zen_mode = false;
+        let mut buf2 = Buffer::empty(screen);
+        view::render(&mut buf2, screen, &m, 0);
+        let panel_normal = view::board_panel_rect(screen, &m);
+        assert!(
+            panel_zen.width > panel_normal.width,
+            "zen board ({}) should be wider than normal board ({})",
+            panel_zen.width,
+            panel_normal.width
+        );
+        assert!(
+            panel_normal.width < screen.width,
+            "non-zen board should leave sidebar room"
+        );
     }
 
     #[test]

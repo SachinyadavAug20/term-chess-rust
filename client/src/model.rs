@@ -362,6 +362,8 @@ pub struct BoardModel {
     pub board_skin: BoardSkin,
     /// Whether the 1-column material advantage bar is visible (`E`).
     pub show_material: bool,
+    /// Zen Mode: hides the right sidebar so the board fills full width (`z`).
+    pub zen_mode: bool,
     /// Brief capture badge: (capturing colour, material value, when).
     pub capture_badge: Option<(Color, u32, Instant)>,
     /// Visual effects queued by `update`, drained by the runtime.
@@ -412,6 +414,7 @@ impl BoardModel {
             square_typing_file: None,
             board_skin: BoardSkin::default(),
             show_material: true,
+            zen_mode: false,
             capture_badge: None,
             anim_events: Vec::new(),
             focus: FocusMode::Board,

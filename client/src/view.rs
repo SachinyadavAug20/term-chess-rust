@@ -26,52 +26,69 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
         Screen::Connect => render_connect(buf, chunks[0], model, &theme),
         Screen::Lobby => lobby::render(buf, chunks[0], model, &theme, tick),
         Screen::Match => {
+            let zen = model.board.zen_mode;
             // Fixed sidebar length so it can never be starved or clipped;
-            // the board pane gets the remaining width via Fill(1).
-            let sidebar_w = if area.width >= 125 {
+            // the board pane gets the remaining width via Fill(1). In Zen Mode
+            // the sidebar collapses to 0 so the board fills full width.
+            let sidebar_w = if zen {
+                0
+            } else if area.width >= 125 {
                 34
             } else if area.width >= 96 {
                 28
             } else {
                 24
             };
+            // Optional 1-line clock top bar in Zen Mode.
+            let (clock_area, board_main_area) = if zen {
+                let split =
+                    Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(chunks[0]);
+                (Some(split[0]), split[1])
+            } else {
+                (None, chunks[0])
+            };
             let [board_pane, sidebar_pane] =
                 Layout::horizontal([Constraint::Fill(1), Constraint::Length(sidebar_w)])
                     .spacing(1)
-                    .areas(chunks[0]);
+                    .areas(board_main_area);
+            if let Some(ca) = clock_area {
+                render_zen_clock_bar(buf, ca, model, &theme);
+            }
             board::BoardWidget::render(buf, board_pane, model, &theme);
-            let right_chunks = if model.config.offline {
-                // Hide chat in offline mode; give vertical space to history.
-                Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Length(4),
-                        Constraint::Min(0),
-                        Constraint::Length(4),
-                    ])
-                    .split(sidebar_pane)
-            } else {
-                Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Length(4),
-                        Constraint::Min(0),
-                        Constraint::Length(4),
-                        Constraint::Length(8),
-                    ])
-                    .split(sidebar_pane)
-            };
-            render_player_bar(buf, right_chunks[0], model, &theme, false);
-            history::HistoryWidget::render(buf, right_chunks[1], model, &theme);
-            render_player_bar(buf, right_chunks[2], model, &theme, true);
-            if !model.config.offline {
-                chat::ChatWidget::render(
-                    buf,
-                    right_chunks[3],
-                    model,
-                    &theme,
-                    matches!(model.board.focus, crate::model::FocusMode::Chat),
-                );
+            if !zen {
+                let right_chunks = if model.config.offline {
+                    // Hide chat in offline mode; give vertical space to history.
+                    Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([
+                            Constraint::Length(4),
+                            Constraint::Min(0),
+                            Constraint::Length(4),
+                        ])
+                        .split(sidebar_pane)
+                } else {
+                    Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([
+                            Constraint::Length(4),
+                            Constraint::Min(0),
+                            Constraint::Length(4),
+                            Constraint::Length(8),
+                        ])
+                        .split(sidebar_pane)
+                };
+                render_player_bar(buf, right_chunks[0], model, &theme, false);
+                history::HistoryWidget::render(buf, right_chunks[1], model, &theme);
+                render_player_bar(buf, right_chunks[2], model, &theme, true);
+                if !model.config.offline {
+                    chat::ChatWidget::render(
+                        buf,
+                        right_chunks[3],
+                        model,
+                        &theme,
+                        matches!(model.board.focus, crate::model::FocusMode::Chat),
+                    );
+                }
             }
             if model.board.command.open {
                 render_command_palette(buf, board_pane, model, &theme);
@@ -247,12 +264,14 @@ fn format_clock(ms: i32) -> String {
     format!("{m:02}:{s:02}")
 }
 
-pub fn board_panel_rect(area: Rect, _model: &Model) -> Rect {
+pub fn board_panel_rect(area: Rect, model: &Model) -> Rect {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(4)])
         .split(area);
-    let sidebar_w = if area.width >= 125 {
+    let sidebar_w = if model.board.zen_mode {
+        0
+    } else if area.width >= 125 {
         34
     } else if area.width >= 96 {
         28
@@ -537,4 +556,40 @@ fn render_game_over(buf: &mut Buffer, rect: Rect, model: &Model, theme: &UiPalet
         };
         line.clone().render(rect, buf);
     }
+}
+
+/// Compact 1-line top bar shown in Zen Mode: opponent name + clock and your
+/// clock, so the player still has timing info with the sidebar hidden.
+fn render_zen_clock_bar(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    use crate::chess::board::Color;
+    use ratatui::style::Modifier;
+    let b = &model.board;
+    let my_color = b.my_color.unwrap_or(Color::White);
+    let opp_color = match my_color {
+        Color::White => Color::Black,
+        Color::Black => Color::White,
+    };
+    let opp_ms = match opp_color {
+        Color::White => b.clocks_white_ms,
+        Color::Black => b.clocks_black_ms,
+    };
+    let my_ms = match my_color {
+        Color::White => b.clocks_white_ms,
+        Color::Black => b.clocks_black_ms,
+    };
+    let opp_name = if b.opponent_name.is_empty() {
+        "opponent".to_string()
+    } else {
+        b.opponent_name.clone()
+    };
+    let bot_badge = if b.opponent_is_bot { " [BOT]" } else { "" };
+    let line = format!(
+        " {}{}: {}   You: {}   ",
+        opp_name,
+        bot_badge,
+        format_clock(opp_ms),
+        format_clock(my_ms)
+    );
+    let style = theme.style(Role::Muted).add_modifier(Modifier::BOLD);
+    Paragraph::new(Line::from(Span::styled(line, style))).render(area, buf);
 }
