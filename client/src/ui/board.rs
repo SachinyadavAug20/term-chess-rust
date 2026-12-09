@@ -529,8 +529,8 @@ impl BoardWidget {
             render_material_bar(buf, inner, g, model, theme, &palette);
         }
 
-        // Check banner.
-        if in_check {
+        // Check banner — suppressed while the game-over modal owns the screen.
+        if in_check && !model.board.game_over.shown {
             let banner = " CHECK! ";
             let w = banner.chars().count() as u16;
             let x = g.board_x + g.board_w.saturating_sub(w) / 2;
@@ -652,7 +652,7 @@ fn render_status_strip(
     let is_turn = model.board.side_to_move == my_color && !game_over;
 
     let mut parts: Vec<ratatui::text::Span> = Vec::new();
-    if in_check {
+    if in_check && !game_over {
         parts.push(Span::styled(
             " >> CHECK! << ",
             theme

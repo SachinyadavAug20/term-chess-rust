@@ -1,0 +1,58 @@
+.\" Manpage for termchess(1) - Terminal Chess TUI
+.\" Generated from the in-TUI manual source (client/src/ui/manual.rs).
+.\" Usage: man ./docs/termchess.1
+
+.TH TERMCHESS 1 "2026-12-09" "termchess 0.1.0" "Terminal Chess Manual"
+.SH NAME
+termchess \- flagship terminal chess TUI with 16x16 HD pixel-art board
+.SH SYNOPSIS
+termchess [\-\-server URL] [\-\-username NAME] [\-\-offline] [\-\-no-splash]
+[\-\-reduced-motion] [\-\-ascii] [\-\-color auto|never|always]
+[\-\-pieces hd|pixel|unicode|ascii] [\-\-engine UCI-BINARY]
+[\-\-manual-connect] [\-\-show-config] [\-\-man]
+.SH DESCRIPTION
+termchess is a keyboard-driven chess TUI built on ratatui. It renders a crisp
+16x16 HD pixel-art board (with half-block and block-art fallbacks) on a
+zero-lag event loop: idle screens stay at 0 redraws per second and mouse moves
+never re-encode the board image.
+
+Screens: Connect, Lobby, Match. Launch with \-\-offline to play instantly
+against a local bot with no server or network required.
+.SH CONTROLS (KEYBOARD)
+[Arrows / hjkl]  Move cursor          [a-h][1-8]   Type destination square
+[Enter]          Select / move        [f]          Flip board orientation
+[s]              Cycle board skin      [v]          Cycle piece art
+[e]              Toggle material bar   [z]          Zen mode
+[m] / [?]        Open this manual      [^K] / [:]   Command palette
+[b]              Open browser hub      [q]          Quit (confirm on match)
+[r]              Rematch               [i]          Inspect board (game over)
+[ / ]            Scrub history (review) [Esc]       Return to live / close
+.SH CONTROLS (MOUSE)
+Click a square to select/move. Click board UI chrome to focus panels.
+Mouse wheel scrolls lists and the manual pager.
+.SH PIECE ART & SKINS
+Piece styles: hd (16x16 pixel art), pixel (block art), unicode, ascii.
+Board skins: Tournament Green, Walnut Wood, Midnight Slate, High-Contrast.
+Cycle pieces with `v`, skins with `s`, or set defaults in the browser
+gallery (saved to ~/.config/termchess/config.toml).
+.SH GAME MODES & LEGENDS
+Quick Match: pick a time control (1+0, 3+0, 5+0, 10+0, 20+0) and queue.
+Play vs Legend: face a historical grandmaster (Carlsen, Fischer, Tal,
+Karpov, Kasparov, Morphy, Capablanca, Alekhine, etc.) offline.
+Friend Rooms: create or join a 6-code private room.
+.SH OFFLINE & UCI ENGINES
+\-\-offline plays a local bot. \-\-engine points at an external UCI binary.
+Games auto-save as PGN to ~/.local/share/termchess/games/.
+.SH COMMAND PALETTE
+Open with \eBK\eD or \e:\eD. Commands: skin, pieces, flip, zen, vfx,
+manual, browser, save-pgn, copy-fen, rematch, resign, lobby, quit.
+.SH FILES & CONFIG
+~/.config/termchess/config.toml   persisted preferences (skin, pieces,
+reduced motion, splash, eval bar, bell).
+~/.local/share/termchess/games/   archived PGN games.
+.SH BUGS
+Report issues at https://github.com/Kilo-Org/kilocode/issues
+.SH AUTHOR
+termchess maintainers.
+.SH SEE ALSO
+chess(6), man(1)

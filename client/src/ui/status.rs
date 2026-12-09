@@ -18,6 +18,13 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
         ]),
         Screen::Lobby => render_lobby_footer(model, theme),
         Screen::Match => render_match_footer(model, theme, area.width),
+        Screen::Browser => Line::from(vec![
+            Span::styled(" ● browser  ", theme.style(Role::Muted)),
+            Span::styled(
+                "1/2/3 tab · Tab cycle · q quit · Esc close",
+                theme.style(Role::Muted),
+            ),
+        ]),
     };
     Paragraph::new(line).render(area, buf);
 }

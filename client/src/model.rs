@@ -5,6 +5,7 @@ use crate::chess::board::{Board, Color, PieceKind, Square};
 use crate::chess::input::MoveCandidate;
 use crate::config::Config;
 use crate::protocol::{TimeControl, User};
+use crate::ui::anim::splash::SplashModel;
 use crate::ui::theme::BoardSkin;
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -15,6 +16,7 @@ pub enum Screen {
     Connect,
     Lobby,
     Match,
+    Browser,
 }
 
 /// Input mode for the current screen (Neovim-style statusline).
@@ -366,6 +368,14 @@ pub struct BoardModel {
     pub zen_mode: bool,
     /// Brief capture badge: (capturing colour, material value, when).
     pub capture_badge: Option<(Color, u32, Instant)>,
+    /// Snapshot of the FEN after each ply (index 0 = start position), used for
+    /// post-game move scrubbing / review.
+    pub position_history: Vec<String>,
+    /// Post-game review mode: user is scrubbing historical plies instead of
+    /// watching the live position.
+    pub review_mode: bool,
+    /// Current ply being reviewed (0 .. position_history.len()-1).
+    pub review_ply: i32,
     /// Visual effects queued by `update`, drained by the runtime.
     pub anim_events: Vec<AnimEvent>,
     // Match-level overlay states
@@ -416,6 +426,11 @@ impl BoardModel {
             show_material: true,
             zen_mode: false,
             capture_badge: None,
+            position_history: vec![
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string()
+            ],
+            review_mode: false,
+            review_ply: 0,
             anim_events: Vec::new(),
             focus: FocusMode::Board,
             chat: ChatModel::new(),
@@ -427,6 +442,24 @@ impl BoardModel {
 
     pub fn board(&self) -> Board {
         crate::chess::board::parse_fen(&self.fen).unwrap_or_default()
+    }
+
+    /// The FEN to render: the historical snapshot when reviewing a past ply,
+    /// otherwise the live position.
+    pub fn display_fen(&self) -> &str {
+        if self.review_mode {
+            let idx = self
+                .review_ply
+                .clamp(0, self.position_history.len() as i32 - 1) as usize;
+            &self.position_history[idx]
+        } else {
+            &self.fen
+        }
+    }
+
+    /// The board to render during review or live play.
+    pub fn display_board(&self) -> Board {
+        crate::chess::board::parse_fen(self.display_fen()).unwrap_or_default()
     }
 }
 
@@ -472,6 +505,9 @@ impl Clone for BoardModel {
             show_material: self.show_material,
             zen_mode: self.zen_mode,
             capture_badge: self.capture_badge,
+            position_history: self.position_history.clone(),
+            review_mode: self.review_mode,
+            review_ply: self.review_ply,
             anim_events: self.anim_events.clone(),
             focus: self.focus,
             chat: self.chat.clone(),
@@ -506,6 +542,15 @@ pub struct Model {
     /// Set to true when the user requests an exit (Ctrl+C / `q` on connect).
     /// The runtime breaks out of the render loop and restores the terminal.
     pub should_quit: bool,
+    /// Startup ASCII splash state. Skipped instantly when `--no-splash` or
+    /// `--reduced-motion` is active.
+    pub splash: SplashModel,
+    /// In-TUI manual pager state.
+    pub manual: crate::ui::manual::ManualModel,
+    /// Browser hub state.
+    pub browser: crate::ui::browser::BrowserModel,
+    /// Command palette state.
+    pub palette: crate::ui::palette::PaletteModel,
 }
 
 impl Model {
@@ -547,6 +592,10 @@ impl Model {
             error_at: None,
             mode: Mode::default(),
             should_quit: false,
+            splash: SplashModel::default(),
+            manual: crate::ui::manual::ManualModel::default(),
+            browser: crate::ui::browser::BrowserModel::default(),
+            palette: crate::ui::palette::PaletteModel::default(),
         }
     }
 
@@ -568,6 +617,7 @@ impl Default for Model {
             version: env!("CARGO_PKG_VERSION").to_string(),
             manual_connect: false,
             offline: false,
+            no_splash: false,
             engine: None,
         })
     }

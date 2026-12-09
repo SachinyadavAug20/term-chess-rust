@@ -24,6 +24,10 @@ const CLOCK_TIMEOUT_MS: i32 = 0;
 pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
     match msg {
         Msg::Tick => {
+            // Advance the splash phase while the startup sequence is running.
+            if model.splash.active {
+                model.splash.tick();
+            }
             // Advance the quick-match search elapsed time while searching.
             if let LobbyMode::SearchingQuickMatch {
                 ref mut elapsed_s, ..
@@ -165,7 +169,202 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             None
         }
         Msg::Render => None,
+        Msg::ManualOpen => {
+            model.manual.open();
+            None
+        }
+        Msg::ManualClose => {
+            model.manual.close();
+            None
+        }
+        Msg::ManualScroll(delta) => {
+            model.manual.scroll_by(delta);
+            None
+        }
+        Msg::ManualPageDown => {
+            model.manual.page_down();
+            None
+        }
+        Msg::ManualPageUp => {
+            model.manual.page_up();
+            None
+        }
+        Msg::ManualTop => {
+            model.manual.goto_top();
+            None
+        }
+        Msg::ManualBottom => {
+            model.manual.goto_bottom();
+            None
+        }
+        Msg::ManualSearchStart => {
+            model.manual.search_start(String::new());
+            None
+        }
+        Msg::ManualSearchChar(c) => {
+            model.manual.search_char(c);
+            None
+        }
+        Msg::ManualSearchBackspace => {
+            model.manual.search_backspace();
+            None
+        }
+        Msg::ManualSearchCancel => {
+            model.manual.search_cancel();
+            None
+        }
+        Msg::ManualSearchNext => {
+            model.manual.search_next();
+            None
+        }
+        Msg::ManualSearchPrev => {
+            model.manual.search_prev();
+            None
+        }
+        Msg::BrowserOpen => {
+            model.browser.open();
+            model.screen = Screen::Browser;
+            None
+        }
+        Msg::BrowserClose => {
+            model.browser.close();
+            if model.screen == Screen::Browser {
+                model.screen = Screen::Lobby;
+            }
+            None
+        }
+        Msg::BrowserNextTab => {
+            model.browser.cycle_tab();
+            None
+        }
+        Msg::BrowserPrevTab => {
+            model.browser.prev_tab();
+            None
+        }
+        Msg::BrowserTabArchive => {
+            model.browser.tab = crate::ui::browser::BrowserTab::Archive;
+            None
+        }
+        Msg::BrowserTabOpenings => {
+            model.browser.tab = crate::ui::browser::BrowserTab::Openings;
+            None
+        }
+        Msg::BrowserTabGallery => {
+            model.browser.tab = crate::ui::browser::BrowserTab::Gallery;
+            None
+        }
+        Msg::ArchiveNext => {
+            model.browser.archive.next();
+            None
+        }
+        Msg::ArchivePrev => {
+            model.browser.archive.prev();
+            None
+        }
+        Msg::PaletteOpen => {
+            model.palette.open();
+            None
+        }
+        Msg::PaletteClose => {
+            model.palette.close();
+            None
+        }
+        Msg::PaletteChar(c) => {
+            model.palette.input_char(c);
+            None
+        }
+        Msg::PaletteBackspace => {
+            model.palette.backspace();
+            None
+        }
+        Msg::PaletteDelete => {
+            model.palette.delete();
+            None
+        }
+        Msg::PaletteLeft => {
+            model.palette.left();
+            None
+        }
+        Msg::PaletteRight => {
+            model.palette.right();
+            None
+        }
+        Msg::PaletteUp => {
+            model.palette.up();
+            None
+        }
+        Msg::PaletteDown => {
+            model.palette.down();
+            None
+        }
+        Msg::PaletteExecute => {
+            if let Some(cmd) = model.palette.selected_command() {
+                match cmd {
+                    "skin" => {
+                        model.board.board_skin = model.board.board_skin.next();
+                        model.palette.close();
+                    }
+                    "pieces" => {
+                        model.config.piece_style = model.config.piece_style.next();
+                        model.palette.close();
+                    }
+                    "flip" => {
+                        let _ = crate::update::update_board(model, crate::message::BoardMsg::Flip);
+                        model.palette.close();
+                    }
+                    "zen" => {
+                        model.board.zen_mode = !model.board.zen_mode;
+                        model.palette.close();
+                    }
+                    "vfx" => {
+                        model.palette.close();
+                    }
+                    "manual" => {
+                        model.palette.close();
+                        return crate::update::update(model, Msg::ManualOpen);
+                    }
+                    "browser" => {
+                        model.palette.close();
+                        return crate::update::update(model, Msg::BrowserOpen);
+                    }
+                    "save-pgn" => {
+                        model.palette.close();
+                    }
+                    "copy-fen" => {
+                        model.palette.close();
+                    }
+                    "rematch" => {
+                        model.palette.close();
+                        return crate::update::update_board(
+                            model,
+                            crate::message::BoardMsg::Rematch,
+                        );
+                    }
+                    "resign" => {
+                        model.palette.close();
+                        return crate::update::update_board(
+                            model,
+                            crate::message::BoardMsg::Resign,
+                        );
+                    }
+                    "lobby" => {
+                        model.palette.close();
+                        model.screen = Screen::Lobby;
+                    }
+                    "quit" => {
+                        model.should_quit = true;
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
         Msg::Input(event) => {
+            // Any input skips the startup splash immediately.
+            if model.splash.active {
+                model.splash.skip();
+                return None;
+            }
             use crossterm::event::{KeyCode, KeyModifiers};
             // Global Ctrl+C quit on every screen and mode.
             if let Event::Key(e) = &event {
@@ -173,11 +372,74 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     model.should_quit = true;
                     return None;
                 }
+                // The manual pager is reachable from any screen.
+                if model.manual.is_open() {
+                    // While a `/` search is active, Esc/Enter cancel the
+                    // search (keeping the manual open) before anything else.
+                    if model.manual.has_search() {
+                        match e.code {
+                            KeyCode::Esc | KeyCode::Enter => {
+                                return update(model, Msg::ManualSearchCancel);
+                            }
+                            KeyCode::Backspace => {
+                                return update(model, Msg::ManualSearchBackspace);
+                            }
+                            KeyCode::Char(c) => {
+                                return update(model, Msg::ManualSearchChar(c));
+                            }
+                            _ => {}
+                        }
+                    }
+                    match e.code {
+                        KeyCode::Char('q') | KeyCode::Esc => {
+                            return update(model, Msg::ManualClose);
+                        }
+                        KeyCode::Char('j') | KeyCode::Down => {
+                            return update(model, Msg::ManualScroll(1));
+                        }
+                        KeyCode::Char('k') | KeyCode::Up => {
+                            return update(model, Msg::ManualScroll(-1));
+                        }
+                        KeyCode::PageDown => {
+                            return update(model, Msg::ManualPageDown);
+                        }
+                        KeyCode::PageUp => {
+                            return update(model, Msg::ManualPageUp);
+                        }
+                        KeyCode::Char('g') => {
+                            return update(model, Msg::ManualTop);
+                        }
+                        KeyCode::Char('G') => {
+                            return update(model, Msg::ManualBottom);
+                        }
+                        KeyCode::Char('/') => {
+                            return update(model, Msg::ManualSearchStart);
+                        }
+                        KeyCode::Char('n') => {
+                            return update(model, Msg::ManualSearchNext);
+                        }
+                        KeyCode::Char('N') => {
+                            return update(model, Msg::ManualSearchPrev);
+                        }
+                        _ => {}
+                    }
+                } else if e.code == KeyCode::Char('m')
+                    && !matches!(model.lobby.mode, LobbyMode::FriendRoomJoin { .. })
+                {
+                    return update(model, Msg::ManualOpen);
+                }
+                if model.screen == Screen::Lobby && e.code == KeyCode::Char('b') {
+                    return update(model, Msg::BrowserOpen);
+                }
+                if e.modifiers.contains(KeyModifiers::CONTROL) && e.code == KeyCode::Char('k') {
+                    return update(model, Msg::PaletteOpen);
+                }
             }
             match model.screen {
                 Screen::Connect => handle_connect_input(model, event),
                 Screen::Lobby => handle_lobby_input(model, event),
                 Screen::Match => handle_board_input(model, event),
+                Screen::Browser => handle_browser_input(model, event),
             }
         }
         Msg::Mouse(event) => {
@@ -343,6 +605,7 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
         .map(|piece| piece.kind)
         .unwrap_or(PieceKind::Pawn);
     model.board.fen = next_engine.fen();
+    model.board.position_history.push(next_engine.fen());
     model.board.last_move_from = Some(applied.from);
     model.board.last_move_to = Some(applied.to);
     model.board.in_check = applied.check;
@@ -604,6 +867,40 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
     None
 }
 
+fn handle_browser_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
+    use crossterm::event::{KeyCode, KeyEventKind};
+    if let Event::Key(e) = &event {
+        if e.kind != KeyEventKind::Press {
+            return None;
+        }
+        match e.code {
+            KeyCode::Char('1') => {
+                return update(model, Msg::BrowserTabArchive);
+            }
+            KeyCode::Char('2') => {
+                return update(model, Msg::BrowserTabOpenings);
+            }
+            KeyCode::Char('3') => {
+                return update(model, Msg::BrowserTabGallery);
+            }
+            KeyCode::Tab => {
+                return update(model, Msg::BrowserNextTab);
+            }
+            KeyCode::Char('q') | KeyCode::Esc => {
+                return update(model, Msg::BrowserClose);
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                return update(model, Msg::ArchiveNext);
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                return update(model, Msg::ArchivePrev);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     if let Event::Key(KeyEvent {
@@ -622,11 +919,37 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             }
             return None;
         }
-        let b = &model.board;
+        let b = &mut model.board;
         let focus = b.focus;
         let game_over = b.game_over.shown;
-        let _ = b;
 
+        // Post-game review: scrub historical plies with `[` / `]`.
+        if b.review_mode {
+            match code {
+                KeyCode::Left | KeyCode::Char('[') => {
+                    b.review_ply = b.review_ply.saturating_sub(1);
+                    return None;
+                }
+                KeyCode::Right | KeyCode::Char(']') => {
+                    let last = b.position_history.len().saturating_sub(1) as i32;
+                    b.review_ply = (b.review_ply + 1).min(last);
+                    if b.review_ply == last {
+                        b.review_mode = false;
+                    }
+                    return None;
+                }
+                KeyCode::Esc => {
+                    b.review_mode = false;
+                    return crate::update::update_board(model, BoardMsg::LobbyFromGameOver);
+                }
+                KeyCode::Enter => {
+                    b.review_mode = false;
+                    b.game_over.shown = true;
+                    return None;
+                }
+                _ => return None,
+            }
+        }
         match code {
             KeyCode::Char('?') => {
                 return crate::update::update(model, Msg::HelpToggle);
@@ -658,6 +981,13 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             KeyCode::Char('l') => {
                 if game_over {
                     return crate::update::update_board(model, BoardMsg::LobbyFromGameOver);
+                }
+            }
+            KeyCode::Char('i') => {
+                if game_over && !b.review_mode && !b.position_history.is_empty() {
+                    b.review_mode = true;
+                    b.review_ply = (b.position_history.len() as i32).saturating_sub(1);
+                    b.game_over.shown = false;
                 }
             }
             KeyCode::Esc => {
@@ -1379,7 +1709,10 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             in_check,
         } => {
             let b = &mut model.board;
-            b.fen = fen;
+            b.fen = fen.clone();
+            b.position_history = vec![fen];
+            b.review_mode = false;
+            b.review_ply = 0;
             b.last_move_from = last_move_from.and_then(|s| Square::from_alg(&s));
             b.last_move_to = last_move_to.and_then(|s| Square::from_alg(&s));
             b.in_check = in_check;
@@ -1893,6 +2226,7 @@ mod tests {
             manual_connect: false,
             offline: false,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         })
     }

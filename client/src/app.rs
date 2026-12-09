@@ -94,6 +94,10 @@ impl App {
         tokio::pin!(tick_interval);
 
         let mut model = Model::new(self.config.clone());
+        // Start the startup splash unless disabled with --no-splash.
+        if !self.config.no_splash {
+            model.splash.start();
+        }
         // Auto-connect on startup unless `--manual-connect` was passed.
         // Offline mode skips the connect screen entirely.
         if !self.config.manual_connect && !self.config.offline {
@@ -294,7 +298,7 @@ fn tick_should_redraw(model: &Model, last_clock_seconds: &mut Option<(i32, i32)>
     if matches!(model.lobby.mode, LobbyMode::SearchingQuickMatch { .. }) {
         return true;
     }
-    false
+    model.splash.is_active()
 }
 
 fn exec(tx: &mpsc::UnboundedSender<Cmd>, _model: &mut Model, cmd: Cmd) -> io::Result<()> {
@@ -401,6 +405,7 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);

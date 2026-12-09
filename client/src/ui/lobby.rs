@@ -974,6 +974,7 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         });
         model.screen = Screen::Lobby;

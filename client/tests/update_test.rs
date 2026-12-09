@@ -21,6 +21,7 @@ fn base_model() -> Model {
         manual_connect: false,
         offline: false,
         reduced_motion: false,
+        no_splash: false,
         engine: None,
     })
 }

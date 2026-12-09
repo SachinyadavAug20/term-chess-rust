@@ -39,6 +39,70 @@ pub enum Msg {
     ClearError,
     /// Toggle the help overlay.
     HelpToggle,
+    /// Open the manual pager.
+    ManualOpen,
+    /// Close the manual pager.
+    ManualClose,
+    /// Scroll the manual by `delta` lines (positive = down).
+    ManualScroll(isize),
+    /// Page the manual down.
+    ManualPageDown,
+    /// Page the manual up.
+    ManualPageUp,
+    /// Jump to the top of the manual.
+    ManualTop,
+    /// Jump to the bottom of the manual.
+    ManualBottom,
+    /// Begin a `/` search in the manual.
+    ManualSearchStart,
+    /// Type a character into the manual search.
+    ManualSearchChar(char),
+    /// Backspace in the manual search.
+    ManualSearchBackspace,
+    /// Cancel the manual search.
+    ManualSearchCancel,
+    /// Jump to the next search match.
+    ManualSearchNext,
+    /// Jump to the previous search match.
+    ManualSearchPrev,
+    /// Open the browser hub.
+    BrowserOpen,
+    /// Close the browser hub.
+    BrowserClose,
+    /// Cycle to the next browser tab.
+    BrowserNextTab,
+    /// Cycle to the previous browser tab.
+    BrowserPrevTab,
+    /// Select the archive tab.
+    BrowserTabArchive,
+    /// Select the openings tab.
+    BrowserTabOpenings,
+    /// Select the gallery tab.
+    BrowserTabGallery,
+    /// Archive: move selection down.
+    ArchiveNext,
+    /// Archive: move selection up.
+    ArchivePrev,
+    /// Open the command palette.
+    PaletteOpen,
+    /// Close the command palette.
+    PaletteClose,
+    /// Palette: type a character.
+    PaletteChar(char),
+    /// Palette: backspace.
+    PaletteBackspace,
+    /// Palette: delete.
+    PaletteDelete,
+    /// Palette: move cursor left.
+    PaletteLeft,
+    /// Palette: move cursor right.
+    PaletteRight,
+    /// Palette: move selection up.
+    PaletteUp,
+    /// Palette: move selection down.
+    PaletteDown,
+    /// Palette: execute selected command.
+    PaletteExecute,
     /// Quit confirmation response.
     QuitConfirm { confirmed: bool },
     /// Request to quit the application.

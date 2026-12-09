@@ -5,3 +5,4 @@ pub mod board;
 pub mod bot;
 pub mod engine;
 pub mod input;
+pub mod openings;

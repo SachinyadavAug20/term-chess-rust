@@ -6,12 +6,31 @@ use crate::ui::widgets::{apply_theme, frame};
 use crate::ui::{board, chat, help, history, lobby, status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Widget};
 
 /// Render the full frame for `model` into `buf`.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
     let theme = apply_theme(model.config.color, model.config.ascii);
+
+    // Startup splash: covers every screen until it is done / skipped.
+    if model.splash.active && !model.splash.is_done() {
+        crate::ui::anim::splash::render_splash(buf, area, &model.splash, &theme, tick);
+        return;
+    }
+
+    // Manual pager: reachable from any screen, covers the current screen.
+    if model.manual.is_open() {
+        crate::ui::manual::render_manual(
+            buf,
+            area,
+            &model.manual,
+            &theme,
+            area.height.saturating_sub(4),
+        );
+        return;
+    }
 
     // Background.
     let bg = ratatui::widgets::Block::default().style(theme.style(Role::Bg));
@@ -51,13 +70,14 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
                 Layout::horizontal([Constraint::Fill(1), Constraint::Length(sidebar_w)])
                     .spacing(1)
                     .areas(board_main_area);
-            if let Some(ca) = clock_area {
-                render_zen_clock_bar(buf, ca, model, &theme);
-            }
             board::BoardWidget::render(buf, board_pane, model, &theme);
-            if !zen {
+            if zen {
+                if let Some(clock_area) = clock_area {
+                    render_zen_clock_bar(buf, clock_area, model, &theme);
+                }
+            }
+            if sidebar_w > 0 {
                 let right_chunks = if model.config.offline {
-                    // Hide chat in offline mode; give vertical space to history.
                     Layout::default()
                         .direction(Direction::Vertical)
                         .constraints([
@@ -93,10 +113,17 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, tick: u64) {
             if model.board.command.open {
                 render_command_palette(buf, board_pane, model, &theme);
             }
+            status::render(buf, chunks[1], model, &theme, tick);
+        }
+        Screen::Browser => {
+            crate::ui::browser::render_browser(buf, chunks[0], &model.browser, &theme, tick);
         }
     }
 
-    status::render(buf, chunks[1], model, &theme, tick);
+    // Command palette overlay (on top of any screen).
+    if model.palette.is_open() {
+        crate::ui::palette::render_palette(buf, area, &model.palette, &theme);
+    }
 
     // Overlays (rendered full-screen over everything).
     if model.show_help {
@@ -298,14 +325,15 @@ fn resign_modal_rect(area: Rect) -> Option<Rect> {
 }
 
 pub(crate) fn game_over_modal_rect(area: Rect) -> Option<Rect> {
-    let w = u16::min(46, area.width.saturating_sub(2));
+    let w = u16::min(80, area.width.saturating_sub(2));
+    let h = u16::min(16, area.height.saturating_sub(2));
     let x = area.left() + (area.width.saturating_sub(w)) / 2;
     let y = area.top() + area.height / 4;
     Some(Rect {
         x,
         y,
         width: w,
-        height: 9,
+        height: h,
     })
 }
 
@@ -504,48 +532,77 @@ fn render_game_over(buf: &mut Buffer, rect: Rect, model: &Model, theme: &UiPalet
     Clear.render(rect, buf);
     fill_modal_bg(buf, rect, theme);
     let inner = frame(buf, rect, Some("game over"), theme.style(Role::Error));
-    let my_delta = go.rating_delta;
+
+    let title = game_over_title(go);
+    let header = game_over_header(&title);
+
+    let final_move = go.final_move.as_deref().unwrap_or("—");
+    let total_moves = model.board.move_history.len();
+    let opening = crate::chess::openings::detect_opening(&model.board.move_history)
+        .map(|o| format!("{} · {}", o.eco, o.name))
+        .unwrap_or_else(|| "—".to_string());
+    let material = {
+        use crate::chess::engine::Engine;
+        let engine = Engine::from_fen_or_start(model.board.display_fen());
+        let bal = engine.material_balance();
+        match bal.cmp(&0) {
+            std::cmp::Ordering::Greater => format!("+{} (White)", bal / 100),
+            std::cmp::Ordering::Less => format!("{} (Black)", bal / 100),
+            std::cmp::Ordering::Equal => "= (even)".to_string(),
+        }
+    };
     let delta_text = if model.config.offline {
-        "".to_string()
+        String::new()
     } else {
-        match my_delta {
+        match go.rating_delta {
             d if d > 0 => format!("rating +{d}"),
             d if d < 0 => format!("rating {d}"),
             _ => "rating 0".to_string(),
         }
     };
-    let final_move = go.final_move.as_deref().unwrap_or("—").to_string();
-    let mut lines: Vec<Line> = vec![];
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        format!("  {}", go.reason),
-        theme.style(Role::Fg),
-    )));
-    lines.push(Line::from(Span::styled(
-        format!("  result: {}", go.result),
-        theme.style(Role::Muted),
-    )));
-    lines.push(Line::from(Span::styled(
-        format!("  final move: {final_move}"),
-        theme.style(Role::Muted),
-    )));
-    if !delta_text.is_empty() {
+
+    let mut lines: Vec<Line> = Vec::new();
+    for hline in header {
         lines.push(Line::from(Span::styled(
-            format!("  {delta_text}"),
-            theme.style(Role::Accent),
+            hline,
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
         )));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  [r] rematch   [l] lobby   [q] quit",
+        format!("Outcome:  {title}"),
         theme.style(Role::Fg),
     )));
-    let text: ratatui::text::Text = lines.iter().cloned().collect();
-    let _ = text;
+    lines.push(Line::from(Span::styled(
+        format!("Final Move:  {final_move}"),
+        theme.style(Role::Muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("Total Moves:  {total_moves}"),
+        theme.style(Role::Muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("Opening:  {opening}"),
+        theme.style(Role::Muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("Material:  {material}"),
+        theme.style(Role::Accent),
+    )));
+    if !delta_text.is_empty() {
+        lines.push(Line::from(Span::styled(
+            delta_text.to_string(),
+            theme.style(Role::Warn),
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  [r] Rematch   [i] Inspect Board   [p] Save PGN   [l] Lobby   [q] Quit",
+        theme.style(Role::Fg),
+    )));
     let height = inner.height as usize;
-    let limit = height;
     for (i, line) in lines.iter().enumerate() {
-        if i >= limit {
+        if i >= height {
             break;
         }
         let rect = Rect {
@@ -556,6 +613,43 @@ fn render_game_over(buf: &mut Buffer, rect: Rect, model: &Model, theme: &UiPalet
         };
         line.clone().render(rect, buf);
     }
+}
+
+/// Human-readable game-over title (never a raw enum string).
+fn game_over_title(go: &crate::model::GameOverModel) -> String {
+    let r = go.result.as_str();
+    let reason = go.reason.as_str();
+    let white_won = r == "white_win" || reason.contains("White wins");
+    let black_won = r == "black_win" || reason.contains("Black wins");
+    let is_draw = r == "draw" || reason.contains("stalemate") || reason.contains("insufficient");
+    let is_timeout = reason.contains("timed out") || r.contains("time");
+    let winner = if white_won { "WHITE" } else { "BLACK" };
+    if reason.contains("checkmate") {
+        format!("CHECKMATE · {winner} WINS")
+    } else if reason.contains("stalemate") {
+        "STALEMATE · DRAW".to_string()
+    } else if reason.contains("insufficient") {
+        "DRAW · INSUFFICIENT MATERIAL".to_string()
+    } else if is_timeout {
+        format!("TIME OUT · {winner} WINS ON TIME")
+    } else if is_draw {
+        "DRAW".to_string()
+    } else if white_won || black_won {
+        format!("VICTORY · {winner} WINS")
+    } else {
+        "GAME OVER".to_string()
+    }
+}
+
+/// Compact 3-line ASCII header for the game-over modal.
+fn game_over_header(title: &str) -> [String; 3] {
+    let upper = title.to_ascii_uppercase();
+    let pad = " ".repeat(upper.len());
+    [
+        format!("┌── {upper} ──┐"),
+        format!("│  {pad}  │"),
+        "└───────────────┘".to_string(),
+    ]
 }
 
 /// Compact 1-line top bar shown in Zen Mode: opponent name + clock and your

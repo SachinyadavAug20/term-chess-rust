@@ -495,6 +495,7 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
@@ -607,6 +608,7 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
@@ -676,6 +678,7 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
@@ -734,6 +737,7 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
+            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);

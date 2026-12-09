@@ -29,6 +29,12 @@ async fn main() -> io::Result<()> {
         return Ok(());
     }
 
+    // --man prints the formatted manual to stdout and exits.
+    if std::env::args().any(|a| a == "--man") {
+        print!("{}", termchess::ui::manual::manual_text());
+        return Ok(());
+    }
+
     // Initialise the terminal (raw mode + alternate screen).
     let mut guard = TerminalGuard::new()?;
 

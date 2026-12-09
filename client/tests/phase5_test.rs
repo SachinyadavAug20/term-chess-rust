@@ -57,6 +57,7 @@ fn base_config() -> Config {
         manual_connect: false,
         offline: true,
         reduced_motion: false,
+        no_splash: false,
         engine: None,
     }
 }

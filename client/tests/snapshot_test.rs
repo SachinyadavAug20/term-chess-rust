@@ -25,6 +25,7 @@ fn base_config() -> Config {
         manual_connect: false,
         offline: false,
         reduced_motion: false,
+        no_splash: false,
         engine: None,
     }
 }
@@ -350,12 +351,19 @@ fn snapshot_game_over_100x30() {
     );
     let buf = render_with_backend(&m, 100, 30, 0);
     let text = buf_text(&buf);
-    assert!(text.contains("checkmate"), "reason missing: {text}");
-    assert!(text.contains("white_win"), "result missing: {text}");
+    // Human-readable title, never a raw enum string.
+    assert!(text.contains("CHECKMATE"), "human title missing: {text}");
+    assert!(
+        !text.contains("white_win") && !text.contains("black_win"),
+        "raw result enum must not leak: {text}"
+    );
     assert!(text.contains("Qxf7#"), "final move missing: {text}");
     assert!(text.contains("+12"), "rating delta missing: {text}");
-    assert!(text.contains("[r] rematch"), "rematch hint missing: {text}");
-    assert!(text.contains("[l] lobby"), "lobby hint missing: {text}");
+    // No stale CHECK! banner under the game-over modal.
+    assert!(!text.contains("CHECK!"), "stale check banner: {text}");
+    assert!(text.contains("[r] Rematch"), "rematch hint missing: {text}");
+    assert!(text.contains("[l] Lobby"), "lobby hint missing: {text}");
+    assert!(text.contains("[q] Quit"), "quit hint missing: {text}");
 }
 
 #[test]
