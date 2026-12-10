@@ -12,6 +12,8 @@ use crate::model::{
 };
 use crate::protocol::{ClientMsg, TimeControl};
 use crossterm::event::Event;
+use shakmaty::zobrist::{Zobrist64, ZobristHash};
+use shakmaty::{EnPassantMode, Position};
 use std::time::{Duration, Instant};
 
 const TICK_MS: u64 = 250;
@@ -239,7 +241,18 @@ pub(crate) fn apply_offline_move(
 ) {
     use crate::chess::engine::Engine;
 
-    let engine = Engine::from_fen_or_start(&model.board.fen);
+    // Build the engine from the authoritative tracked position (the last entry
+    // of `position_history`) rather than re-parsing `fen`. Re-parsing would
+    // fail for positions shakmaty's FEN validator dislikes (e.g. a pawn on the
+    // promotion rank), which would break under-promotion and promotion in the UI.
+    let engine = Engine {
+        pos: model
+            .board
+            .position_history
+            .last()
+            .cloned()
+            .unwrap_or_default(),
+    };
     if engine.turn() != model.board.side_to_move {
         return;
     }
@@ -277,7 +290,9 @@ pub(crate) fn apply_offline_move(
 
     // Record SAN and commit the new position.
     model.board.move_history.push(applied.san);
-    let next_engine = Engine { pos: applied.next };
+    let next_engine = Engine {
+        pos: applied.next.clone(),
+    };
     model.board.fen = next_engine.fen();
     model.board.last_move_from = Some(applied.from);
     model.board.last_move_to = Some(applied.to);
@@ -290,9 +305,27 @@ pub(crate) fn apply_offline_move(
     model.board.square_typing_file = None;
     model.board.move_input.clear();
 
+    // Position + Zobrist history (start + after every move) for undo and
+    // threefold-repetition / 50-move draw detection.
+    model.board.position_history.push(applied.next);
+    let zobrist = next_engine
+        .pos
+        .zobrist_hash::<Zobrist64>(EnPassantMode::Legal)
+        .0;
+    model.board.zobrist_history.push(zobrist);
+    let zcount = model
+        .board
+        .zobrist_history
+        .iter()
+        .filter(|&h| *h == zobrist)
+        .count();
+    let halfmoves = next_engine.halfmoves();
+    let is_threefold = zcount >= 3;
+    let is_fifty_move = halfmoves >= 100;
+
     // Terminal states.
     let terminal = applied.checkmate || applied.stalemate || applied.insufficient_material;
-    if terminal {
+    if terminal || is_threefold || is_fifty_move {
         let (result, reason) = if applied.checkmate {
             let winner = match mover {
                 Color::White => "white_win",
@@ -303,8 +336,10 @@ pub(crate) fn apply_offline_move(
             ("draw".to_string(), "stalemate".to_string())
         } else if applied.insufficient_material {
             ("draw".to_string(), "insufficient material".to_string())
+        } else if is_threefold {
+            ("draw".to_string(), "threefold repetition".to_string())
         } else {
-            unreachable!("terminal state without a known reason")
+            ("draw".to_string(), "50-move rule".to_string())
         };
         let _ = apply_game_over(
             model,
@@ -326,6 +361,60 @@ fn is_pawn_moving_to_promotion_rank(engine: &Engine, from: Square, to: Square) -
         Color::Black => 0,
     };
     is_pawn && to.rank() == last_rank
+}
+
+/// Recompute captured-material multisets after an undo by diffing the start
+/// position against the restored position (a captured piece is gone from the
+/// board, so the count difference is exact).
+fn recompute_captured(
+    start: &shakmaty::Chess,
+    current: &shakmaty::Chess,
+) -> (Vec<PieceKind>, Vec<PieceKind>) {
+    let kind_order = [
+        PieceKind::Pawn,
+        PieceKind::Knight,
+        PieceKind::Bishop,
+        PieceKind::Rook,
+        PieceKind::Queen,
+        PieceKind::King,
+    ];
+    let count_color = |pos: &shakmaty::Chess, color: shakmaty::Color| -> [u32; 6] {
+        let mut c = [0u32; 6];
+        for sq in 0..64u32 {
+            if let Some(p) = pos.board().piece_at(shakmaty::Square::new(sq)) {
+                if p.color == color {
+                    c[role_index(p.role)] += 1;
+                }
+            }
+        }
+        c
+    };
+    let start_black = count_color(start, shakmaty::Color::Black);
+    let cur_black = count_color(current, shakmaty::Color::Black);
+    let start_white = count_color(start, shakmaty::Color::White);
+    let cur_white = count_color(current, shakmaty::Color::White);
+    let mut captured_white = Vec::new(); // white pieces captured by Black
+    let mut captured_black = Vec::new(); // black pieces captured by White
+    for (i, kind) in kind_order.iter().enumerate() {
+        for _ in 0..start_white[i].saturating_sub(cur_white[i]) {
+            captured_white.push(*kind);
+        }
+        for _ in 0..start_black[i].saturating_sub(cur_black[i]) {
+            captured_black.push(*kind);
+        }
+    }
+    (captured_white, captured_black)
+}
+
+fn role_index(role: shakmaty::Role) -> usize {
+    match role {
+        shakmaty::Role::Pawn => 0,
+        shakmaty::Role::Knight => 1,
+        shakmaty::Role::Bishop => 2,
+        shakmaty::Role::Rook => 3,
+        shakmaty::Role::Queen => 4,
+        shakmaty::Role::King => 5,
+    }
 }
 
 /// Transition to a terminal game state: cancel any in-flight bot search,
@@ -492,6 +581,14 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return None;
             }
             KeyCode::Char('u') => {
+                // Undo: only in offline games while the game is ongoing and no
+                // search is in flight.
+                if model.board.game_over.is_none()
+                    && (model.board.local_bot_active || !model.board.opponent_is_bot)
+                    && model.board.bot_move_rx.is_none()
+                {
+                    return crate::update::update_board(model, BoardMsg::Undo);
+                }
                 return None;
             }
             KeyCode::Char('f') => {
@@ -848,6 +945,41 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 None
             }
         }
+        BoardMsg::Undo => {
+            let b = &mut model.board;
+            if b.game_over.is_some() {
+                return None;
+            }
+            // Offline only: Pass & Play undoes 1 ply, bot games undo a full
+            // turn (2 plies: bot reply + your move).
+            let plies = if model.lobby.selected == PASS_AND_PLAY {
+                1
+            } else {
+                2
+            };
+            let to_pop = plies.min(b.position_history.len().saturating_sub(1));
+            for _ in 0..to_pop {
+                b.position_history.pop();
+                b.zobrist_history.pop();
+                b.move_history.pop();
+            }
+            if let Some(last) = b.position_history.last().cloned() {
+                let engine = Engine { pos: last };
+                b.fen = engine.fen();
+                b.side_to_move = engine.turn();
+                b.in_check = engine.pos.is_check();
+                b.clocks_active = b.side_to_move;
+                b.selected_square = None;
+                b.legal_targets.clear();
+                b.pending_promotion = None;
+                b.last_move_from = None;
+                b.last_move_to = None;
+                let start = &b.position_history[0];
+                (b.captured_white, b.captured_black) = recompute_captured(start, &engine.pos);
+            }
+            b.game_over = None;
+            None
+        }
         BoardMsg::GameOverShown {
             result,
             reason,
@@ -1045,6 +1177,271 @@ mod tests {
         })
     }
 
+    // ---- FIDE rules & undo ----------------------------------------------
+
+    fn match_model() -> Model {
+        let mut model = base_model();
+        model.screen = Screen::Match;
+        model.config.offline = true;
+        model.board.local_bot_active = true;
+        model.board.opponent_is_bot = true;
+        model.board.my_color = Some(Color::White);
+        model.board.side_to_move = Color::White;
+        model.board.opponent_name = "Easy".to_string();
+        model.board.clocks_white_ms = 180_000;
+        model.board.clocks_black_ms = 180_000;
+        model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
+        model
+    }
+
+    /// Replace the board position with `fen` and make it authoritative for move
+    /// application and draw detection (position history + zobrist history).
+    fn set_position(model: &mut Model, fen: &str) {
+        use crate::chess::engine::Engine;
+        let engine = Engine::from_fen_or_start(fen);
+        model.board.fen = fen.to_string();
+        model.board.side_to_move = engine.turn();
+        model.board.position_history = vec![engine.pos.clone()];
+        model.board.zobrist_history =
+            vec![engine.pos.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0];
+        model.board.move_history.clear();
+        model.board.captured_white.clear();
+        model.board.captured_black.clear();
+        model.board.game_over = None;
+        model.board.selected_square = None;
+        model.board.legal_targets.clear();
+        model.board.pending_promotion = None;
+    }
+
+    #[test]
+    fn undo_restores_board_and_history() {
+        use crate::chess::board::Square;
+        let mut model = match_model();
+        apply_offline_move(
+            &mut model,
+            Square::from_alg("e2").unwrap(),
+            Square::from_alg("e4").unwrap(),
+            None,
+        );
+        assert_eq!(model.board.move_history, vec!["e4"]);
+        assert_eq!(model.board.side_to_move, Color::Black);
+
+        apply_offline_move(
+            &mut model,
+            Square::from_alg("e7").unwrap(),
+            Square::from_alg("e5").unwrap(),
+            None,
+        );
+        assert_eq!(model.board.move_history, vec!["e4", "e5"]);
+        assert_eq!(model.board.position_history.len(), 3);
+        assert_eq!(model.board.zobrist_history.len(), 3);
+
+        update_board(&mut model, BoardMsg::Undo);
+        assert_eq!(model.board.move_history.len(), 0);
+        assert_eq!(model.board.position_history.len(), 1);
+        assert_eq!(model.board.zobrist_history.len(), 1);
+        assert_eq!(
+            model.board.fen,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        );
+        assert_eq!(model.board.side_to_move, Color::White);
+        assert!(model.board.game_over.is_none());
+        assert!(model.board.captured_white.is_empty());
+        assert!(model.board.captured_black.is_empty());
+    }
+
+    #[test]
+    fn castling_kingside_and_queenside() {
+        use crate::chess::board::{Color, PieceKind, Square};
+        let wk = || {
+            Some(crate::chess::board::Piece {
+                kind: PieceKind::King,
+                color: Color::White,
+            })
+        };
+        let wr = || {
+            Some(crate::chess::board::Piece {
+                kind: PieceKind::Rook,
+                color: Color::White,
+            })
+        };
+
+        // O-O
+        let mut model = match_model();
+        set_position(
+            &mut model,
+            "r1bqk2r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 w KQkq - 0 1",
+        );
+        apply_offline_move(
+            &mut model,
+            Square::from_alg("e1").unwrap(),
+            Square::from_alg("g1").unwrap(),
+            None,
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("g1").unwrap()),
+            wk()
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("f1").unwrap()),
+            wr()
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("e1").unwrap()),
+            None
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("h1").unwrap()),
+            None
+        );
+
+        // O-O-O
+        let mut model = match_model();
+        set_position(&mut model, "r3k2r/8/8/8/8/8/8/R3K2R w Q - 0 1");
+        apply_offline_move(
+            &mut model,
+            Square::from_alg("e1").unwrap(),
+            Square::from_alg("c1").unwrap(),
+            None,
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("c1").unwrap()),
+            wk()
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("d1").unwrap()),
+            wr()
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("e1").unwrap()),
+            None
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("a1").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn en_passant_capture_removes_pawn() {
+        use crate::chess::board::{Color, PieceKind, Square};
+        let mut model = match_model();
+        set_position(&mut model, "r3k2r/8/8/4pP2/8/8/8/4K2R w - e6 0 1");
+        apply_offline_move(
+            &mut model,
+            Square::from_alg("f5").unwrap(),
+            Square::from_alg("e6").unwrap(),
+            None,
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("e6").unwrap()),
+            Some(crate::chess::board::Piece {
+                kind: PieceKind::Pawn,
+                color: Color::White
+            })
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("f5").unwrap()),
+            None
+        );
+        assert_eq!(
+            model
+                .board
+                .board()
+                .piece_at(Square::from_alg("e5").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn threefold_repetition_is_a_draw() {
+        use crate::chess::board::Square;
+        let mut model = match_model();
+        // Repeat 1.Nf3 Nf6 2.Ng1 Ng8 twice → start position (White to move) 3×.
+        for _ in 0..2 {
+            apply_offline_move(
+                &mut model,
+                Square::from_alg("g1").unwrap(),
+                Square::from_alg("f3").unwrap(),
+                None,
+            );
+            apply_offline_move(
+                &mut model,
+                Square::from_alg("g8").unwrap(),
+                Square::from_alg("f6").unwrap(),
+                None,
+            );
+            apply_offline_move(
+                &mut model,
+                Square::from_alg("f3").unwrap(),
+                Square::from_alg("g1").unwrap(),
+                None,
+            );
+            apply_offline_move(
+                &mut model,
+                Square::from_alg("f6").unwrap(),
+                Square::from_alg("g8").unwrap(),
+                None,
+            );
+        }
+        assert!(model.board.game_over.is_some());
+        assert_eq!(
+            model.board.game_over.as_ref().unwrap().reason,
+            "threefold repetition"
+        );
+    }
+
+    #[test]
+    fn fifty_move_rule_is_a_draw() {
+        use crate::chess::board::Square;
+        let mut model = match_model();
+        set_position(
+            &mut model,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 100 1",
+        );
+        apply_offline_move(
+            &mut model,
+            Square::from_alg("g1").unwrap(),
+            Square::from_alg("f3").unwrap(),
+            None,
+        );
+        assert!(model.board.game_over.is_some());
+        assert_eq!(
+            model.board.game_over.as_ref().unwrap().reason,
+            "50-move rule"
+        );
+    }
+
     #[test]
     fn connect_transitions_to_lobby() {
         let mut model = base_model();
@@ -1154,8 +1551,8 @@ mod tests {
         model.screen = Screen::Lobby;
         model.conn = crate::model::ConnStatus::Offline;
         assert_eq!(model.lobby.selected, 0);
-        // PASS_AND_PLAY is index 6, need 6 SelectNext from 0.
-        for _ in 0..6 {
+        // PASS_AND_PLAY is index 4, need 4 SelectNext from 0.
+        for _ in 0..4 {
             let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
         }
         assert_eq!(model.lobby.selected, PASS_AND_PLAY);

@@ -91,10 +91,7 @@ fn minimal_menu_all_opponents_present() {
     for (_, name, _) in OPPONENTS {
         assert!(text.contains(name), "missing {name}: {text}");
     }
-    assert!(
-        text.contains("Pass & Play (2P Local)"),
-        "pass & play missing: {text}"
-    );
+    assert!(text.contains("Pass & Play"), "pass & play missing: {text}");
 }
 
 #[test]
@@ -104,7 +101,7 @@ fn minimal_menu_no_glued_name_elo() {
     let buf = render(&model, 120, 40);
     let text = buf_text(&buf);
     assert!(
-        !text.contains("Carlsen2850") && !text.contains("MikhailTal2790"),
+        !text.contains("Easy700") && !text.contains("Master2000"),
         "glued name+ELO: {text}"
     );
 }
@@ -133,7 +130,7 @@ fn minimal_menu_settings_and_action_row() {
     assert!(text.contains("[ White ]"), "white side missing: {text}");
     assert!(text.contains("Clock:"), "clock row missing: {text}");
     assert!(
-        text.contains("[ Enter ] Start Game"),
+        text.contains("[Enter] Play"),
         "start action missing: {text}"
     );
     assert!(text.contains("[q] Quit"), "quit action missing: {text}");
@@ -143,8 +140,8 @@ fn minimal_menu_settings_and_action_row() {
 fn lobby_selected_pass_and_play() {
     let mut model = base_model();
     model.screen = termchess::model::Screen::Lobby;
-    // PASS_AND_PLAY is index 6, need 6 SelectNext from 0.
-    for _ in 0..6 {
+    // PASS_AND_PLAY is index 4, need 4 SelectNext from 0.
+    for _ in 0..4 {
         update(
             &mut model,
             Msg::Lobby(termchess::message::LobbyMsg::SelectNext),

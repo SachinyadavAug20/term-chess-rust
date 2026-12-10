@@ -87,6 +87,9 @@ pub enum BoardMsg {
     },
     /// Request a rematch.
     Rematch,
+    /// Undo the last move(s): 1 ply in Pass & Play, 2 plies (a full turn) vs
+    /// an offline bot while the game is ongoing.
+    Undo,
     /// Return to the lobby from game over.
     LobbyFromGameOver,
     /// Cycle piece rendering style (hd / pixel / unicode).
@@ -125,6 +128,7 @@ impl std::fmt::Display for BoardMsg {
             }
             BoardMsg::GameOverShown { .. } => write!(f, "GameOverShown(...)"),
             BoardMsg::Rematch => write!(f, "Rematch"),
+            BoardMsg::Undo => write!(f, "Undo"),
             BoardMsg::LobbyFromGameOver => write!(f, "LobbyFromGameOver"),
             BoardMsg::CyclePieceStyle => write!(f, "CyclePieceStyle"),
             BoardMsg::CycleSkin => write!(f, "CycleSkin"),

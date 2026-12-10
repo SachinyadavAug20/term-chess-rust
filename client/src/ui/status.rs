@@ -17,7 +17,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
             Span::styled("Enter connect · q quit · ? help", theme.style(Role::Muted)),
         ]),
         Screen::Lobby => render_lobby_footer(model, theme),
-        Screen::Match => render_match_footer(model, theme),
+        Screen::Match => render_match_footer(model, theme, area.width),
     };
     Paragraph::new(line).render(area, buf);
 }
@@ -32,35 +32,47 @@ fn render_lobby_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
 }
 
 /// Match footer — bold amber keys with muted gray labels.
-pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
+///
+/// Lowest-priority pairs are dropped from the right when the terminal is
+/// narrower than 100 cols so nothing ever truncates mid-word. In offline mode
+/// the prefix is `offline` (never `disconnected` or any WebSocket state).
+pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
     let prefix = if model.config.offline {
-        "● offline  "
+        "offline  "
     } else {
         match &model.conn {
-            ConnStatus::Online { .. } => "● online  ",
-            ConnStatus::Connecting => "  connecting...  ",
-            ConnStatus::Disconnected => "  ○ disconnected  ",
-            ConnStatus::Offline => "● offline  ",
+            ConnStatus::Online { .. } => "online  ",
+            ConnStatus::Connecting => "connecting  ",
+            ConnStatus::Disconnected => "disconnected  ",
+            ConnStatus::Offline => "offline  ",
         }
     };
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
-    let gap = || Span::styled("  ", label);
+    // (key, label) pairs in priority order — highest priority first.
+    let pairs: &[(&str, &str)] = &[
+        ("[Click/Arrows]", "Move"),
+        ("[a-h/1-8]", "Square"),
+        ("[u]", "Undo"),
+        ("[v]", "Art"),
+        ("[s]", "Skin"),
+        ("[f]", "Flip"),
+        ("[^R]", "Resign"),
+        ("[?]", "Help"),
+    ];
     let mut spans: Vec<Span> = vec![Span::styled(prefix, label)];
-    spans.push(Span::styled("[Click/Arrows]", key));
-    spans.push(gap());
-    spans.push(Span::styled("[a-h/1-8]", key));
-    spans.push(gap());
-    spans.push(Span::styled("[v]", key));
-    spans.push(gap());
-    spans.push(Span::styled("[s]", key));
-    spans.push(gap());
-    spans.push(Span::styled("[f]", key));
-    spans.push(gap());
-    spans.push(Span::styled("[^R]", key));
-    spans.push(gap());
-    spans.push(Span::styled("[?]", key));
-    spans.push(Span::styled(" Help", label));
+    let mut used = prefix.chars().count();
+    for &(k, l) in pairs {
+        let seg_len = k.chars().count() + 1 + l.chars().count() + 2;
+        if used + seg_len > width as usize {
+            break; // drop this and every lower-priority pair
+        }
+        spans.push(Span::styled(k, key));
+        spans.push(Span::styled(" ", label));
+        spans.push(Span::styled(l, label));
+        spans.push(Span::styled("  ", label));
+        used += seg_len;
+    }
     Line::from(spans)
 }
 

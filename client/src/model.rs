@@ -6,6 +6,8 @@ use crate::chess::input::MoveCandidate;
 use crate::config::Config;
 use crate::protocol::{TimeControl, User};
 use crate::ui::theme::BoardSkin;
+use shakmaty::zobrist::{Zobrist64, ZobristHash};
+use shakmaty::{Chess, EnPassantMode};
 use std::time::Instant;
 
 /// Top-level screens.
@@ -41,18 +43,16 @@ pub enum PlayColor {
     Black,
 }
 
-/// The six legend opponents offered from the lobby, plus Pass & Play.
+/// The offline opponents offered from the lobby, plus Pass & Play.
 pub const OPPONENTS: &[(&str, &str, i32)] = &[
-    ("carlsen", "Magnus Carlsen", 2850),
-    ("tal", "Mikhail Tal", 2790),
-    ("karpov", "Anatoly Karpov", 2780),
-    ("fischer", "Bobby Fischer", 2785),
-    ("anand", "Viswanathan Anand", 2770),
-    ("morphy", "Paul Morphy", 2690),
+    ("easy", "Easy", 700),
+    ("medium", "Medium", 1150),
+    ("hard", "Hard", 1600),
+    ("master", "Master", 2000),
 ];
 
-/// Pass & Play slot index into `OPPONENTS`.
-pub const PASS_AND_PLAY: usize = 6;
+/// Pass & Play slot index into `OPPONENTS` (== OPPONENTS.len()).
+pub const PASS_AND_PLAY: usize = 4;
 
 /// Available clocks in the lobby menu.
 pub const CLOCKS: &[TimeControl] = &[
@@ -121,6 +121,10 @@ pub struct BoardModel {
     pub bot_move_rx: Option<std::sync::mpsc::Receiver<MoveCandidate>>,
     /// Move history in SAN.
     pub move_history: Vec<String>,
+    /// Position history (start + after every move) for undo and draw detection.
+    pub position_history: Vec<Chess>,
+    /// Zobrist hash history (start + after every move) for threefold repetition.
+    pub zobrist_history: Vec<u64>,
     pub board_skin: BoardSkin,
     pub square_typing_file: Option<char>,
     pub move_input: String,
@@ -129,6 +133,11 @@ pub struct BoardModel {
 
 impl BoardModel {
     pub fn new() -> Self {
+        let start_engine = crate::chess::engine::Engine::new();
+        let start_zobrist = start_engine
+            .pos
+            .zobrist_hash::<Zobrist64>(EnPassantMode::Legal)
+            .0;
         Self {
             fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string(),
             orientation_white_bottom: true,
@@ -155,6 +164,8 @@ impl BoardModel {
             local_bot_legend: String::new(),
             bot_move_rx: None,
             move_history: Vec::new(),
+            position_history: vec![start_engine.pos.clone()],
+            zobrist_history: vec![start_zobrist],
             board_skin: BoardSkin::default(),
             square_typing_file: None,
             move_input: String::new(),
@@ -212,6 +223,8 @@ impl Clone for BoardModel {
             local_bot_legend: self.local_bot_legend.clone(),
             bot_move_rx: None,
             move_history: self.move_history.clone(),
+            position_history: self.position_history.clone(),
+            zobrist_history: self.zobrist_history.clone(),
             board_skin: self.board_skin,
             square_typing_file: self.square_typing_file,
             move_input: self.move_input.clone(),

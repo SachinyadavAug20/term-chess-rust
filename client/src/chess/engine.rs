@@ -259,8 +259,8 @@ impl Engine {
             if let Some(piece) = self.pos.board().piece_at(sq) {
                 let value = match piece.role {
                     Role::Pawn => 100,
-                    Role::Knight => 300,
-                    Role::Bishop => 300,
+                    Role::Knight => 320,
+                    Role::Bishop => 330,
                     Role::Rook => 500,
                     Role::Queen => 900,
                     Role::King => 0,
@@ -307,13 +307,89 @@ impl Engine {
     }
 
     /// Evaluation in centipawns from the side-to-move's point of view
-    /// (positive = side to move ahead). Pure material balance.
+    /// (positive = side to move ahead): material plus compact piece-square
+    /// tables (center pawns, developed knights/bishops, castled king safety).
     pub fn eval_cp(&self) -> i32 {
-        let bal = self.material_balance();
-        match self.turn() {
-            Color::White => bal,
-            Color::Black => -bal,
+        let side = self.turn();
+        let mut score = self.material_balance();
+        for sq in 0..64u32 {
+            let sq = shakmaty::Square::new(sq);
+            let Some(piece) = self.pos.board().piece_at(sq) else {
+                continue;
+            };
+            let sign = if color_from_sh(piece.color) == side {
+                1
+            } else {
+                -1
+            };
+            score += sign * pst(piece.role, sq, color_from_sh(piece.color));
         }
+        match side {
+            Color::White => score,
+            Color::Black => -score,
+        }
+    }
+}
+
+/// Compact piece-square tables from White's point of view (rank 8 first).
+const PAWN_PST: [i32; 64] = [
+    0, 0, 0, 0, 0, 0, 0, 0, //
+    5, 5, 5, 5, 5, 5, 5, 5, //
+    0, 0, 0, 0, 0, 0, 0, 0, //
+    0, 0, 0, 0, 0, 0, 0, 0, //
+    0, 0, 0, 0, 0, 0, 0, 0, //
+    0, 0, 0, 0, 0, 0, 0, 0, //
+    0, 0, 0, 0, 0, 0, 0, 0, //
+    0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+const KNIGHT_PST: [i32; 64] = [
+    -10, -10, -10, -10, -10, -10, -10, -10, //
+    -10, 0, 0, 0, 0, 0, 0, -10, //
+    -10, 0, 5, 5, 5, 5, 0, -10, //
+    -10, 0, 5, 10, 10, 5, 0, -10, //
+    -10, 0, 5, 10, 10, 5, 0, -10, //
+    -10, 0, 5, 5, 5, 5, 0, -10, //
+    -10, 0, 0, 0, 0, 0, 0, -10, //
+    -10, -10, -10, -10, -10, -10, -10, -10,
+];
+
+const BISHOP_PST: [i32; 64] = [
+    -10, -10, -10, -10, -10, -10, -10, -10, //
+    -10, 0, 0, 0, 0, 0, 0, -10, //
+    -10, 0, 5, 10, 10, 5, 0, -10, //
+    -10, 5, 5, 10, 10, 5, 5, -10, //
+    -10, 0, 10, 10, 10, 10, 0, -10, //
+    -10, 10, 10, 10, 10, 10, 10, -10, //
+    -10, 5, 0, 0, 0, 0, 5, -10, //
+    -10, -10, -10, -10, -10, -10, -10, -10,
+];
+
+const KING_PST: [i32; 64] = [
+    -30, -40, -40, -50, -50, -40, -40, -30, //
+    -30, -40, -40, -50, -50, -40, -40, -30, //
+    -30, -40, -40, -50, -50, -40, -40, -30, //
+    -30, -40, -40, -50, -50, -40, -40, -30, //
+    -20, -30, -30, -40, -40, -30, -30, -20, //
+    -10, -20, -20, -20, -20, -20, -20, -10, //
+    20, 20, 0, 0, 0, 0, 20, 20, //
+    20, 30, 10, 0, 0, 10, 30, 20,
+];
+
+fn pst(role: Role, sq: shakmaty::Square, color: Color) -> i32 {
+    // Mirror Black's squares so the table is always read from White's POV.
+    let index = if color == Color::White {
+        (7 - sq.rank().to_u32() as usize) * 8 + sq.file().to_u32() as usize
+    } else {
+        sq.rank().to_u32() as usize * 8 + sq.file().to_u32() as usize
+    };
+    match role {
+        Role::Pawn => PAWN_PST[index],
+        Role::Knight => KNIGHT_PST[index],
+        Role::Bishop => BISHOP_PST[index],
+        Role::Rook => 0,
+        Role::Queen => 0,
+        Role::King => KING_PST[index],
     }
 }
 
@@ -387,6 +463,28 @@ mod tests {
         let applied = engine.apply(m).unwrap();
         assert_eq!(applied.san, "a8=Q+");
         assert_eq!(applied.promotion, Some(PieceKind::Queen));
+    }
+
+    #[test]
+    fn promotion_knight_rook_bishop() {
+        let fen = "8/P7/8/8/8/8/6k1/4K3 w - - 0 1";
+        for (promo, san) in [
+            (PieceKind::Knight, "a8=N"),
+            (PieceKind::Rook, "a8=R"),
+            (PieceKind::Bishop, "a8=B+"),
+        ] {
+            let engine = Engine::from_fen(fen).unwrap();
+            let m = engine
+                .find_move(
+                    Square::from_alg("a7").unwrap(),
+                    Square::from_alg("a8").unwrap(),
+                    Some(promo),
+                )
+                .unwrap_or_else(|| panic!("no {promo:?} promotion"));
+            let applied = engine.apply(m).unwrap();
+            assert_eq!(applied.san, san, "{promo:?} promotion san");
+            assert_eq!(applied.promotion, Some(promo), "{promo:?} promotion kind");
+        }
     }
 
     #[test]

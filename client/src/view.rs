@@ -5,7 +5,7 @@ use crate::ui::theme::{Role, UiPalette};
 use crate::ui::{board, history, lobby, status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::widgets::{Block, Widget};
+use ratatui::widgets::{Block, Padding, Widget};
 
 /// Render the full frame for `model` into `buf`.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _tick: u64) {
@@ -19,74 +19,85 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
         return;
     }
 
+    // Split the root into a main area plus a dedicated full-width 1-row footer
+    // so the board panel's bottom border stays clean and the footer never
+    // overlaps the board.
+    let [main_area, footer_area] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+
     match model.screen {
-        Screen::Connect => render_connect(buf, area, model, theme),
-        Screen::Lobby => lobby::render(buf, area, model, theme),
-        Screen::Match => render_match(buf, area, model, theme),
+        Screen::Connect => render_connect(buf, main_area, model, theme),
+        Screen::Lobby => lobby::render(buf, main_area, model, theme),
+        Screen::Match => render_match(buf, main_area, model, theme),
     }
-    // One-line status footer at the very bottom.
-    let footer_y = area.bottom().saturating_sub(1);
-    if footer_y >= area.top() {
-        status::render(
-            buf,
-            Rect {
-                x: area.left(),
-                y: footer_y,
-                width: area.width,
-                height: 1,
-            },
-            model,
-            theme,
-            0,
-        );
+    status::render(buf, footer_area, model, theme, _tick);
+}
+
+/// Sidebar width: wide enough for full clocks (`MM:SS`) and actions on any
+/// terminal, narrower on compact screens.
+fn sidebar_width(area_width: u16) -> u16 {
+    if area_width >= 115 {
+        34
+    } else if area_width >= 94 {
+        30
+    } else {
+        26
     }
 }
 
 /// The match screen: board on the left, sidebar on the right, never
 // overlapping.
 fn render_match(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
-    let sidebar_w = if area.width >= 100 { 32 } else { 28 };
+    let sidebar_w = sidebar_width(area.width);
     let [board_pane, sidebar_pane] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(sidebar_w)])
             .spacing(1)
             .areas(area);
 
     board::BoardWidget::render(buf, board_pane, model, theme);
-    // Sidebar ends one line above the status footer.
-    let sidebar_h = area.height.saturating_sub(1);
+    // Sidebar ends one line above the status footer (main_area already excludes it).
     let sidebar_area = Rect {
         x: sidebar_pane.x,
         y: sidebar_pane.y,
         width: sidebar_pane.width,
-        height: sidebar_h,
+        height: area.height,
     };
     render_sidebar(buf, sidebar_area, model, theme);
 }
 
-/// The right sidebar: opponent card, moves card (or inline contextual card),
-/// and your card.
+/// The right sidebar: opponent card, a compact contextual card (game over /
+/// promotion) when active, the moves card (always visible), and your card.
 fn render_sidebar(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     let b = &model.board;
 
-    // Row heights: opponent (4), content (min), you (4).
-    let [opp_area, content_area, you_area] = Layout::default()
+    // Row heights: opponent (4), middle (fills), you (4).
+    let [opp_area, middle_area, you_area] = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(4),
-            Constraint::Min(0),
+            Constraint::Fill(1),
             Constraint::Length(4),
         ])
         .areas(area);
 
     render_opponent_card(buf, opp_area, model, theme);
 
-    // Inline contextual card takes over the content area when active.
-    if b.pending_promotion.is_some() {
-        render_promotion_card(buf, content_area, model, theme);
-    } else if b.game_over.is_some() {
-        render_game_over_card(buf, content_area, model, theme);
+    let contextual = b.pending_promotion.is_some() || b.game_over.is_some();
+    if contextual {
+        // Compact contextual card (height 6, never Fill(1)) plus the moves
+        // card below it — moves stay visible even after Game Over.
+        let [ctx_area, moves_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(6), Constraint::Fill(1)])
+            .areas(middle_area);
+        if b.pending_promotion.is_some() {
+            render_promotion_card(buf, ctx_area, model, theme);
+        } else {
+            render_game_over_card(buf, ctx_area, model, theme);
+        }
+        history::HistoryWidget::render(buf, moves_area, model, theme);
     } else {
-        history::HistoryWidget::render(buf, content_area, model, theme);
+        history::HistoryWidget::render(buf, middle_area, model, theme);
     }
 
     render_you_card(buf, you_area, model, theme);
@@ -117,7 +128,8 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme.style(Role::Border));
+        .border_style(theme.style(Role::Border))
+        .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     block.render(area, buf);
 
@@ -134,40 +146,50 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
         ""
     };
 
-    let row1 = Line::from(vec![
-        Span::styled(
+    // Row 0: name fills the left, the MM:SS clock is right-aligned in a fixed
+    // 6-col column so it never clips at any terminal width.
+    if inner.height >= 1 {
+        let [name_area, clock_area] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(6)]).areas(inner);
+        let name_line = Line::from(vec![Span::styled(
             format!(" {name}"),
             theme.style(Role::Fg).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            " ".repeat(
-                (inner.width as usize)
-                    .saturating_sub(2)
-                    .saturating_sub(name.len() + 4),
-            ),
-            theme.style(Role::Muted),
-        ),
-        Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
-    ]);
-    let row2 = Line::from(vec![Span::styled(
-        format!("{advantage}{thinking}"),
-        if material > 0 {
-            theme.style(Role::Warn).add_modifier(Modifier::BOLD)
-        } else {
-            theme.style(Role::Muted)
-        },
-    )]);
-    if inner.height >= 2 {
-        row1.render(
+        )]);
+        name_line.render(
             Rect {
-                x: inner.left(),
+                x: name_area.left(),
                 y: inner.top(),
-                width: inner.width,
+                width: name_area.width,
                 height: 1,
             },
             buf,
         );
-        row2.render(
+        let clock_len = clock.chars().count() as u16;
+        let clock_x = clock_area
+            .right()
+            .saturating_sub(clock_len)
+            .max(clock_area.left());
+        Line::from(Span::styled(&clock, theme.style(Role::Accent))).render(
+            Rect {
+                x: clock_x,
+                y: inner.top(),
+                width: clock_len,
+                height: 1,
+            },
+            buf,
+        );
+    }
+    // Row 2: material advantage / thinking status.
+    if inner.height >= 2 {
+        Line::from(Span::styled(
+            format!("{advantage}{thinking}"),
+            if material > 0 {
+                theme.style(Role::Warn).add_modifier(Modifier::BOLD)
+            } else {
+                theme.style(Role::Muted)
+            },
+        ))
+        .render(
             Rect {
                 x: inner.left(),
                 y: inner.top() + 1,
@@ -187,6 +209,7 @@ fn render_promotion_card(buf: &mut Buffer, area: Rect, _model: &Model, theme: &U
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(theme.style(Role::Accent))
+        .padding(Padding::horizontal(1))
         .title(Span::styled(
             " Promote ",
             theme
@@ -239,6 +262,11 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
             "Stalemate · Draw".to_string(),
             RtColor::Rgb(0xF5, 0x9E, 0x0B),
         )
+    } else if go.reason.contains("threefold") || go.reason.contains("50-move") {
+        (
+            "Draw · Draw by rules".to_string(),
+            RtColor::Rgb(0x6B, 0x72, 0x80),
+        )
     } else {
         (
             "Draw · Insufficient material".to_string(),
@@ -260,6 +288,8 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
     let inner = block.inner(area);
     block.render(area, buf);
 
+    // No horizontal padding here: the action line must fit (and never clip
+    // `[q] Quit`) even on the narrowest sidebar.
     let final_move = go.final_move.as_deref().unwrap_or("—");
     let lines: Vec<Line> = vec![
         Line::from(Span::styled(
@@ -267,12 +297,12 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
             theme.style(Role::Fg).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            format!(" Final move: {final_move}"),
+            format!(" Final: {final_move}"),
             theme.style(Role::Muted),
         )),
         Line::from(""),
         Line::from(Span::styled(
-            "  [r] Rematch  [m] Menu  [q] Quit",
+            " [r] Again [m] Menu [q] Quit",
             theme.style(Role::Fg),
         )),
     ];
@@ -316,7 +346,8 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(border_style);
+        .border_style(border_style)
+        .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     block.render(area, buf);
 
@@ -335,35 +366,52 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
         ""
     };
 
-    let row1 = Line::from(vec![
-        Span::styled(" you", theme.style(Role::Fg).add_modifier(Modifier::BOLD)),
-        Span::styled(
-            " ".repeat(inner.width.saturating_sub(2).saturating_sub(5) as usize),
-            theme.style(Role::Muted),
-        ),
-        Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
-    ]);
-    let row2 = Line::from(vec![Span::styled(
-        format!("{turn_text}{advantage}"),
-        if is_turn {
-            theme.style(Role::Success).add_modifier(Modifier::BOLD)
-        } else if b.in_check && b.game_over.is_none() {
-            theme.style(Role::Error).add_modifier(Modifier::BOLD)
-        } else {
-            theme.style(Role::Muted)
-        },
-    )]);
-    if inner.height >= 2 {
-        row1.render(
+    // Row 0: "you" fills the left, the MM:SS clock is right-aligned in a fixed
+    // 6-col column so it never clips at any terminal width.
+    if inner.height >= 1 {
+        let [name_area, clock_area] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(6)]).areas(inner);
+        let name_line = Line::from(vec![Span::styled(
+            " you",
+            theme.style(Role::Fg).add_modifier(Modifier::BOLD),
+        )]);
+        name_line.render(
             Rect {
-                x: inner.left(),
+                x: name_area.left(),
                 y: inner.top(),
-                width: inner.width,
+                width: name_area.width,
                 height: 1,
             },
             buf,
         );
-        row2.render(
+        let clock_len = clock.chars().count() as u16;
+        let clock_x = clock_area
+            .right()
+            .saturating_sub(clock_len)
+            .max(clock_area.left());
+        Line::from(Span::styled(&clock, theme.style(Role::Accent))).render(
+            Rect {
+                x: clock_x,
+                y: inner.top(),
+                width: clock_len,
+                height: 1,
+            },
+            buf,
+        );
+    }
+    // Row 2: turn / check / material.
+    if inner.height >= 2 {
+        Line::from(Span::styled(
+            format!("{turn_text}{advantage}"),
+            if is_turn {
+                theme.style(Role::Success).add_modifier(Modifier::BOLD)
+            } else if b.in_check && b.game_over.is_none() {
+                theme.style(Role::Error).add_modifier(Modifier::BOLD)
+            } else {
+                theme.style(Role::Muted)
+            },
+        ))
+        .render(
             Rect {
                 x: inner.left(),
                 y: inner.top() + 1,
@@ -402,13 +450,120 @@ fn render_connect(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette
 }
 
 /// The rect of the left board panel (outer, including its rounded frame).
+/// The panel is one row shorter than the terminal so the dedicated footer
+/// row never overlaps the board's bottom border.
 pub fn board_panel_rect(area: Rect, _model: &Model) -> Rect {
-    let sidebar_w = if area.width >= 100 { 32 } else { 28 };
+    let sidebar_w = sidebar_width(area.width);
+    let height = area.height.saturating_sub(1);
     let [board_pane, _sidebar] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(sidebar_w)])
             .spacing(1)
-            .areas(area);
+            .areas(Rect {
+                x: area.left(),
+                y: area.top(),
+                width: area.width,
+                height,
+            });
     board_pane
 }
 
 use crate::chess::board::Color;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ColorChoice, Config, PieceStyle, UrlSource};
+    use crate::model::{ConnStatus, GameOverModel, Model, Screen};
+    use crate::ui::theme::UiPalette;
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    fn checkmate_model() -> Model {
+        let mut model = Model::new(Config {
+            server_url: "ws://127.0.0.1:8080/ws".into(),
+            username: String::new(),
+            url_source: UrlSource::Default,
+            ascii: false,
+            color: ColorChoice::Never,
+            piece_style: PieceStyle::Pixel,
+            version: "0.1.0".into(),
+            manual_connect: false,
+            offline: true,
+            reduced_motion: false,
+            engine: None,
+        });
+        model.screen = Screen::Match;
+        model.conn = ConnStatus::Offline;
+        model.board.my_color = Some(Color::White);
+        model.board.side_to_move = Color::White;
+        model.board.opponent_name = "Easy".to_string();
+        model.board.opponent_is_bot = true;
+        model.board.local_bot_active = true;
+        model.board.clocks_white_ms = 180_000; // 03:00
+        model.board.clocks_black_ms = 179_000; // 02:59
+        model.board.move_history = vec!["e4".into(), "e5".into(), "Qh4#".into()];
+        model.board.game_over = Some(GameOverModel {
+            result: "black_win".into(),
+            reason: "checkmate".into(),
+            final_move: Some("Qh4#".into()),
+        });
+        model
+    }
+
+    fn render(model: &Model, w: u16, h: u16) -> Buffer {
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        };
+        let backend = TestBackend::new(w, h);
+        let mut buf = backend.buffer().clone();
+        let theme = UiPalette::mono();
+        super::render(&mut buf, rect, model, &theme, 0);
+        buf
+    }
+
+    fn buf_text(buf: &Buffer) -> String {
+        let area = buf.area();
+        (0..area.height)
+            .flat_map(|y| (0..area.width).map(move |x| buf[(x, y)].symbol().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn game_over_no_clipping_at_100x36() {
+        let model = checkmate_model();
+        let buf = render(&model, 100, 36);
+        let text = buf_text(&buf);
+        assert!(text.contains("03:00"), "full white clock missing: {text}");
+        assert!(text.contains("02:59"), "full black clock missing: {text}");
+        assert!(text.contains("[q] Quit"), "quit action missing: {text}");
+        assert!(text.contains("moves"), "moves card missing: {text}");
+        assert!(text.contains("offline"), "offline missing: {text}");
+        assert!(
+            !text.contains("disconnected"),
+            "disconnected must not appear offline: {text}"
+        );
+        assert!(text.contains("[v] Art"), "footer art missing: {text}");
+        assert!(text.contains("[s] Skin"), "footer skin missing: {text}");
+        assert!(text.contains("[u] Undo"), "footer undo missing: {text}");
+    }
+
+    #[test]
+    fn game_over_no_clipping_at_130x42() {
+        let model = checkmate_model();
+        let buf = render(&model, 130, 42);
+        let text = buf_text(&buf);
+        assert!(text.contains("03:00"));
+        assert!(text.contains("02:59"));
+        assert!(text.contains("[q] Quit"));
+        assert!(text.contains("moves"));
+        assert!(text.contains("offline"));
+        assert!(!text.contains("disconnected"));
+        assert!(text.contains("[v] Art"));
+        assert!(text.contains("[s] Skin"));
+        assert!(text.contains("[u] Undo"));
+    }
+}

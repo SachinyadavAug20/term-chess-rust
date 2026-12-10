@@ -1,15 +1,11 @@
-//! Offline tactical chess bot.
+//! Offline chess bot: negamax + alpha-beta + quiescence search with
+//! numerically stable Softmax sampling over root move scores.
 //!
-//! Replaces the old random-move picker with a compact alpha-beta minimax
-//! search (depth 2–3) enhanced with quiescence search on captures, classic
-//! piece-square tables, MVV-LVA move ordering, and per-Legend personality
-//! weights. All move generation and legality come from [`shakmaty`] via
-//! [`Engine`], so the bot can never play an illegal move.
-//!
-//! Pure logic: no IO, no network. A full search is well under 50 ms in
-//! release builds; the visual "thinking" pause lives in the TEA update loop.
+//! All move generation and legality come from [`shakmaty`] via [`Engine`],
+//! so the bot can never play an illegal move. Pure logic: no IO, no
+//! network. A full search is well under 50 ms in release builds.
 
-use shakmaty::{Chess, Move, Position, Role};
+use shakmaty::{Chess, Move, Position};
 
 use crate::chess::board::{Board, Color, Square};
 use crate::chess::engine::{color_from_sh, from_sh, kind_from_role, Engine};
@@ -18,59 +14,60 @@ use crate::chess::input::MoveCandidate;
 const MATE: i32 = 30_000;
 const INF: i32 = 32_000;
 
-/// Legend personality flavour used to bias the evaluation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Personality {
-    Tal,
-    Karpov,
-    Fischer,
-    Carlsen,
-    Anand,
-    Morphy,
-    Generic,
+/// Difficulty levels: search depth + softmax temperature (cp).
+#[derive(Debug, Clone, Copy)]
+pub struct Difficulty {
+    pub depth: u8,
+    pub temp_cp: f32,
 }
 
-impl Personality {
-    fn from_name(name: &str) -> Self {
-        let n = name.to_ascii_lowercase();
-        if n.contains("tal") {
-            Personality::Tal
-        } else if n.contains("karpov") {
-            Personality::Karpov
-        } else if n.contains("fischer") {
-            Personality::Fischer
-        } else if n.contains("carlsen") {
-            Personality::Carlsen
-        } else if n.contains("anand") {
-            Personality::Anand
-        } else if n.contains("morphy") {
-            Personality::Morphy
-        } else {
-            Personality::Generic
+impl Difficulty {
+    /// Map an opponent id (from the lobby) to a difficulty.
+    ///
+    /// * `Easy` (~700)   — depth 1, temp 220.0  (natural, beginner-friendly)
+    /// * `Medium` (~1150) — depth 2, temp 90.0   (balanced sparring partner)
+    /// * `Hard` (~1600)  — depth 3, temp 28.0   (punishes blunders)
+    /// * `Master` (~2000) — depth 3, temp 6.0   (near-deterministic)
+    pub fn for_opponent(name: &str) -> Self {
+        match name {
+            "easy" => Difficulty {
+                depth: 1,
+                temp_cp: 220.0,
+            },
+            "medium" => Difficulty {
+                depth: 2,
+                temp_cp: 90.0,
+            },
+            "hard" => Difficulty {
+                depth: 3,
+                temp_cp: 28.0,
+            },
+            _ => Difficulty {
+                depth: 3,
+                temp_cp: 6.0,
+            },
         }
     }
 }
 
-/// A deterministic offline bot with a tactical search.
+/// An offline bot that samples moves via softmax over root move scores.
 pub struct OfflineBot {
-    /// The legend name the bot is playing as.
+    /// The opponent id the bot is playing as ("easy" … "master").
     pub name: String,
     /// The color the bot plays.
     pub color: Color,
     rng_seed: u64,
-    personality: Personality,
     /// Optional external UCI engine binary (config `--engine`).
     pub engine_path: Option<std::path::PathBuf>,
 }
 
 impl OfflineBot {
-    /// Create a new bot for `color` with the given `name`.
+    /// Create a new bot for `color` with the given opponent `name`.
     pub fn new(name: &str, color: Color) -> Self {
         Self {
             name: name.to_string(),
             color,
             rng_seed: 0x9E37_79B9_7F4A_7C15,
-            personality: Personality::from_name(name),
             engine_path: None,
         }
     }
@@ -82,13 +79,13 @@ impl OfflineBot {
     }
 
     /// Pick the best move for the bot from a UI [`Board`].
-    ///
-    /// Kept for compatibility with the UI helpers; uses the full FEN when the
-    /// board retains castling/en-passant state.
     pub fn pick_move(&mut self, board: &Board) -> Option<MoveCandidate> {
         let engine = Engine::from_fen_or_start(&board.to_simple_fen());
-        let m = self.pick_engine_move_from(&engine)?;
-        Some(move_to_candidate(m))
+        if engine.turn() != self.color {
+            return None;
+        }
+        let mv = self.pick_engine_move_from(&engine)?;
+        Some(move_to_candidate(mv))
     }
 
     /// Pick the best move for the bot from a full FEN string.
@@ -97,62 +94,18 @@ impl OfflineBot {
         self.pick_engine_move_from(&engine)
     }
 
-    /// Pick the best move for an already-parsed engine position.
+    /// Pick the best move for an already-parsed engine position using
+    /// softmax-sampled negamax at the opponent's difficulty.
     pub fn pick_engine_move_from(&mut self, engine: &Engine) -> Option<Move> {
-        let mut moves = engine.legal_moves();
-        if moves.is_empty() {
-            return None;
-        }
-        let perspective = engine.turn();
-        // Slight controlled randomness in the opening keeps games varied.
-        if let Some(book) = self.book_move(engine, &moves) {
-            return Some(book);
-        }
-        order_moves(&mut moves, perspective);
-        let depth = 3;
-        let mut scored: Vec<(i32, Move)> = Vec::with_capacity(moves.len());
-        for m in moves {
-            let Some(next) = play(&engine.pos, m) else {
-                continue;
-            };
-            let score = -negamax(
-                &next,
-                depth - 1,
-                -INF,
-                INF,
-                perspective,
-                1,
-                self.personality,
-            );
-            scored.push((score, m));
-        }
-        if scored.is_empty() {
-            return None;
-        }
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
-        let best = scored[0].0;
-        // Among near-equal moves, choose one pseudo-randomly. This is still
-        // deterministic for a given seed, but avoids identical games.
-        let window = if is_opening(engine) { 18 } else { 0 };
-        let pool: Vec<Move> = scored
-            .iter()
-            .take_while(|(score, _)| *score >= best - window)
-            .map(|(_, m)| *m)
-            .collect();
-        let idx = if pool.len() > 1 {
-            (self.next_rand() as usize) % pool.len()
-        } else {
-            0
-        };
-        Some(pool[idx])
+        let difficulty = Difficulty::for_opponent(&self.name);
+        self.pick_softmax_move(engine, difficulty.depth, difficulty.temp_cp)
     }
 
     /// Pick a move via numerically stable Softmax with Temperature (in cp).
-    /// Scores every legal move with alpha-beta at `depth`, then samples so the
-    /// bot plays human-like chess instead of an unbeatable wall or random
-    /// blunders.
+    /// Scores every legal root move with alpha-beta at `depth`, then samples
+    /// so the bot plays human-like chess instead of an unbeatable wall or
+    /// random blunders.
     pub fn pick_softmax_move(&mut self, engine: &Engine, depth: u8, temp_cp: f32) -> Option<Move> {
-        let perspective = engine.turn();
         let moves: Vec<Move> = engine.legal_moves();
         if moves.is_empty() {
             return None;
@@ -162,15 +115,7 @@ impl OfflineBot {
             let Some(child) = play(&engine.pos, m) else {
                 continue;
             };
-            let score = -negamax(
-                &child,
-                depth.saturating_sub(1) as i32,
-                -INF,
-                INF,
-                perspective,
-                1,
-                Personality::Generic,
-            );
+            let score = -negamax(&child, depth.saturating_sub(1) as i32, -INF, INF, 1);
             scored.push((score, m));
         }
         if scored.is_empty() {
@@ -180,31 +125,23 @@ impl OfflineBot {
 
         // Deterministic near-best at very low temperature.
         if temp_cp <= 10.0 {
-            let pool: Vec<Move> = scored
+            return scored
                 .iter()
                 .filter(|(s, _)| *s >= best - 25)
                 .map(|(_, m)| *m)
-                .collect();
-            return pool.into_iter().next();
+                .next();
         }
 
-        // Ignore extreme blunders when the temperature is low.
+        // Numerically stable cumulative sampling over softmax weights.
         let weights: Vec<f32> = scored
             .iter()
-            .map(|(s, _)| {
-                if temp_cp < 60.0 && *s < best - 400 {
-                    0.0
-                } else {
-                    ((*s - best) as f32 / temp_cp).exp()
-                }
-            })
+            .map(|(s, _)| ((*s - best) as f32 / temp_cp).exp())
             .collect();
         let total: f32 = weights.iter().sum();
         if total <= 0.0 {
             return scored.into_iter().max_by_key(|(s, _)| *s).map(|(_, m)| m);
         }
 
-        // Numerically stable cumulative sampling over the softmax weights.
         let rng = self.next_rand();
         let mut r = (rng as f64 / u64::MAX as f64) as f32 * total;
         for (i, w) in weights.iter().enumerate() {
@@ -220,7 +157,6 @@ impl OfflineBot {
     pub fn legal_moves(&self, board: &Board) -> Vec<MoveCandidate> {
         let engine = Engine::from_fen_or_start(&board.to_simple_fen());
         if engine.turn() != self.color {
-            // Preserve the historical contract: only this bot's moves.
             return Vec::new();
         }
         engine
@@ -239,59 +175,9 @@ impl OfflineBot {
         self.rng_seed = x;
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
-
-    fn book_move(&mut self, engine: &Engine, legal: &[Move]) -> Option<Move> {
-        if !is_opening(engine) {
-            return None;
-        }
-        let board = engine.pos.board().board_fen().to_string();
-        let white = engine.turn() == Color::White;
-        let uci = match (white, board.as_str()) {
-            (true, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR") => {
-                ["e2e4", "d2d4", "g1f3", "c2c4"][(self.next_rand() as usize) % 4]
-            }
-            (false, "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR") => {
-                ["e7e5", "c7c5", "e7e6", "g8f6"][(self.next_rand() as usize) % 4]
-            }
-            (false, "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR") => {
-                ["g8f6", "d7d5", "e7e6"][(self.next_rand() as usize) % 3]
-            }
-            (true, "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR") => {
-                ["g1f3", "b1c3", "f1c4", "d2d4"][(self.next_rand() as usize) % 4]
-            }
-            _ => return None,
-        };
-        parse_uci(uci).and_then(|(from, to)| {
-            legal
-                .iter()
-                .copied()
-                .find(|m| m.from() == Some(from) && m.to() == to)
-        })
-    }
 }
 
-fn is_opening(engine: &Engine) -> bool {
-    engine.fullmoves() <= 4 && engine.legal_moves().len() >= 18
-}
-
-fn parse_uci(uci: &str) -> Option<(shakmaty::Square, shakmaty::Square)> {
-    let bytes = uci.as_bytes();
-    if bytes.len() < 4 {
-        return None;
-    }
-    let from = shakmaty::Square::from_ascii(&bytes[0..2]).ok()?;
-    let to = shakmaty::Square::from_ascii(&bytes[2..4]).ok()?;
-    Some((from, to))
-}
-
-fn play(pos: &Chess, m: Move) -> Option<Chess> {
-    pos.clone().play(m).ok()
-}
-
-/// Convert a shakmaty move to the UI candidate shape. Castling reports the
-/// king destination (not the rook square) so selection/legal-target dots line
-/// up with the board.
-pub fn move_to_candidate(m: Move) -> MoveCandidate {
+fn move_to_candidate(m: Move) -> MoveCandidate {
     let from = m.from().map(from_sh).unwrap_or(Square(0));
     let to = match m {
         Move::Castle { king, rook } => {
@@ -308,18 +194,20 @@ pub fn move_to_candidate(m: Move) -> MoveCandidate {
     }
 }
 
-fn role_value(role: Role) -> i32 {
+fn role_value(role: shakmaty::Role) -> i32 {
     match role {
-        Role::Pawn => 100,
-        Role::Knight => 320,
-        Role::Bishop => 330,
-        Role::Rook => 500,
-        Role::Queen => 900,
-        Role::King => 20_000,
+        shakmaty::Role::Pawn => 100,
+        shakmaty::Role::Knight => 320,
+        shakmaty::Role::Bishop => 330,
+        shakmaty::Role::Rook => 500,
+        shakmaty::Role::Queen => 900,
+        shakmaty::Role::King => 20_000,
     }
 }
 
-fn order_moves(moves: &mut [Move], perspective: Color) {
+/// MVV-LVA style move ordering: captures first (victim value minus attacker
+/// value), then promotions.
+fn order_moves(moves: &mut [Move]) {
     moves.sort_by_key(|m| {
         let mut score = 0i32;
         if let Some(victim) = m.capture() {
@@ -329,20 +217,11 @@ fn order_moves(moves: &mut [Move], perspective: Color) {
         if let Some(promo) = m.promotion() {
             score += role_value(promo);
         }
-        let _ = perspective;
         -score
     });
 }
 
-fn negamax(
-    pos: &Chess,
-    depth: i32,
-    mut alpha: i32,
-    beta: i32,
-    perspective: Color,
-    ply: i32,
-    personality: Personality,
-) -> i32 {
+fn negamax(pos: &Chess, depth: i32, mut alpha: i32, beta: i32, ply: i32) -> i32 {
     if pos.is_checkmate() {
         return -MATE + ply;
     }
@@ -350,27 +229,19 @@ fn negamax(
         return 0;
     }
     if depth == 0 {
-        return quiesce(pos, alpha, beta, perspective, 0, personality);
+        return quiesce(pos, alpha, beta, 0);
     }
     let mut moves = pos.legal_moves().to_vec();
     if moves.is_empty() {
         return if pos.is_check() { -MATE + ply } else { 0 };
     }
-    order_moves(&mut moves, color_from_sh(pos.turn()));
+    order_moves(&mut moves);
     let mut best = -INF;
     for m in moves {
         let Some(next) = play(pos, m) else {
             continue;
         };
-        let score = -negamax(
-            &next,
-            depth - 1,
-            -beta,
-            -alpha,
-            perspective,
-            ply + 1,
-            personality,
-        );
+        let score = -negamax(&next, depth - 1, -beta, -alpha, ply + 1);
         if score > best {
             best = score;
         }
@@ -384,15 +255,8 @@ fn negamax(
     best
 }
 
-fn quiesce(
-    pos: &Chess,
-    mut alpha: i32,
-    beta: i32,
-    perspective: Color,
-    depth: i32,
-    personality: Personality,
-) -> i32 {
-    let stand = evaluate(pos, perspective, personality);
+fn quiesce(pos: &Chess, mut alpha: i32, beta: i32, depth: i32) -> i32 {
+    let stand = evaluate(pos);
     if depth >= 4 {
         return stand;
     }
@@ -407,12 +271,12 @@ fn quiesce(
         .into_iter()
         .filter(|m| m.capture().is_some() || m.promotion().is_some())
         .collect();
-    order_moves(&mut moves, color_from_sh(pos.turn()));
+    order_moves(&mut moves);
     for m in moves {
         let Some(next) = play(pos, m) else {
             continue;
         };
-        let score = -quiesce(&next, -beta, -alpha, perspective, depth + 1, personality);
+        let score = -quiesce(&next, -beta, -alpha, depth + 1);
         if score >= beta {
             return beta;
         }
@@ -423,9 +287,9 @@ fn quiesce(
     alpha
 }
 
-fn evaluate(pos: &Chess, _perspective: Color, personality: Personality) -> i32 {
-    // Negamax requires scores from the side-to-move's point of view, since
-    // each ply negates the child score.
+/// Static evaluation from the side-to-move's point of view: material plus
+/// compact piece-square tables.
+fn evaluate(pos: &Chess) -> i32 {
     let side = color_from_sh(pos.turn());
     let mut score = 0i32;
     for index in 0..64u32 {
@@ -433,18 +297,20 @@ fn evaluate(pos: &Chess, _perspective: Color, personality: Personality) -> i32 {
         let Some(piece) = pos.board().piece_at(sq) else {
             continue;
         };
-        let color = color_from_sh(piece.color);
-        let sign = if color == side { 1 } else { -1 };
+        let sign = if color_from_sh(piece.color) == side {
+            1
+        } else {
+            -1
+        };
         let mut value = role_value(piece.role);
-        value += pst(piece.role, sq, color);
-        value += personality_bonus(personality, piece.role, sq, color);
+        value += engine_pst(piece.role, sq, color_from_sh(piece.color));
         score += sign * value;
     }
     score
 }
 
-/// Classic middlegame piece-square tables, written from White's point of view
-/// with the first row being rank 8 (a8..h8).
+/// Classic middlegame piece-square tables from White's point of view
+/// (rank 8 first): center pawns, developed knights/bishops, castled king.
 const PAWN_PST: [i32; 64] = [
     0, 0, 0, 0, 0, 0, 0, 0, //
     50, 50, 50, 50, 50, 50, 50, 50, //
@@ -511,126 +377,109 @@ const KING_PST: [i32; 64] = [
     20, 30, 10, 0, 0, 10, 30, 20,
 ];
 
-fn pst(role: Role, sq: shakmaty::Square, color: Color) -> i32 {
+fn engine_pst(role: shakmaty::Role, sq: shakmaty::Square, color: Color) -> i32 {
     let index = if color == Color::White {
         (7 - sq.rank().to_u32() as usize) * 8 + sq.file().to_u32() as usize
     } else {
         sq.rank().to_u32() as usize * 8 + sq.file().to_u32() as usize
     };
     match role {
-        Role::Pawn => PAWN_PST[index],
-        Role::Knight => KNIGHT_PST[index],
-        Role::Bishop => BISHOP_PST[index],
-        Role::Rook => ROOK_PST[index],
-        Role::Queen => QUEEN_PST[index],
-        Role::King => KING_PST[index],
+        shakmaty::Role::Pawn => PAWN_PST[index],
+        shakmaty::Role::Knight => KNIGHT_PST[index],
+        shakmaty::Role::Bishop => BISHOP_PST[index],
+        shakmaty::Role::Rook => ROOK_PST[index],
+        shakmaty::Role::Queen => QUEEN_PST[index],
+        shakmaty::Role::King => KING_PST[index],
     }
 }
 
-fn personality_bonus(
-    personality: Personality,
-    role: Role,
-    sq: shakmaty::Square,
-    color: Color,
-) -> i32 {
-    let file = sq.file().to_u32() as i32;
-    let rank = sq.rank().to_u32() as i32;
-    // "Advancement" from this piece's own perspective.
-    let advance = if color == Color::White {
-        rank
-    } else {
-        7 - rank
-    };
-    let center = 3 - ((file - 3).abs() + (file - 4).abs()).min(3);
-    match personality {
-        Personality::Tal => match role {
-            Role::Knight | Role::Bishop | Role::Queen => advance * 6 + center * 3,
-            Role::Pawn => advance * 2,
-            _ => 0,
-        },
-        Personality::Karpov => match role {
-            Role::Pawn => center * 5 + if (2..=4).contains(&advance) { 8 } else { 0 },
-            Role::Knight => center * 4,
-            _ => 0,
-        },
-        Personality::Fischer => match role {
-            Role::Knight | Role::Bishop => {
-                if advance <= 0 {
-                    25
-                } else {
-                    12 + center * 2
-                }
-            }
-            Role::King => 10,
-            _ => 0,
-        },
-        Personality::Carlsen => center * 2,
-        Personality::Anand => match role {
-            Role::Rook | Role::Queen => advance * 4,
-            Role::Knight | Role::Bishop => center * 3,
-            _ => 0,
-        },
-        Personality::Morphy => match role {
-            Role::Knight | Role::Bishop if advance <= 0 => 30,
-            Role::Rook => {
-                if file == 0 || file == 7 {
-                    6
-                } else {
-                    0
-                }
-            }
-            _ => 0,
-        },
-        Personality::Generic => 0,
-    }
+fn play(pos: &Chess, m: Move) -> Option<Chess> {
+    pos.clone().play(m).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chess::board::{parse_fen, PieceKind};
 
     const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
     #[test]
-    fn bot_picks_legal_opening_move() {
-        let board = parse_fen(START).unwrap();
-        let mut bot = OfflineBot::new("Tal", Color::Black);
-        // Contract preserved even though this position is White to move.
-        assert!(bot.pick_move(&board).is_none() || bot.color == Color::Black);
+    fn easy_produces_varied_legal_moves() {
+        let engine = Engine::from_fen(START).unwrap();
+        let legal = engine.legal_moves();
+        let mut seen: Vec<Move> = Vec::new();
+        for seed in 0..12u64 {
+            let mut bot = OfflineBot::new("easy", Color::White);
+            bot.rng_seed = seed;
+            let m = bot
+                .pick_engine_move_from(&engine)
+                .expect("easy should always move");
+            assert!(legal.contains(&m), "easy picked illegal move {m:?}");
+            if !seen.contains(&m) {
+                seen.push(m);
+            }
+        }
+        assert!(
+            seen.len() >= 4,
+            "easy should vary moves across seeds, got {:?}",
+            seen
+        );
     }
 
     #[test]
-    fn bot_responds_to_white_opening() {
-        let fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
-        let mut bot = OfflineBot::new("Karpov", Color::Black);
-        let engine = Engine::from_fen(fen).unwrap();
-        let m = bot.pick_engine_move_from(&engine).expect("reply");
-        assert!(engine.legal_moves().contains(&m));
+    fn easy_completes_under_50ms() {
+        let engine = Engine::from_fen(START).unwrap();
+        let start = std::time::Instant::now();
+        let mut bot = OfflineBot::new("easy", Color::White);
+        let _ = bot.pick_engine_move_from(&engine);
+        assert!(
+            start.elapsed().as_millis() < 50,
+            "easy search too slow: {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
-    fn bot_takes_free_hanging_queen() {
+    fn master_captures_hanging_queen() {
         // White queen on d5 is completely undefended; Black rook on d8.
         let fen = "3r2k1/5ppp/8/3Q4/8/8/5PPP/6K1 b - - 0 1";
         let engine = Engine::from_fen(fen).unwrap();
-        let mut bot = OfflineBot::new("Carlsen", Color::Black);
-        let m = bot.pick_engine_move_from(&engine).expect("a move");
+        let mut bot = OfflineBot::new("master", Color::Black);
+        let m = bot
+            .pick_engine_move_from(&engine)
+            .expect("master must move");
         let applied = engine.apply(m).unwrap();
         assert_eq!(
             applied.capture,
-            Some(PieceKind::Queen),
-            "bot must capture the hanging queen, played {}",
+            Some(crate::chess::board::PieceKind::Queen),
+            "master must capture the hanging queen, played {}",
             applied.san
         );
         assert_eq!(applied.to, Square::from_alg("d5").unwrap());
     }
 
     #[test]
+    fn medium_also_captures_hanging_queen() {
+        let fen = "3r2k1/5ppp/8/3Q4/8/8/5PPP/6K1 b - - 0 1";
+        let engine = Engine::from_fen(fen).unwrap();
+        let mut bot = OfflineBot::new("medium", Color::Black);
+        let m = bot
+            .pick_engine_move_from(&engine)
+            .expect("medium must move");
+        let applied = engine.apply(m).unwrap();
+        assert_eq!(
+            applied.capture,
+            Some(crate::chess::board::PieceKind::Queen),
+            "medium must capture the hanging queen, played {}",
+            applied.san
+        );
+    }
+
+    #[test]
     fn bot_never_returns_illegal_move() {
         let engine = Engine::from_fen(START).unwrap();
         let legal = engine.legal_moves();
-        let mut bot = OfflineBot::new("Morphy", Color::White);
+        let mut bot = OfflineBot::new("hard", Color::White);
         for _ in 0..8 {
             let m = bot.pick_engine_move_from(&engine).unwrap();
             assert!(legal.contains(&m), "illegal move selected: {m:?}");
@@ -638,13 +487,10 @@ mod tests {
     }
 
     #[test]
-    fn all_legends_are_distinct_personalities() {
-        let names = ["tal", "karpov", "fischer", "carlsen", "anand", "morphy"];
-        let mut seen = Vec::new();
-        for n in names {
-            seen.push(Personality::from_name(n));
-        }
-        seen.dedup();
-        assert_eq!(seen.len(), 6);
+    fn difficulties_are_distinct() {
+        let easy = Difficulty::for_opponent("easy");
+        let master = Difficulty::for_opponent("master");
+        assert!(easy.depth < master.depth);
+        assert!(easy.temp_cp > master.temp_cp);
     }
 }

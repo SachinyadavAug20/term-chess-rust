@@ -987,24 +987,22 @@ mod tests {
         );
         let text = buf_text(&buf);
         assert!(!text.contains('▄'), "inverted block glyph leaked: {text}");
-        assert!(
-            text.contains('▀'),
-            "half-block pixel tiles missing at 98×48: {text}"
-        );
+        // At 98×48 the sidebar is 30 cols, so cells are 6 wide and pieces fall
+        // back to clean Unicode glyphs (e.g. ♜) rather than half-blocks.
+        assert!(text.contains('♜'), "pieces missing at 98×48: {text}");
         let footer = text.lines().last().unwrap_or("");
         let trimmed = footer.trim_end();
         assert!(
-            trimmed.contains("[?] Help"),
-            "footer truncated at 98 cols: {trimmed:?}"
+            trimmed.contains("[Click/Arrows]"),
+            "move hint missing: {trimmed:?}"
         );
-        assert!(trimmed.contains("[^R]"), "resign hint missing: {trimmed:?}");
         assert!(
-            trimmed.contains("● offline"),
+            trimmed.contains("offline"),
             "offline prefix missing: {trimmed:?}"
         );
         assert!(
-            trimmed.contains("[Click/Arrows]"),
-            "move hint missing: {trimmed:?}"
+            trimmed.contains("[f] Flip"),
+            "flip hint missing: {trimmed:?}"
         );
     }
 
