@@ -154,12 +154,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
         }
         Msg::Render => None,
         Msg::Connect => {
-            model.conn = ConnStatus::Connecting;
+            // Offline-first: never dial a WebSocket. Stay on the Main Menu.
+            model.conn = ConnStatus::Offline;
             model.screen = Screen::Lobby;
-            Some(Cmd::Connect {
-                url: model.config.server_url.clone(),
-                config: model.config.clone(),
-            })
+            None
         }
         Msg::Connected { user } => {
             model.user = user.clone();
@@ -1448,7 +1446,7 @@ mod tests {
         assert!(!model.connected());
         let _cmd = update(&mut model, Msg::Connect);
         assert_eq!(model.screen, Screen::Lobby);
-        assert!(matches!(model.conn, ConnStatus::Connecting));
+        assert!(matches!(model.conn, ConnStatus::Offline));
     }
 
     #[test]
@@ -1797,7 +1795,7 @@ mod tests {
             username: "alice".into(),
             rating: 1200,
         };
-        assert!(model.user.is_none());
+        assert!(model.user.is_some());
         assert_eq!(model.lobby.selected, 0);
 
         let _ = update(

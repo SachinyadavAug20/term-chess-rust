@@ -68,8 +68,20 @@ fn minimal_menu_renders_at_80x24() {
     model.screen = termchess::model::Screen::Lobby;
     let buf = render(&model, 80, 24);
     let text = buf_text(&buf);
-    assert!(text.contains("TERMCHESS"), "title missing: {text}");
+    assert!(text.contains("termchess"), "title missing: {text}");
     assert!(text.contains("offline"), "status missing: {text}");
+    assert!(text.contains("Easy"), "easy missing: {text}");
+    assert!(text.contains("coming soon"), "coming soon missing: {text}");
+    assert!(!text.contains("connecting..."));
+    assert!(!text.contains("disconnected"));
+    // Title appears only once.
+    assert_eq!(
+        text.matches("termchess").count(),
+        1,
+        "duplicate title: {text}"
+    );
+    // Footer has full [q] Quit with zero clipping at 80×24.
+    assert!(text.contains("[q] Quit"), "quit missing: {text}");
 }
 
 #[test]
@@ -78,8 +90,26 @@ fn minimal_menu_renders_at_120x40() {
     model.screen = termchess::model::Screen::Lobby;
     let buf = render(&model, 120, 40);
     let text = buf_text(&buf);
-    assert!(text.contains("TERMCHESS"), "title missing: {text}");
+    assert!(text.contains("termchess"), "title missing: {text}");
     assert!(text.contains("offline"), "status missing: {text}");
+    assert!(text.contains("Easy"), "easy missing: {text}");
+    assert!(text.contains("Medium"), "medium missing: {text}");
+    assert!(text.contains("Hard"), "hard missing: {text}");
+    assert!(text.contains("Master"), "master missing: {text}");
+    assert!(text.contains("Pass & Play"), "pass & play missing: {text}");
+    assert!(
+        text.contains("Online Multiplayer"),
+        "online multiplayer missing: {text}"
+    );
+    assert!(text.contains("coming soon"), "coming soon missing: {text}");
+    assert!(!text.contains("connecting..."));
+    assert!(!text.contains("disconnected"));
+    assert_eq!(
+        text.matches("termchess").count(),
+        1,
+        "duplicate title: {text}"
+    );
+    assert!(text.contains("[q] Quit"), "quit missing: {text}");
 }
 
 #[test]
@@ -126,9 +156,9 @@ fn minimal_menu_settings_and_action_row() {
     model.screen = termchess::model::Screen::Lobby;
     let buf = render(&model, 120, 40);
     let text = buf_text(&buf);
-    assert!(text.contains("Side:"), "side row missing: {text}");
+    assert!(text.contains("Side"), "side row missing: {text}");
     assert!(text.contains("[ White ]"), "white side missing: {text}");
-    assert!(text.contains("Clock:"), "clock row missing: {text}");
+    assert!(text.contains("Clock"), "clock row missing: {text}");
     assert!(
         text.contains("[Enter] Play"),
         "start action missing: {text}"

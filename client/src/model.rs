@@ -252,35 +252,24 @@ pub struct Model {
 impl Model {
     pub fn new(config: Config) -> Self {
         let username = config.username.clone();
-        let is_offline = config.offline;
+        // Always boot straight into the offline Main Menu. `--offline` is
+        // accepted as a harmless no-op; no WebSocket is ever dialed on startup.
         Self {
-            screen: if is_offline {
-                Screen::Lobby
-            } else {
-                Screen::Connect
-            },
-            conn: if is_offline {
-                ConnStatus::Offline
-            } else {
-                ConnStatus::Disconnected
-            },
+            screen: Screen::Lobby,
+            conn: ConnStatus::Offline,
             config,
-            user: if is_offline {
-                Some(User {
-                    user_id: format!("offline-{}", username),
-                    username,
-                    rating: 1200,
-                    games_played: 0,
-                    wins: 0,
-                    losses: 0,
-                    draws: 0,
-                    is_bot: false,
-                    legend_id: String::new(),
-                    style_tag: String::new(),
-                })
-            } else {
-                None
-            },
+            user: Some(User {
+                user_id: format!("offline-{}", username),
+                username,
+                rating: 1200,
+                games_played: 0,
+                wins: 0,
+                losses: 0,
+                draws: 0,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
+            }),
             lobby: LobbyModel::default(),
             board: BoardModel::new(),
             show_help: false,

@@ -1,4 +1,4 @@
-//! Status bar widget: one-line match footer with keycap hints.
+//! Status bar widget: one-line footer with keycap hints.
 //! Render-only: never mutates `Model`.
 
 use crate::model::{ConnStatus, Model, Screen};
@@ -12,43 +12,58 @@ use ratatui::widgets::{Paragraph, Widget};
 /// Render the status bar at the bottom of the screen.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _tick: u64) {
     let line = match model.screen {
-        Screen::Connect => Line::from(vec![
-            Span::styled(" ● connect  ", theme.style(Role::Muted)),
-            Span::styled("Enter connect · q quit · ? help", theme.style(Role::Muted)),
-        ]),
         Screen::Lobby => render_lobby_footer(model, theme),
         Screen::Match => render_match_footer(model, theme, area.width),
+        Screen::Connect => render_connect_footer(model, theme),
     };
     Paragraph::new(line).render(area, buf);
 }
 
-/// Lobby footer hints.
-fn render_lobby_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
-    let hints = "[↑/↓] Opponent  [←/→] Side  [t] Clock  [Enter] Start  [v] Art  [s] Skin  [f] Flip  [?] Help  [q] Quit";
-    let mut spans: Vec<Span<'static>> = conn_pill(model, theme).into_iter().collect();
-    spans.push(Span::styled("   ", theme.style(Role::Muted)));
-    spans.push(Span::styled(hints, theme.style(Role::Secondary)));
+/// Lobby footer hints — fits comfortably inside 80 columns.
+fn render_lobby_footer(_model: &Model, theme: &UiPalette) -> Line<'static> {
+    let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
+    let label = theme.style(Role::Muted);
+    let gap = Span::styled("   ", label);
+    let mut spans: Vec<Span> = vec![Span::styled("offline", label), Span::styled("   ", label)];
+    let pairs: &[(&str, &str)] = &[
+        ("[↑/↓]", "Opponent"),
+        ("[←/→]", "Side"),
+        ("[t]", "Clock"),
+        ("[Enter]", "Play"),
+        ("[?]", "Help"),
+        ("[q]", "Quit"),
+    ];
+    let mut used = "offline   ".chars().count();
+    for &(k, l) in pairs {
+        let seg_len = k.chars().count() + 3 + l.chars().count() + 3;
+        if used + seg_len > 80 {
+            break;
+        }
+        spans.push(Span::styled(k, key));
+        spans.push(Span::styled(" ", label));
+        spans.push(Span::styled(l, label));
+        spans.push(gap.clone());
+        used += seg_len;
+    }
     Line::from(spans)
 }
 
 /// Match footer — bold amber keys with muted gray labels.
 ///
-/// Lowest-priority pairs are dropped from the right when the terminal is
-/// narrower than 100 cols so nothing ever truncates mid-word. In offline mode
-/// the prefix is `offline` (never `disconnected` or any WebSocket state).
+/// Drops `[u] Undo` and `[f] Flip` gracefully when terminal width < 96 so
+/// nothing ever truncates mid-bracket.
 pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
     let prefix = if model.config.offline {
         "offline  "
     } else {
         match &model.conn {
             ConnStatus::Online { .. } => "online  ",
-            ConnStatus::Connecting => "connecting  ",
-            ConnStatus::Disconnected => "disconnected  ",
-            ConnStatus::Offline => "offline  ",
+            ConnStatus::Connecting | ConnStatus::Disconnected | ConnStatus::Offline => "offline  ",
         }
     };
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
+    let gap = Span::styled("  ", label);
     // (key, label) pairs in priority order — highest priority first.
     let pairs: &[(&str, &str)] = &[
         ("[Click/Arrows]", "Move"),
@@ -63,6 +78,11 @@ pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) 
     let mut spans: Vec<Span> = vec![Span::styled(prefix, label)];
     let mut used = prefix.chars().count();
     for &(k, l) in pairs {
+        // Drop [u] Undo and [f] Flip when terminal is narrow (< 96 cols).
+        let seg_skip = matches!(k, "[u]" | "[f]") && width < 96;
+        if seg_skip {
+            continue;
+        }
         let seg_len = k.chars().count() + 1 + l.chars().count() + 2;
         if used + seg_len > width as usize {
             break; // drop this and every lower-priority pair
@@ -70,24 +90,19 @@ pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) 
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(" ", label));
         spans.push(Span::styled(l, label));
-        spans.push(Span::styled("  ", label));
+        spans.push(gap.clone());
         used += seg_len;
     }
     Line::from(spans)
 }
 
-/// Connection badge.
-fn conn_pill(model: &Model, theme: &UiPalette) -> Line<'static> {
-    let (text, style) = match &model.conn {
-        ConnStatus::Online { username, rating } => (
-            format!("● Online  {username} · ELO {rating}"),
-            theme.style(Role::Success),
-        ),
-        ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Muted)),
-        ConnStatus::Connecting => ("  connecting...  ".to_string(), theme.style(Role::Warn)),
-        ConnStatus::Disconnected => ("  ○ disconnected  ".to_string(), theme.style(Role::Muted)),
-    };
-    Line::from(Span::styled(text, style))
+/// Connect footer — offline-first, never dials a WebSocket.
+fn render_connect_footer(_model: &Model, theme: &UiPalette) -> Line<'static> {
+    let label = theme.style(Role::Muted);
+    Line::from(Span::styled(
+        "offline   [Enter] Play   [?] Help   [q] Quit",
+        label,
+    ))
 }
 
 /// Format a clock value (ms) as `MM:SS`.

@@ -5,7 +5,6 @@ use crate::command::{Cmd, Inbound};
 use crate::config::Config;
 use crate::message::Msg;
 use crate::model::Model;
-use crate::net::ws::WsClient;
 use crate::ui::widgets::apply_theme;
 use crate::view;
 use crossterm::execute;
@@ -47,20 +46,13 @@ impl App {
         let terminal = guard.terminal_mut();
 
         let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<Inbound>();
-        let (outbound_tx, outbound_rx) = mpsc::unbounded_channel::<Cmd>();
+        let (outbound_tx, _outbound_rx) = mpsc::unbounded_channel::<Cmd>();
         let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Msg>();
 
-        // Offline mode: no websocket needed. Skip spawning the WsClient task
-        // and go straight to the lobby with a connected state.
-        let ws_running = if self.config.offline {
-            let _ = inbound_tx.send(Inbound::Connected);
-            Arc::new(AtomicBool::new(true))
-        } else {
-            let ws = WsClient::new(self.config.server_url.clone(), inbound_tx, outbound_rx);
-            let ws_running = ws.running();
-            let _ws_handle = ws.spawn();
-            ws_running
-        };
+        // Offline-first: never spawn a WebSocket task or dial the server on
+        // startup. The app boots straight into the Main Menu (Lobby).
+        let _ = inbound_tx.send(Inbound::Connected);
+        let ws_running = Arc::new(AtomicBool::new(true));
 
         // Input thread: blocking crossterm reads -> Msg::Input/Msg::Mouse.
         // Filter out key releases and mouse moves to avoid spurious redraws

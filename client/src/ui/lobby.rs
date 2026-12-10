@@ -1,59 +1,59 @@
 //! Minimal lobby: one centered menu card.
 //! Render-only: never mutates `Model`.
 
-use crate::model::{Model, PlayColor, NO_CLOCK, OPPONENTS, PASS_AND_PLAY};
+use crate::model::{Model, PlayColor, NO_CLOCK};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Widget};
 
-/// Render the lobby screen as a single centered card (width 48, height 16).
+/// Render the lobby screen as a single centered card (width 50, height 19).
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
-    let card_w = u16::min(48, area.width.saturating_sub(2));
-    let card_h = u16::min(16, area.height.saturating_sub(2));
-    let card = Rect {
-        x: area.left() + (area.width.saturating_sub(card_w)) / 2,
-        y: area.top() + (area.height.saturating_sub(card_h)) / 2,
-        width: card_w,
-        height: card_h,
-    };
+    let card_w = u16::min(50, area.width);
+    let card_h = u16::min(19, area.height);
+    // Center the card both horizontally and vertically.
+    let card_area = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(card_h)])
+        .flex(Flex::Center)
+        .split(area)[0];
+    let card_area = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Length(card_w)])
+        .flex(Flex::Center)
+        .split(Rect {
+            x: area.left(),
+            y: card_area.top(),
+            width: area.width,
+            height: card_area.height,
+        })[0];
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(theme.style(Role::Border))
         .title(Span::styled(
-            " TERMCHESS ",
+            " termchess ",
             theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-        ));
-    let inner = block.inner(card);
-    block.render(card, buf);
+        ))
+        .title_alignment(Alignment::Left);
+    let inner = block.inner(card_area);
+    block.render(card_area, buf);
 
-    // Header row: TERMCHESS (left, bold amber) + status (right, muted).
-    let status = match model.conn {
-        crate::model::ConnStatus::Offline => "offline",
-        crate::model::ConnStatus::Connecting => "connecting...",
-        crate::model::ConnStatus::Disconnected => "disconnected",
-        crate::model::ConnStatus::Online { .. } => "online",
-    };
-    let pad = (inner.width as usize)
-        .saturating_sub(2)
-        .saturating_sub(8 + status.len());
-    let header = Line::from(vec![
-        Span::styled(
-            "TERMCHESS",
-            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" ".repeat(pad), theme.style(Role::Muted)),
-        Span::styled(status, theme.style(Role::Muted)),
-    ]);
-    header.render(
+    // Top-right "offline" pill on the title line.
+    let offline_span = Span::styled("offline", theme.style(Role::Muted));
+    let offline_w = offline_span.width() as u16;
+    let offline_x = card_area
+        .right()
+        .saturating_sub(offline_w)
+        .max(card_area.left());
+    offline_span.render(
         Rect {
-            x: inner.left(),
-            y: inner.top(),
-            width: inner.width,
+            x: offline_x,
+            y: card_area.top(),
+            width: offline_w,
             height: 1,
         },
         buf,
@@ -61,77 +61,50 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
 
     let lobby = &model.lobby;
 
-    // Opponent rows: 5 clean, aligned rows with a gap before the right-aligned
-    // rating/tag.
-    let mut yy = inner.top() + 2;
-    for (i, (_, name, elo)) in OPPONENTS.iter().enumerate() {
+    // Opponent & mode list (6 rows).
+    let mut yy = inner.top() + 1;
+    let rows: Vec<(&'static str, &'static str, bool)> = vec![
+        ("Easy", "~700", false),
+        ("Medium", "~1150", false),
+        ("Hard", "~1600", false),
+        ("Master", "~2000", false),
+        ("Pass & Play", "2P local", false),
+        ("Online Multiplayer", "coming soon", true), // dimmed
+    ];
+
+    for (i, (name, tag, dimmed)) in rows.iter().enumerate() {
         if yy >= inner.bottom() {
             break;
         }
-        let elo_str = format!("~{elo}");
-        let selected = i == lobby.selected;
+        let selected = i == lobby.selected && !*dimmed;
         let prefix = if selected { "▸ " } else { "  " };
         let name_col = format!("{prefix}{name}");
-        let gap = (inner.width as usize)
-            .saturating_sub(2)
-            .saturating_sub(name_col.len() + 2 + elo_str.len());
-        let line = if selected {
-            Line::from(vec![
-                Span::styled(
-                    name_col,
-                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
-                Span::styled(
-                    elo_str,
-                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-                ),
-            ])
-        } else {
-            Line::from(vec![
-                Span::styled(name_col, theme.style(Role::Fg)),
-                Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
-                Span::styled(elo_str, theme.style(Role::Muted)),
-            ])
-        };
-        line.render(
-            Rect {
-                x: inner.left(),
-                y: yy,
-                width: inner.width,
-                height: 1,
-            },
-            buf,
-        );
-        yy += 1;
-    }
-    // Pass & Play row.
-    if yy < inner.bottom() {
-        let selected = lobby.selected == PASS_AND_PLAY;
-        let name = "Pass & Play";
-        let tag = "2P local";
-        let prefix = if selected { "▸ " } else { "  " };
-        let name_col = format!("{prefix}{name}");
+
         let gap = (inner.width as usize)
             .saturating_sub(2)
             .saturating_sub(name_col.len() + 2 + tag.len());
-        let line = if selected {
-            Line::from(vec![
-                Span::styled(
-                    name_col,
-                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
-                Span::styled(tag, theme.style(Role::Accent).add_modifier(Modifier::BOLD)),
-            ])
+
+        let name_style = if *dimmed {
+            theme.style(Role::Muted)
+        } else if selected {
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD)
         } else {
-            Line::from(vec![
-                Span::styled(name_col, theme.style(Role::Fg)),
-                Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
-                Span::styled(tag, theme.style(Role::Muted)),
-            ])
+            theme.style(Role::Fg)
         };
-        line.render(
+        let tag_style = if *dimmed {
+            theme.style(Role::Muted)
+        } else if selected {
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD)
+        } else {
+            theme.style(Role::Muted)
+        };
+
+        Line::from(vec![
+            Span::styled(name_col, name_style),
+            Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
+            Span::styled(*tag, tag_style),
+        ])
+        .render(
             Rect {
                 x: inner.left(),
                 y: yy,
@@ -143,7 +116,24 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         yy += 1;
     }
 
-    // 1 blank line separator.
+    // Subtle divider.
+    yy = yy.saturating_add(1);
+    if yy < inner.bottom() {
+        let divider = "─".repeat(inner.width.saturating_sub(2) as usize);
+        Line::from(Span::styled(
+            format!(" {divider} "),
+            theme.style(Role::Border),
+        ))
+        .render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
+    }
     yy = yy.saturating_add(1);
 
     // Side setting row: [ White ] [ Random ] [ Black ], ←/→ or click.
@@ -176,25 +166,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     }
     yy = yy.saturating_add(1);
 
-    // Coming-soon note (muted, non-interactive, zero WebSocket calls).
-    let note = Line::from(Span::styled(
-        "Online multiplayer · coming soon",
-        theme.style(Role::Muted),
-    ));
-    if yy < inner.bottom() {
-        note.render(
-            Rect {
-                x: inner.left(),
-                y: yy,
-                width: inner.width,
-                height: 1,
-            },
-            buf,
-        );
-    }
-    yy = yy.saturating_add(1);
-
-    // Bottom action line: [Enter] Play   [q] Quit.
+    // Bottom action row: [Enter] Play   [?] Help   [q] Quit.
     let action_y = inner.bottom().saturating_sub(1);
     if action_y >= yy && action_y < inner.bottom() {
         let action = Line::from(vec![
@@ -202,7 +174,9 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
                 "[Enter] Play",
                 theme.style(Role::Accent).add_modifier(Modifier::BOLD),
             ),
-            Span::styled("   ", theme.style(Role::Muted)),
+            Span::styled("   ·   ", theme.style(Role::Muted)),
+            Span::styled("[?] Help", theme.style(Role::Muted)),
+            Span::styled("   ·   ", theme.style(Role::Muted)),
             Span::styled("[q] Quit", theme.style(Role::Muted)),
         ]);
         action.render(
@@ -229,7 +203,7 @@ fn render_side_row(side: PlayColor, theme: &UiPalette) -> Line<'static> {
         )
     };
     Line::from(vec![
-        Span::styled("Side:  ", theme.style(Role::Secondary)),
+        Span::styled("Side   ", theme.style(Role::Secondary)),
         bracket("White", side == PlayColor::White),
         bracket("Random", side == PlayColor::Random),
         bracket("Black", side == PlayColor::Black),
@@ -238,7 +212,7 @@ fn render_side_row(side: PlayColor, theme: &UiPalette) -> Line<'static> {
 
 fn render_clock_row(clock_idx: usize, theme: &UiPalette) -> Line<'static> {
     let clocks = &[("3+0", 0), ("5+0", 1), ("10+0", 2), ("Off", NO_CLOCK)];
-    let mut spans = vec![Span::styled("Clock: ", theme.style(Role::Secondary))];
+    let mut spans = vec![Span::styled("Clock  ", theme.style(Role::Secondary))];
     for (label, idx) in clocks {
         let active = *idx == clock_idx;
         spans.push(Span::styled(
@@ -319,8 +293,10 @@ mod tests {
         let model = test_model();
         let buf = render_buf(&model, 80, 24);
         let text = buf_text(&buf);
-        assert!(text.contains("TERMCHESS"), "title missing: {text}");
+        assert!(text.contains("termchess"), "title missing: {text}");
         assert!(text.contains("offline"), "status missing: {text}");
+        assert!(text.contains("Easy"), "easy missing: {text}");
+        assert!(text.contains("coming soon"), "coming soon missing: {text}");
     }
 
     #[test]
@@ -328,9 +304,17 @@ mod tests {
         let model = test_model();
         let buf = render_buf(&model, 120, 40);
         let text = buf_text(&buf);
-        assert!(text.contains("TERMCHESS"));
+        assert!(text.contains("termchess"));
         assert!(text.contains("Easy"), "easy missing: {text}");
+        assert!(text.contains("Medium"), "medium missing: {text}");
+        assert!(text.contains("Hard"), "hard missing: {text}");
+        assert!(text.contains("Master"), "master missing: {text}");
         assert!(text.contains("Pass & Play"), "pass & play missing: {text}");
+        assert!(
+            text.contains("Online Multiplayer"),
+            "online multiplayer missing: {text}"
+        );
+        assert!(text.contains("coming soon"), "coming soon missing: {text}");
     }
 
     #[test]
@@ -338,7 +322,7 @@ mod tests {
         let model = test_model();
         let buf = render_buf(&model, 120, 40);
         let text = buf_text(&buf);
-        for (_, name, _) in OPPONENTS {
+        for (_, name, _) in crate::model::OPPONENTS {
             assert!(text.contains(name), "missing {name}: {text}");
         }
         assert!(text.contains("Pass & Play"));
@@ -355,12 +339,27 @@ mod tests {
         let model = test_model();
         let buf = render_buf(&model, 120, 40);
         let text = buf_text(&buf);
+        assert!(!text.contains("connecting..."));
+        assert!(!text.contains("disconnected"));
         assert!(!text.contains("Quick Match"));
         assert!(!text.contains("Friend Room"));
         assert!(!text.contains("Browser"));
-        assert!(!text.contains("Coming Soon"));
         assert!(!text.contains("inspector"));
         assert!(!text.contains("dossier"));
+    }
+
+    #[test]
+    fn lobby_title_appears_once() {
+        let model = test_model();
+        let buf = render_buf(&model, 120, 40);
+        let text = buf_text(&buf);
+        let count = text.matches("TERMCHESS").count();
+        assert_eq!(
+            count, 0,
+            "TERMCHESS should not appear (use termchess): {text}"
+        );
+        let count = text.matches("termchess").count();
+        assert_eq!(count, 1, "termchess should appear exactly once: {text}");
     }
 
     #[test]
@@ -368,16 +367,11 @@ mod tests {
         let model = test_model();
         let buf = render_buf(&model, 120, 40);
         let text = buf_text(&buf);
-        let area = buf.area();
-        let bfooter: String = (0..area.width)
-            .map(|x| buf[(x, area.height - 1)].symbol().to_string())
-            .collect();
-        eprintln!("DEBUG buf footer row {}: {bfooter}", area.height - 1);
-        assert!(text.contains("Side:"), "side row missing: {text}");
+        assert!(text.contains("Side"), "side row missing: {text}");
         assert!(text.contains("[ White ]"), "white side missing: {text}");
         assert!(text.contains("[ Random ]"), "random side missing: {text}");
         assert!(text.contains("[ Black ]"), "black side missing: {text}");
-        assert!(text.contains("Clock:"), "clock row missing: {text}");
+        assert!(text.contains("Clock"), "clock row missing: {text}");
         assert!(text.contains("[ 3+0 ]"), "3+0 clock missing: {text}");
         assert!(text.contains("[ 5+0 ]"), "5+0 clock missing: {text}");
         assert!(text.contains("[ 10+0 ]"), "10+0 clock missing: {text}");
@@ -386,6 +380,7 @@ mod tests {
             text.contains("[Enter] Play"),
             "start action missing: {text}"
         );
+        assert!(text.contains("[?] Help"), "help missing: {text}");
         assert!(text.contains("[q] Quit"), "quit action missing: {text}");
         assert!(
             text.contains("coming soon"),
