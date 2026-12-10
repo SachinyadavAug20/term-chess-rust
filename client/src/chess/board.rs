@@ -114,6 +114,19 @@ impl Default for CastlingRights {
     }
 }
 
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            pieces: [None; 64],
+            side_to_move: Color::White,
+            castling: CastlingRights::default(),
+            en_passant: None,
+            halfmove_clock: 0,
+            fullmove_number: 1,
+        }
+    }
+}
+
 impl Board {
     pub fn piece_at(&self, square: Square) -> Option<Piece> {
         self.pieces[square.0 as usize]

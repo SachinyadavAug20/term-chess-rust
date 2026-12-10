@@ -526,10 +526,10 @@ mod tests {
     use super::*;
     use crate::chess::board::Color as ChessColor;
     use crate::config::{ColorChoice, Config, PieceStyle, UrlSource};
-    use crate::message::LobbyMsg;
-    use crate::model::Model;
+    use crate::model::{Model, Screen};
     use crate::protocol::{MatchFound, ServerEvent, TimeControl, User};
     use crate::ui::board;
+    use crate::ui::theme::UiPalette;
     use crate::update::update;
     use crate::view;
     use ratatui::buffer::Buffer;
@@ -547,7 +547,6 @@ mod tests {
             manual_connect: false,
             offline: false,
             reduced_motion: false,
-            no_splash: false,
             engine: None,
         }
     }
@@ -954,12 +953,14 @@ mod tests {
         let mut config = base_config();
         config.offline = true;
         let mut m = Model::new(config);
-        update(&mut m, Msg::Connect);
-        m.lobby.mode = crate::model::LobbyMode::LegendSelect {
-            selected_idx: 0,
-            play_as: crate::model::PlayColor::White,
-        };
-        update(&mut m, Msg::Lobby(crate::message::LobbyMsg::StartBotMatch));
+        m.screen = Screen::Match;
+        m.board.local_bot_active = true;
+        m.board.local_bot_legend = "carlsen".to_string();
+        m.board.opponent_is_bot = true;
+        m.board.opponent_name = "Magnus Carlsen".to_string();
+        m.board.my_color = Some(ChessColor::White);
+        m.board.side_to_move = ChessColor::White;
+        m.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
         m
     }
 
@@ -981,6 +982,7 @@ mod tests {
                 height: 48,
             },
             &m,
+            &UiPalette::mono(),
             0,
         );
         let text = buf_text(&buf);
@@ -1027,6 +1029,7 @@ mod tests {
                 height: 52,
             },
             &m,
+            &UiPalette::mono(),
             0,
         );
         let text = buf_text(&buf);
@@ -1061,6 +1064,7 @@ mod tests {
                 height: 40,
             },
             &m,
+            &UiPalette::mono(),
             0,
         );
         let text = buf_text(&buf);
@@ -1147,7 +1151,7 @@ mod tests {
                 height: h,
             };
             let mut buf = Buffer::empty(screen);
-            view::render(&mut buf, screen, &m, 0);
+            view::render(&mut buf, screen, &m, &UiPalette::mono(), 0);
             let text = buf_text(&buf);
             let panel = view::board_panel_rect(screen, &m);
             let sidebar_w = w.saturating_sub(panel.width).saturating_sub(1);
@@ -1168,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn zen_mode_hides_sidebar_and_shows_clock_bar() {
+    fn sidebar_width_leaves_board_room() {
         let mut m = offline_match_model();
         m.board.opponent_name = "Magnus Carlsen".to_string();
         let screen = Rect {
@@ -1177,34 +1181,23 @@ mod tests {
             width: 98,
             height: 48,
         };
-        // Zen ON: sidebar collapses, board expands to (nearly) full width.
-        m.board.zen_mode = true;
         let mut buf = Buffer::empty(screen);
-        view::render(&mut buf, screen, &m, 0);
+        view::render(&mut buf, screen, &m, &UiPalette::mono(), 0);
         let text = buf_text(&buf);
-        let panel_zen = view::board_panel_rect(screen, &m);
+        let panel_normal = view::board_panel_rect(screen, &m);
         assert!(
-            text.contains("You: "),
-            "zen clock bar missing your clock: {text}"
+            panel_normal.width < screen.width,
+            "non-zen board should leave sidebar room: panel={} screen={}",
+            panel_normal.width,
+            screen.width
         );
         assert!(
             text.contains("Magnus Carlsen"),
-            "zen clock bar missing opponent: {text}"
-        );
-        // Zen OFF: sidebar returns, board narrows.
-        m.board.zen_mode = false;
-        let mut buf2 = Buffer::empty(screen);
-        view::render(&mut buf2, screen, &m, 0);
-        let panel_normal = view::board_panel_rect(screen, &m);
-        assert!(
-            panel_zen.width > panel_normal.width,
-            "zen board ({}) should be wider than normal board ({})",
-            panel_zen.width,
-            panel_normal.width
+            "opponent missing: {text}"
         );
         assert!(
-            panel_normal.width < screen.width,
-            "non-zen board should leave sidebar room"
+            text.contains("moves"),
+            "moves card missing: {text}"
         );
     }
 
@@ -1218,7 +1211,7 @@ mod tests {
             height: 40,
         };
         let mut buf = Buffer::empty(screen);
-        view::render(&mut buf, screen, &m, 0);
+        view::render(&mut buf, screen, &m, &UiPalette::mono(), 0);
         let panel = view::board_panel_rect(screen, &m);
         let g = board::geometry(panel, &m);
         let left_x = g.board_x.saturating_sub(3);
@@ -1246,7 +1239,7 @@ mod tests {
             height: 40,
         };
         let mut buf = Buffer::empty(screen);
-        view::render(&mut buf, screen, &m, 0);
+        view::render(&mut buf, screen, &m, &UiPalette::mono(), 0);
         let panel = view::board_panel_rect(screen, &m);
         let top = panel.top();
         let has_corner_left = buf[(panel.left(), top)].symbol() == "╭";
@@ -1267,12 +1260,14 @@ mod tests {
         config.piece_style = PieceStyle::Hd;
         config.offline = true;
         let mut m = Model::new(config);
-        update(&mut m, Msg::Connect);
-        m.lobby.mode = crate::model::LobbyMode::LegendSelect {
-            selected_idx: 0,
-            play_as: crate::model::PlayColor::White,
-        };
-        update(&mut m, Msg::Lobby(LobbyMsg::StartBotMatch));
+        m.screen = Screen::Match;
+        m.board.local_bot_active = true;
+        m.board.local_bot_legend = "carlsen".to_string();
+        m.board.opponent_is_bot = true;
+        m.board.opponent_name = "Magnus Carlsen".to_string();
+        m.board.my_color = Some(ChessColor::White);
+        m.board.side_to_move = ChessColor::White;
+        m.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
 
         let screen = Rect {
             x: 0,
@@ -1281,7 +1276,7 @@ mod tests {
             height: 40,
         };
         let mut buf = Buffer::empty(screen);
-        view::render(&mut buf, screen, &m, 0);
+        view::render(&mut buf, screen, &m, &UiPalette::mono(), 0);
         let text = buf_text(&buf);
 
         // Board must not be empty: pieces must render via half-block fallback.

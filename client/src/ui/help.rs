@@ -1,48 +1,76 @@
-//! Help overlay widget listing key bindings.
+//! Full-screen help view listing the real, active key bindings.
+//! Render-only: never mutates `Model`.
 
 use crate::ui::theme::{Role, UiPalette};
-use crate::ui::widgets::{frame, wrap};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget};
 
-pub struct HelpOverlay;
+/// Render a clean, centered help card that replaces the board entirely.
+pub fn render_help(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
+    let card_w = u16::min(52, area.width.saturating_sub(2));
+    let card_h = u16::min(16, area.height.saturating_sub(2));
+    let card = Rect {
+        x: area.left() + (area.width.saturating_sub(card_w)) / 2,
+        y: area.top() + (area.height.saturating_sub(card_h)) / 2,
+        width: card_w,
+        height: card_h,
+    };
 
-impl HelpOverlay {
-    pub fn render(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
-        let inner = frame(buf, area, Some("help"), theme.style(Role::Accent));
-        let width = inner.width as usize;
-        let mut lines: Vec<Line> = Vec::new();
-        lines.push(Line::from(Span::styled(
-            "Key bindings",
-            theme.style(Role::Accent),
-        )));
-        lines.push(Line::from(""));
-        let bindings = [
-            ("Tab", "board ↔ chat focus"),
-            ("hjkl / arrows", "move cursor (clamped)"),
-            ("HJKL", "jump 4 squares"),
-            ("Enter", "select / move / send chat"),
-            ("f", "flip board orientation"),
-            (":", "command palette"),
-            ("q", "resign / quit confirm"),
-            ("r", "rematch (game over)"),
-            ("l", "lobby (game over)"),
-            ("Esc", "cancel / return"),
-        ];
-        for (key, desc) in bindings {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{key:<14}"), theme.style(Role::Highlight)),
-                Span::styled(format!("  {desc}"), theme.style(Role::Fg)),
-            ]));
-        }
-        lines.push(Line::from(""));
-        let hint = "Press any key to close";
-        for line in wrap(hint, width.saturating_sub(2)) {
-            lines.push(Line::from(Span::styled(line, theme.style(Role::Muted))));
-        }
-        let text: ratatui::text::Text = lines.into_iter().collect();
-        Paragraph::new(text).render(inner, buf);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(theme.style(Role::Accent))
+        .title(Span::styled(
+            " help ",
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(card);
+    block.render(card, buf);
+
+    let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
+    let label = theme.style(Role::Fg);
+    let hint = theme.style(Role::Muted);
+
+    let bindings: &[(&str, &str)] = &[
+        ("[Click/Arrows]", "move / select"),
+        ("[a-h][1-8]", "type destination square"),
+        ("[Tab]", "cycle legal target"),
+        ("[Enter]", "confirm move / select"),
+        ("[v]", "cycle piece art (hd · pixel · unicode)"),
+        ("[s]", "cycle board skin"),
+        ("[f]", "flip board"),
+        ("[^R]", "resign (live game)"),
+        ("[?]", "toggle this help"),
+        ("[q]", "quit (confirm in match)"),
+        ("[r]", "rematch  [m] menu (game over)"),
+        ("[y/n]", "resign confirm (when prompted)"),
+        ("[Q/R/B/N]", "promote pawn (when prompted)"),
+    ];
+
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(""));
+    for (k, desc) in bindings {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{k:<16}"), key),
+            Span::styled(format!("  {desc}"), label),
+        ]));
     }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Press ? or Esc to close",
+        hint,
+    )));
+
+    let mut yy = inner.top();
+    for line in lines {
+        if yy >= inner.bottom() {
+            break;
+        }
+        line.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        yy += 1;
+    }
+    let _ = Paragraph::new("");
 }

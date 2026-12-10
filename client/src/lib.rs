@@ -1,7 +1,7 @@
 #![allow(clippy::needless_return)]
 //! termchess client library.
 //!
-//! Exposes the shared wire protocol bindings plus the TAE runtime pieces used
+//! Exposes the shared wire protocol bindings plus the TEA runtime pieces used
 //! by the binary and integration tests.
 
 pub mod app;

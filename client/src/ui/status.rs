@@ -1,7 +1,7 @@
-//! Status bar widget: per-screen footer with connection pill and keycap hints.
+//! Status bar widget: one-line match footer with keycap hints.
 //! Render-only: never mutates `Model`.
 
-use crate::model::{ConnStatus, LobbyMode, Model, Screen};
+use crate::model::{ConnStatus, Model, Screen};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -17,85 +17,31 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
             Span::styled("Enter connect · q quit · ? help", theme.style(Role::Muted)),
         ]),
         Screen::Lobby => render_lobby_footer(model, theme),
-        Screen::Match => render_match_footer(model, theme, area.width),
-        Screen::Browser => Line::from(vec![
-            Span::styled(" ● browser  ", theme.style(Role::Muted)),
-            Span::styled(
-                "1/2/3 tab · Tab cycle · q quit · Esc close",
-                theme.style(Role::Muted),
-            ),
-        ]),
+        Screen::Match => render_match_footer(model, theme),
     };
     Paragraph::new(line).render(area, buf);
 }
 
-/// Connection badge — the single source of truth for every connection
-/// indicator (header, body, footer). Never renders green `● online` while
-/// reconnecting or offline.
-fn conn_pill(model: &Model, theme: &UiPalette) -> Line<'static> {
-    let (text, style) = match &model.conn {
-        ConnStatus::Online { username, rating } => (
-            format!("● Online  {username} · ELO {rating}"),
-            theme.style(Role::Success),
-        ),
-        ConnStatus::Reconnecting {
-            attempt,
-            retry_in_s,
-        } => (
-            format!("◌ Reconnecting #{attempt} ({retry_in_s}s)"),
-            theme.style(Role::Warn),
-        ),
-        ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Error)),
-        ConnStatus::Connecting => ("  connecting...  ".to_string(), theme.style(Role::Warn)),
-        ConnStatus::Disconnected => ("  ○ disconnected  ".to_string(), theme.style(Role::Muted)),
-    };
-    Line::from(Span::styled(text, style))
-}
-
-/// Lobby footer hints, keyed to the active mutually-exclusive `LobbyMode`.
+/// Lobby footer hints.
 fn render_lobby_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
-    let hints = match &model.lobby.mode {
-        LobbyMode::Browse => {
-            "[↑↓] Navigate  [←→] Option  [Enter] Select  [1-4] Jump  [?] Help  [q] Quit"
-        }
-        LobbyMode::LegendSelect { .. } => {
-            "[↑↓] Choose Legend  [←→] Color  [Enter] Start Match  [Esc] Back"
-        }
-        LobbyMode::FriendRoomJoin { .. } => {
-            "[A-Z/0-9] Type Code  [Backspace] Delete  [Enter] Join  [Esc] Cancel"
-        }
-        LobbyMode::SearchingQuickMatch { .. } => "[Esc] Cancel Search  [?] Help  [q] Quit",
-        LobbyMode::FriendRoomHost { .. } => "[Esc] Close Room  [?] Help  [q] Quit",
-    };
+    let hints = "[↑/↓] Opponent  [←/→] Side  [t] Clock  [Enter] Start  [v] Art  [s] Skin  [f] Flip  [?] Help  [q] Quit";
     let mut spans: Vec<Span<'static>> = conn_pill(model, theme).into_iter().collect();
     spans.push(Span::styled("   ", theme.style(Role::Muted)));
     spans.push(Span::styled(hints, theme.style(Role::Secondary)));
     Line::from(spans)
 }
 
-/// Match footer — bold amber keys with muted gray labels so shortcuts scan
-/// effortlessly. Lowest-priority hints (`[a] VFX`, `[f] Flip`) are dropped
-/// when the terminal is too narrow to keep the footer from clipping.
-fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
-    let prefix = match &model.conn {
-        ConnStatus::Online { .. } => "● online  ",
-        ConnStatus::Connecting => "  connecting...  ",
-        ConnStatus::Reconnecting {
-            attempt,
-            retry_in_s,
-        } => {
-            return Line::from(Span::styled(
-                format!(" ◐ reconnecting #{attempt} ({retry_in_s}s)  "),
-                theme.style(Role::Muted),
-            ))
-        }
-        ConnStatus::Disconnected => "  ○ disconnected  ",
-        ConnStatus::Offline => "● offline  ",
-    };
+/// Match footer — bold amber keys with muted gray labels.
+pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette) -> Line<'static> {
     let prefix = if model.config.offline {
         "● offline  "
     } else {
-        prefix
+        match &model.conn {
+            ConnStatus::Online { .. } => "● online  ",
+            ConnStatus::Connecting => "  connecting...  ",
+            ConnStatus::Disconnected => "  ○ disconnected  ",
+            ConnStatus::Offline => "● offline  ",
+        }
     };
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
@@ -112,14 +58,9 @@ fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'st
     spans.push(gap());
     spans.push(Span::styled("[s]", key));
     spans.push(Span::styled(" Skin", label));
-    if width >= 105 {
-        spans.push(gap());
-        spans.push(Span::styled("[a]", key));
-        spans.push(Span::styled(" VFX", label));
-        spans.push(gap());
-        spans.push(Span::styled("[f]", key));
-        spans.push(Span::styled(" Flip", label));
-    }
+    spans.push(gap());
+    spans.push(Span::styled("[f]", key));
+    spans.push(Span::styled(" Flip", label));
     spans.push(gap());
     spans.push(Span::styled("[^R]", key));
     spans.push(Span::styled(" Resign", label));
@@ -127,4 +68,26 @@ fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'st
     spans.push(Span::styled("[?]", key));
     spans.push(Span::styled(" Help", label));
     Line::from(spans)
+}
+
+/// Connection badge.
+fn conn_pill(model: &Model, theme: &UiPalette) -> Line<'static> {
+    let (text, style) = match &model.conn {
+        ConnStatus::Online { username, rating } => (
+            format!("● Online  {username} · ELO {rating}"),
+            theme.style(Role::Success),
+        ),
+        ConnStatus::Offline => ("○ Offline Mode".to_string(), theme.style(Role::Muted)),
+        ConnStatus::Connecting => ("  connecting...  ".to_string(), theme.style(Role::Warn)),
+        ConnStatus::Disconnected => ("  ○ disconnected  ".to_string(), theme.style(Role::Muted)),
+    };
+    Line::from(Span::styled(text, style))
+}
+
+/// Format a clock value (ms) as `MM:SS`.
+pub(crate) fn format_clock(ms: i32) -> String {
+    let total = ms.max(0) / 1000;
+    let m = total / 60;
+    let s = total % 60;
+    format!("{m:02}:{s:02}")
 }

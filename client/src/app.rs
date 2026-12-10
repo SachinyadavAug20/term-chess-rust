@@ -4,8 +4,9 @@
 use crate::command::{Cmd, Inbound};
 use crate::config::Config;
 use crate::message::Msg;
-use crate::model::{ConnStatus, LobbyMode, Model, Screen};
+use crate::model::Model;
 use crate::net::ws::WsClient;
+use crate::ui::widgets::apply_theme;
 use crate::view;
 use crossterm::execute;
 use crossterm::terminal::{
@@ -94,16 +95,6 @@ impl App {
         tokio::pin!(tick_interval);
 
         let mut model = Model::new(self.config.clone());
-        // Start the startup splash unless disabled with --no-splash.
-        if !self.config.no_splash {
-            model.splash.start();
-        }
-        // Auto-connect on startup unless `--manual-connect` was passed.
-        // Offline mode skips the connect screen entirely.
-        if !self.config.manual_connect && !self.config.offline {
-            model.screen = Screen::Lobby;
-            model.conn = ConnStatus::Connecting;
-        }
         let mut tick_count: u64 = 0;
         let mut quit = false;
 
@@ -120,7 +111,8 @@ impl App {
         let _ = terminal.draw(|frame| {
             let size = frame.area();
             let buf = frame.buffer_mut();
-            view::render(buf, size, &model, tick_count);
+            let theme = apply_theme(model.config.color, model.config.ascii);
+            view::render(buf, size, &model, &theme, tick_count);
         });
 
         // Idle-timeout pacing persists across iterations: 8 ms while events
@@ -138,7 +130,6 @@ impl App {
                 Some(msg) = msg_rx.recv() => {
                     handle_msg(&outbound_tx, &mut model, &mut quit, msg);
                     needs_redraw = true;
-                    // Drain ALL remaining queued messages before drawing once.
                     drain_messages(&outbound_tx, &mut model, &mut msg_rx, &mut inbound_rx, &mut quit);
                     idle_timeout = IDLE_RENDER_MS;
                 }
@@ -146,9 +137,9 @@ impl App {
                     let msg = match inb {
                         Inbound::Connected => Msg::Connected { user: None },
                         Inbound::Disconnected => Msg::Disconnected,
-                        Inbound::Reconnecting { attempt, retry_in_ms } => {
-                            Msg::Reconnecting { attempt, retry_in_ms }
-                        }
+                        // Reconnecting is transient UI state; keep the
+                        // connection pill minimal and do not reshuffle screens.
+                        Inbound::Reconnecting { .. } => Msg::Disconnected,
                         Inbound::Event(ev) => Msg::ServerEvent(ev),
                     };
                     handle_msg(&outbound_tx, &mut model, &mut quit, msg);
@@ -160,8 +151,7 @@ impl App {
                     if let Some(cmd) = crate::update::update(&mut model, Msg::Tick) {
                         exec(&outbound_tx, &mut model, cmd)?;
                     }
-                    // Only redraw on a tick when a clock second actually changed,
-                    // an animation is running, or the lobby spinner is active.
+                    // Only redraw on a tick when a clock second actually changed.
                     if tick_should_redraw(&model, &mut last_clock_seconds) {
                         needs_redraw = true;
                     }
@@ -183,28 +173,12 @@ impl App {
             tick_count += 1;
 
             if needs_redraw {
-                // Begin/End synchronized update keeps Kitty, Ghostty, WezTerm
-                // and Windows Terminal tear-free during fast particle motion.
-                {
-                    let backend = terminal.backend_mut();
-                    let _ =
-                        crossterm::execute!(backend, crossterm::terminal::BeginSynchronizedUpdate);
-                }
                 let _ = terminal.draw(|frame| {
                     let size = frame.area();
                     let buf = frame.buffer_mut();
-                    view::render(buf, size, &model, tick_count);
-                    let events: Vec<crate::model::AnimEvent> =
-                        std::mem::take(&mut model.board.anim_events);
-                    // VFX (tachyonfx / AnimManager) disabled while the parallel
-                    // `anim` tab finishes; anim events are drained here.
-                    let _ = events;
+                    let theme = apply_theme(model.config.color, model.config.ascii);
+                    view::render(buf, size, &model, &theme, tick_count);
                 });
-                {
-                    let backend = terminal.backend_mut();
-                    let _ =
-                        crossterm::execute!(backend, crossterm::terminal::EndSynchronizedUpdate);
-                }
                 needs_redraw = false;
             }
         }
@@ -262,13 +236,7 @@ fn drain_messages(
             let msg = match inb {
                 Inbound::Connected => Msg::Connected { user: None },
                 Inbound::Disconnected => Msg::Disconnected,
-                Inbound::Reconnecting {
-                    attempt,
-                    retry_in_ms,
-                } => Msg::Reconnecting {
-                    attempt,
-                    retry_in_ms,
-                },
+                Inbound::Reconnecting { .. } => Msg::Disconnected,
                 Inbound::Event(ev) => Msg::ServerEvent(ev),
             };
             handle_msg(outbound_tx, model, quit, msg);
@@ -280,9 +248,8 @@ fn drain_messages(
 }
 
 /// Return true when a clock tick requires a redraw: a displayed clock second
-/// (`white_ms / 1000` or `black_ms / 1000`) actually changed, a short-lived
-/// animation is running, or the lobby quick-match spinner is active. Returns
-/// false when the screen is truly idle so the poll can back off to 100 ms.
+/// (`white_ms / 1000` or `black_ms / 1000`) actually changed. Returns false
+/// when the screen is truly idle so the poll can back off to 100 ms.
 fn tick_should_redraw(model: &Model, last_clock_seconds: &mut Option<(i32, i32)>) -> bool {
     let seconds = (
         model.board.clocks_white_ms / 1000,
@@ -292,13 +259,7 @@ fn tick_should_redraw(model: &Model, last_clock_seconds: &mut Option<(i32, i32)>
         *last_clock_seconds = Some(seconds);
         return true;
     }
-    if !model.board.anim_events.is_empty() {
-        return true;
-    }
-    if matches!(model.lobby.mode, LobbyMode::SearchingQuickMatch { .. }) {
-        return true;
-    }
-    model.splash.is_active()
+    false
 }
 
 fn exec(tx: &mpsc::UnboundedSender<Cmd>, _model: &mut Model, cmd: Cmd) -> io::Result<()> {
@@ -405,14 +366,12 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
-            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
         model.screen = Screen::Match;
         model.board.clocks_white_ms = 180_000;
         model.board.clocks_black_ms = 180_000;
-        model.board.anim_events.clear();
         model
     }
 

@@ -116,15 +116,13 @@ pub struct CliArgs {
     pub ascii: bool,
     pub color: Option<ColorChoice>,
     pub pieces: Option<PieceStyle>,
-    /// Disable all motion VFX (particles, slides, shakes, sweeps).
+    /// Disable all motion VFX (static highlights only).
     pub reduced_motion: bool,
     /// Do not auto-connect on startup; stay on the connect screen until
     /// the user presses Enter.
     pub manual_connect: bool,
     /// Play fully offline against a local bot; no websocket/server needed.
     pub offline: bool,
-    /// Skip the startup ASCII splash.
-    pub no_splash: bool,
     /// Optional external UCI engine binary.
     pub engine: Option<String>,
 }
@@ -159,7 +157,6 @@ pub fn parse_args() -> CliArgs {
     let mut reduced_motion = false;
     let mut pieces = None;
     let mut engine = None;
-    let mut no_splash = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -173,7 +170,6 @@ pub fn parse_args() -> CliArgs {
             "--engine" => engine = args.next(),
             "--manual-connect" => manual_connect = true,
             "--offline" => offline = true,
-            "--no-splash" => no_splash = true,
             s if s.starts_with("--server=") => server = Some(s["--server=".len()..].to_string()),
             s if s.starts_with("--username=") => {
                 username = Some(s["--username=".len()..].to_string())
@@ -194,7 +190,6 @@ pub fn parse_args() -> CliArgs {
         reduced_motion,
         manual_connect,
         offline,
-        no_splash,
         engine,
     }
 }
@@ -215,8 +210,6 @@ pub struct Config {
     pub manual_connect: bool,
     /// Play fully offline against a local bot; no websocket/server needed.
     pub offline: bool,
-    /// Skip the startup ASCII splash (also implied by --reduced-motion).
-    pub no_splash: bool,
     /// Optional external UCI engine binary for the offline opponent.
     pub engine: Option<String>,
 }
@@ -295,7 +288,6 @@ pub fn load_config() -> Result<Config, ConfigError> {
         version,
         manual_connect: cli.manual_connect,
         offline: cli.offline,
-        no_splash: cli.no_splash || cli.reduced_motion || cli.offline,
         engine: cli.engine,
     })
 }

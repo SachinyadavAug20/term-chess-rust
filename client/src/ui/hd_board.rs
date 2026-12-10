@@ -228,24 +228,6 @@ fn state_hash(model: &Model, flipped: bool) -> u64 {
     push(&mut h, flipped as u8);
     // Check state.
     push(&mut h, model.board.in_check as u8);
-    // Active move-flash (short-lived slide frame).
-    let flashing = model
-        .board
-        .move_flash_at
-        .map(|t| t.elapsed().as_millis() < 180)
-        .unwrap_or(false);
-    push(&mut h, flashing as u8);
-    if flashing {
-        push(
-            &mut h,
-            model.board.move_flash_from.map(|s| s.0).unwrap_or(0xFE),
-        );
-        push(
-            &mut h,
-            model.board.move_flash_to.map(|s| s.0).unwrap_or(0xFD),
-        );
-    }
-
     h
 }
 
@@ -333,17 +315,6 @@ fn composite_into(canvas: &mut RgbaImage, model: &Model, flipped: bool, palette:
         let Some(piece) = board.piece_at(sq) else {
             continue;
         };
-        // Skip the piece being slid during an active move animation so the
-        // animation layer can draw it at its interpolated position.
-        if Some(sq) == model.board.move_flash_from
-            && model
-                .board
-                .move_flash_at
-                .map(|t| t.elapsed().as_millis() < 180)
-                .unwrap_or(false)
-        {
-            continue;
-        }
         let side = if piece.color == Color::White {
             Side::White
         } else {
@@ -495,7 +466,6 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
-            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
@@ -608,12 +578,11 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
-            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
-        model.board.my_color = Some(Color::White);
-        model.board.side_to_move = Color::White;
+        model.board.my_color = Some(crate::chess::board::Color::White);
+        model.board.side_to_move = crate::chess::board::Color::White;
         model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
         let palette = model.board.board_skin.palette();
 
@@ -678,12 +647,11 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
-            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
-        model.board.my_color = Some(Color::White);
-        model.board.side_to_move = Color::White;
+        model.board.my_color = Some(crate::chess::board::Color::White);
+        model.board.side_to_move = crate::chess::board::Color::White;
         model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
         let palette = model.board.board_skin.palette();
 
@@ -737,12 +705,11 @@ mod tests {
             manual_connect: false,
             offline: true,
             reduced_motion: false,
-            no_splash: false,
             engine: None,
         };
         let mut model = Model::new(config);
-        model.board.my_color = Some(Color::White);
-        model.board.side_to_move = Color::White;
+        model.board.my_color = Some(crate::chess::board::Color::White);
+        model.board.side_to_move = crate::chess::board::Color::White;
         model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
         let palette = model.board.board_skin.palette();
 
