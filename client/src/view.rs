@@ -19,19 +19,27 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
         return;
     }
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(area);
-    let main_area = chunks[0];
-    let footer_area = chunks[1];
-
     match model.screen {
-        Screen::Connect => render_connect(buf, main_area, model, theme),
-        Screen::Lobby => lobby::render(buf, main_area, model, theme),
-        Screen::Match => render_match(buf, main_area, model, theme),
+        Screen::Connect => render_connect(buf, area, model, theme),
+        Screen::Lobby => lobby::render(buf, area, model, theme),
+        Screen::Match => render_match(buf, area, model, theme),
     }
-    status::render(buf, footer_area, model, theme, 0);
+    // One-line status footer at the very bottom.
+    let footer_y = area.bottom().saturating_sub(1);
+    if footer_y >= area.top() {
+        status::render(
+            buf,
+            Rect {
+                x: area.left(),
+                y: footer_y,
+                width: area.width,
+                height: 1,
+            },
+            model,
+            theme,
+            0,
+        );
+    }
 }
 
 /// The match screen: board on the left, sidebar on the right, never
@@ -44,7 +52,15 @@ fn render_match(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) 
             .areas(area);
 
     board::BoardWidget::render(buf, board_pane, model, theme);
-    render_sidebar(buf, sidebar_pane, model, theme);
+    // Sidebar ends one line above the status footer.
+    let sidebar_h = area.height.saturating_sub(1);
+    let sidebar_area = Rect {
+        x: sidebar_pane.x,
+        y: sidebar_pane.y,
+        width: sidebar_pane.width,
+        height: sidebar_h,
+    };
+    render_sidebar(buf, sidebar_area, model, theme);
 }
 
 /// The right sidebar: opponent card, moves card (or inline contextual card),
@@ -55,7 +71,11 @@ fn render_sidebar(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette
     // Row heights: opponent (4), content (min), you (4).
     let [opp_area, content_area, you_area] = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(4), Constraint::Min(0), Constraint::Length(4)])
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Min(0),
+            Constraint::Length(4),
+        ])
         .areas(area);
 
     render_opponent_card(buf, opp_area, model, theme);
@@ -102,12 +122,10 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
     block.render(area, buf);
 
     let material = b.material_lead(opp_color);
-    let advantage = if material > 0 {
-        format!(" +{}", material / 100)
-    } else if material < 0 {
-        format!(" {}", material / 100)
-    } else {
-        String::new()
+    let advantage = match material.cmp(&0) {
+        std::cmp::Ordering::Greater => format!(" +{}", material / 100),
+        std::cmp::Ordering::Less => format!(" {}", material / 100),
+        std::cmp::Ordering::Equal => String::new(),
     };
 
     let thinking = if b.local_bot_active && b.bot_thinking && b.game_over.is_none() {
@@ -117,28 +135,47 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
     };
 
     let row1 = Line::from(vec![
-        Span::styled(format!(" {name}"), theme.style(Role::Fg).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!(" {name}"),
+            theme.style(Role::Fg).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             " ".repeat(
-                (inner.width as usize).saturating_sub(2).saturating_sub(name.len() + 4)
+                (inner.width as usize)
+                    .saturating_sub(2)
+                    .saturating_sub(name.len() + 4),
             ),
             theme.style(Role::Muted),
         ),
         Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
     ]);
-    let row2 = Line::from(vec![
-        Span::styled(
-            format!("{advantage}{thinking}"),
-            if material > 0 {
-                theme.style(Role::Warn).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Role::Muted)
-            },
-        ),
-    ]);
+    let row2 = Line::from(vec![Span::styled(
+        format!("{advantage}{thinking}"),
+        if material > 0 {
+            theme.style(Role::Warn).add_modifier(Modifier::BOLD)
+        } else {
+            theme.style(Role::Muted)
+        },
+    )]);
     if inner.height >= 2 {
-        row1.render(Rect { x: inner.left(), y: inner.top(), width: inner.width, height: 1 }, buf);
-        row2.render(Rect { x: inner.left(), y: inner.top() + 1, width: inner.width, height: 1 }, buf);
+        row1.render(
+            Rect {
+                x: inner.left(),
+                y: inner.top(),
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
+        row2.render(
+            Rect {
+                x: inner.left(),
+                y: inner.top() + 1,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
     }
 }
 
@@ -150,15 +187,29 @@ fn render_promotion_card(buf: &mut Buffer, area: Rect, _model: &Model, theme: &U
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(theme.style(Role::Accent))
-        .title(Span::styled(" Promote ", theme.style(Role::Accent).add_modifier(ratatui::style::Modifier::BOLD)));
+        .title(Span::styled(
+            " Promote ",
+            theme
+                .style(Role::Accent)
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ));
     let inner = block.inner(area);
     block.render(area, buf);
 
-    let hint = Line::from(vec![
-        Span::styled("  [Q] Queen  [R] Rook  [B] Bishop  [N] Knight ", theme.style(Role::Fg)),
-    ]);
+    let hint = Line::from(vec![Span::styled(
+        "  [Q] Queen  [R] Rook  [B] Bishop  [N] Knight ",
+        theme.style(Role::Fg),
+    )]);
     if inner.height >= 1 {
-        hint.render(Rect { x: inner.left(), y: inner.top(), width: inner.width, height: 1 }, buf);
+        hint.render(
+            Rect {
+                x: inner.left(),
+                y: inner.top(),
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
     }
 }
 
@@ -173,28 +224,52 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
 
     let (title, border_color) = if is_timeout {
         let winner = if white_won { "White" } else { "Black" };
-        (format!("Time out · {winner} wins on time"), RtColor::Rgb(0xF5, 0x9E, 0x0B))
+        (
+            format!("Time out · {winner} wins on time"),
+            RtColor::Rgb(0xF5, 0x9E, 0x0B),
+        )
     } else if go.reason.contains("checkmate") {
         let winner = if white_won { "White" } else { "Black" };
-        (format!("Checkmate · {winner} wins"), RtColor::Rgb(0xEF, 0x44, 0x44))
+        (
+            format!("Checkmate · {winner} wins"),
+            RtColor::Rgb(0xEF, 0x44, 0x44),
+        )
     } else if go.reason.contains("stalemate") {
-        ("Stalemate · Draw".to_string(), RtColor::Rgb(0xF5, 0x9E, 0x0B))
+        (
+            "Stalemate · Draw".to_string(),
+            RtColor::Rgb(0xF5, 0x9E, 0x0B),
+        )
     } else {
-        ("Draw · Insufficient material".to_string(), RtColor::Rgb(0x6B, 0x72, 0x80))
+        (
+            "Draw · Insufficient material".to_string(),
+            RtColor::Rgb(0x6B, 0x72, 0x80),
+        )
     };
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(theme.style(Role::Error).fg(border_color))
-        .title(Span::styled(" Game Over ", theme.style(Role::Error).fg(border_color).add_modifier(Modifier::BOLD)));
+        .title(Span::styled(
+            " Game Over ",
+            theme
+                .style(Role::Error)
+                .fg(border_color)
+                .add_modifier(Modifier::BOLD),
+        ));
     let inner = block.inner(area);
     block.render(area, buf);
 
     let final_move = go.final_move.as_deref().unwrap_or("—");
     let lines: Vec<Line> = vec![
-        Line::from(Span::styled(format!(" {title}"), theme.style(Role::Fg).add_modifier(Modifier::BOLD))),
-        Line::from(Span::styled(format!(" Final move: {final_move}"), theme.style(Role::Muted))),
+        Line::from(Span::styled(
+            format!(" {title}"),
+            theme.style(Role::Fg).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            format!(" Final move: {final_move}"),
+            theme.style(Role::Muted),
+        )),
         Line::from(""),
         Line::from(Span::styled(
             "  [r] Rematch  [m] Menu  [q] Quit",
@@ -206,7 +281,15 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
         if yy >= inner.bottom() {
             break;
         }
-        line.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        line.render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
         yy += 1;
     }
 }
@@ -238,12 +321,10 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
     block.render(area, buf);
 
     let material = b.material_lead(my_color);
-    let advantage = if material > 0 {
-        format!(" +{}", material / 100)
-    } else if material < 0 {
-        format!(" {}", material / 100)
-    } else {
-        String::new()
+    let advantage = match material.cmp(&0) {
+        std::cmp::Ordering::Greater => format!(" +{}", material / 100),
+        std::cmp::Ordering::Less => format!(" {}", material / 100),
+        std::cmp::Ordering::Equal => String::new(),
     };
 
     let turn_text = if is_turn {
@@ -256,24 +337,41 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
 
     let row1 = Line::from(vec![
         Span::styled(" you", theme.style(Role::Fg).add_modifier(Modifier::BOLD)),
-        Span::styled(" ".repeat(inner.width.saturating_sub(2).saturating_sub(5) as usize), theme.style(Role::Muted)),
+        Span::styled(
+            " ".repeat(inner.width.saturating_sub(2).saturating_sub(5) as usize),
+            theme.style(Role::Muted),
+        ),
         Span::styled(format!(" {clock}"), theme.style(Role::Accent)),
     ]);
-    let row2 = Line::from(vec![
-        Span::styled(
-            format!("{turn_text}{advantage}"),
-            if is_turn {
-                theme.style(Role::Success).add_modifier(Modifier::BOLD)
-            } else if b.in_check && b.game_over.is_none() {
-                theme.style(Role::Error).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Role::Muted)
-            },
-        ),
-    ]);
+    let row2 = Line::from(vec![Span::styled(
+        format!("{turn_text}{advantage}"),
+        if is_turn {
+            theme.style(Role::Success).add_modifier(Modifier::BOLD)
+        } else if b.in_check && b.game_over.is_none() {
+            theme.style(Role::Error).add_modifier(Modifier::BOLD)
+        } else {
+            theme.style(Role::Muted)
+        },
+    )]);
     if inner.height >= 2 {
-        row1.render(Rect { x: inner.left(), y: inner.top(), width: inner.width, height: 1 }, buf);
-        row2.render(Rect { x: inner.left(), y: inner.top() + 1, width: inner.width, height: 1 }, buf);
+        row1.render(
+            Rect {
+                x: inner.left(),
+                y: inner.top(),
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
+        row2.render(
+            Rect {
+                x: inner.left(),
+                y: inner.top() + 1,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
     }
 }
 

@@ -22,7 +22,6 @@ fn bench_board_render() {
         manual_connect: false,
         offline: false,
         reduced_motion: false,
-        no_splash: false,
         engine: None,
     };
     let mut model = Model::new(config);

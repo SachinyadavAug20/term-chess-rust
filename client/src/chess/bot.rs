@@ -147,6 +147,75 @@ impl OfflineBot {
         Some(pool[idx])
     }
 
+    /// Pick a move via numerically stable Softmax with Temperature (in cp).
+    /// Scores every legal move with alpha-beta at `depth`, then samples so the
+    /// bot plays human-like chess instead of an unbeatable wall or random
+    /// blunders.
+    pub fn pick_softmax_move(&mut self, engine: &Engine, depth: u8, temp_cp: f32) -> Option<Move> {
+        let perspective = engine.turn();
+        let moves: Vec<Move> = engine.legal_moves();
+        if moves.is_empty() {
+            return None;
+        }
+        let mut scored: Vec<(i32, Move)> = Vec::with_capacity(moves.len());
+        for m in moves {
+            let Some(child) = play(&engine.pos, m) else {
+                continue;
+            };
+            let score = -negamax(
+                &child,
+                depth.saturating_sub(1) as i32,
+                -INF,
+                INF,
+                perspective,
+                1,
+                Personality::Generic,
+            );
+            scored.push((score, m));
+        }
+        if scored.is_empty() {
+            return None;
+        }
+        let best = scored.iter().map(|(s, _)| *s).max().unwrap();
+
+        // Deterministic near-best at very low temperature.
+        if temp_cp <= 10.0 {
+            let pool: Vec<Move> = scored
+                .iter()
+                .filter(|(s, _)| *s >= best - 25)
+                .map(|(_, m)| *m)
+                .collect();
+            return pool.into_iter().next();
+        }
+
+        // Ignore extreme blunders when the temperature is low.
+        let weights: Vec<f32> = scored
+            .iter()
+            .map(|(s, _)| {
+                if temp_cp < 60.0 && *s < best - 400 {
+                    0.0
+                } else {
+                    ((*s - best) as f32 / temp_cp).exp()
+                }
+            })
+            .collect();
+        let total: f32 = weights.iter().sum();
+        if total <= 0.0 {
+            return scored.into_iter().max_by_key(|(s, _)| *s).map(|(_, m)| m);
+        }
+
+        // Numerically stable cumulative sampling over the softmax weights.
+        let rng = self.next_rand();
+        let mut r = (rng as f64 / u64::MAX as f64) as f32 * total;
+        for (i, w) in weights.iter().enumerate() {
+            r -= w;
+            if r <= 0.0 {
+                return Some(scored[i].1);
+            }
+        }
+        Some(scored.last().unwrap().1)
+    }
+
     /// Enumerate all legal moves for `self.color` on `board`.
     pub fn legal_moves(&self, board: &Board) -> Vec<MoveCandidate> {
         let engine = Engine::from_fen_or_start(&board.to_simple_fen());

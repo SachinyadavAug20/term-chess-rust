@@ -43,15 +43,30 @@ pub struct BoardGeometry {
 /// small terminals. Cell geometry is always visually square (2:1 col:row).
 fn pick_cell_geometry(panel_w: u16, panel_h: u16) -> CellGeom {
     if panel_w >= 100 && panel_h >= 50 {
-        CellGeom { cell_w: 12, cell_h: 6 }
+        CellGeom {
+            cell_w: 12,
+            cell_h: 6,
+        }
     } else if panel_w >= 84 && panel_h >= 42 {
-        CellGeom { cell_w: 10, cell_h: 5 }
+        CellGeom {
+            cell_w: 10,
+            cell_h: 5,
+        }
     } else if panel_w >= 68 && panel_h >= 34 {
-        CellGeom { cell_w: 8, cell_h: 4 }
+        CellGeom {
+            cell_w: 8,
+            cell_h: 4,
+        }
     } else if panel_w >= 52 && panel_h >= 26 {
-        CellGeom { cell_w: 6, cell_h: 3 }
+        CellGeom {
+            cell_w: 6,
+            cell_h: 3,
+        }
     } else {
-        CellGeom { cell_w: 4, cell_h: 2 }
+        CellGeom {
+            cell_w: 4,
+            cell_h: 2,
+        }
     }
 }
 
@@ -95,8 +110,16 @@ pub fn square_rect(panel: Rect, model: &Model, sq: Square) -> Option<Rect> {
     }
     let display_file = sq.file();
     let display_rank = sq.rank();
-    let file = if g.flipped { 7 - display_file } else { display_file };
-    let rank = if g.flipped { display_rank } else { 7 - display_rank };
+    let file = if g.flipped {
+        7 - display_file
+    } else {
+        display_file
+    };
+    let rank = if g.flipped {
+        display_rank
+    } else {
+        7 - display_rank
+    };
     Some(Rect {
         x: g.board_x + file as u16 * g.cell_w,
         y: g.board_y + rank as u16 * g.cell_h,
@@ -111,7 +134,10 @@ pub fn square_at(panel: Rect, model: &Model, col: u16, row: u16) -> Option<Squar
     if g.cell_w == 0 || g.cell_h == 0 {
         return None;
     }
-    if col < g.board_x || col >= g.board_x + g.board_w || row < g.board_y || row >= g.board_y + g.board_h
+    if col < g.board_x
+        || col >= g.board_x + g.board_w
+        || row < g.board_y
+        || row >= g.board_y + g.board_h
     {
         return None;
     }
@@ -239,7 +265,12 @@ impl BoardWidget {
                     theme.style(Role::Muted),
                 )))
                 .render(
-                    Rect { x: cx, y, width: 1, height: 1 },
+                    Rect {
+                        x: cx,
+                        y,
+                        width: 1,
+                        height: 1,
+                    },
                     buf,
                 );
             }
@@ -256,7 +287,12 @@ impl BoardWidget {
                     theme.style(Role::Muted),
                 )))
                 .render(
-                    Rect { x: g.board_x - 3, y: left_y, width: 2, height: 1 },
+                    Rect {
+                        x: g.board_x - 3,
+                        y: left_y,
+                        width: 2,
+                        height: 1,
+                    },
                     buf,
                 );
             }
@@ -268,7 +304,12 @@ impl BoardWidget {
                     theme.style(Role::Muted),
                 )))
                 .render(
-                    Rect { x: right_x, y: left_y, width: 2, height: 1 },
+                    Rect {
+                        x: right_x,
+                        y: left_y,
+                        width: 2,
+                        height: 1,
+                    },
                     buf,
                 );
             }
@@ -289,11 +330,19 @@ impl BoardWidget {
                 let y = g.board_y + rank as u16 * g.cell_h;
 
                 let is_light = (display_rank + display_file) % 2 == 0;
-                let base = if is_light { palette.light } else { palette.dark };
+                let base = if is_light {
+                    palette.light
+                } else {
+                    palette.dark
+                };
                 let mut bg = rgb(theme, base);
 
                 if last_move_from == Some(square) || last_move_to == Some(square) {
-                    let lm = if is_light { palette.last_move_light } else { palette.last_move_dark };
+                    let lm = if is_light {
+                        palette.last_move_light
+                    } else {
+                        palette.last_move_dark
+                    };
                     bg = rgb(theme, lm);
                 }
                 if in_check && king_square(model) == Some(square) {
@@ -309,13 +358,23 @@ impl BoardWidget {
                 let bg_style = theme.style(Role::Bg).bg(bg);
                 for dy in 0..g.cell_h {
                     Line::from(Span::styled(" ".repeat(g.cell_w as usize), bg_style)).render(
-                        Rect { x, y: y + dy, width: g.cell_w, height: 1 },
+                        Rect {
+                            x,
+                            y: y + dy,
+                            width: g.cell_w,
+                            height: 1,
+                        },
                         buf,
                     );
                 }
 
                 if let Some(piece) = piece_at(model, square) {
-                    let cell_rect = Rect { x, y, width: g.cell_w, height: g.cell_h };
+                    let cell_rect = Rect {
+                        x,
+                        y,
+                        width: g.cell_w,
+                        height: g.cell_h,
+                    };
                     match piece_style {
                         PieceStyle::Pixel => {
                             render_piece_to_square(buf, cell_rect, &piece, bg, theme);
@@ -351,7 +410,12 @@ impl BoardWidget {
                         let dy = y + g.cell_h / 2;
                         Paragraph::new(Span::styled(dot, theme.style(Role::Fg).fg(color).bg(bg)))
                             .render(
-                                Rect { x: dx, y: dy, width: 1, height: 1 },
+                                Rect {
+                                    x: dx,
+                                    y: dy,
+                                    width: 1,
+                                    height: 1,
+                                },
                                 buf,
                             );
                     }
@@ -379,7 +443,12 @@ impl BoardWidget {
                     theme.style(Role::Muted),
                 )))
                 .render(
-                    Rect { x: cx, y, width: 1, height: 1 },
+                    Rect {
+                        x: cx,
+                        y,
+                        width: 1,
+                        height: 1,
+                    },
                     buf,
                 );
             }
@@ -420,7 +489,10 @@ fn render_status_line(
     let y = g.board_y.saturating_add(g.board_h).saturating_add(2);
     if y >= inner.top() && y < inner.bottom() && x < inner.right() {
         let style = if in_check {
-            theme.style(Role::Error).fg(RtColor::Rgb(0xEF, 0x44, 0x44)).add_modifier(Modifier::BOLD)
+            theme
+                .style(Role::Error)
+                .fg(RtColor::Rgb(0xEF, 0x44, 0x44))
+                .add_modifier(Modifier::BOLD)
         } else {
             theme.style(Role::Highlight)
         };

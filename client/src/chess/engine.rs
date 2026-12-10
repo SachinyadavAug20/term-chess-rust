@@ -300,6 +300,21 @@ impl Engine {
     pub fn fullmoves(&self) -> u32 {
         u32::from(self.pos.fullmoves())
     }
+
+    /// Half-move clock: plies since the last pawn move or capture.
+    pub fn halfmoves(&self) -> u32 {
+        self.pos.halfmoves()
+    }
+
+    /// Evaluation in centipawns from the side-to-move's point of view
+    /// (positive = side to move ahead). Pure material balance.
+    pub fn eval_cp(&self) -> i32 {
+        let bal = self.material_balance();
+        match self.turn() {
+            Color::White => bal,
+            Color::Black => -bal,
+        }
+    }
 }
 
 impl Default for Engine {

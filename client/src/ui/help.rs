@@ -59,17 +59,22 @@ pub fn render_help(buf: &mut Buffer, area: Rect, theme: &UiPalette) {
         ]));
     }
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Press ? or Esc to close",
-        hint,
-    )));
+    lines.push(Line::from(Span::styled("Press ? or Esc to close", hint)));
 
     let mut yy = inner.top();
     for line in lines {
         if yy >= inner.bottom() {
             break;
         }
-        line.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        line.render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
         yy += 1;
     }
     let _ = Paragraph::new("");

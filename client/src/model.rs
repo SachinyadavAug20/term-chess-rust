@@ -87,8 +87,8 @@ pub struct LobbyModel {
 /// Terminal game state. `None` while the game is live.
 #[derive(Debug, Clone, Default)]
 pub struct GameOverModel {
-    pub result: String,    // "white_win" | "black_win" | "draw" | "timeout"
-    pub reason: String,    // "checkmate" | "stalemate" | "insufficient material" | "timed out"
+    pub result: String,
+    pub reason: String,
     pub final_move: Option<String>,
 }
 
@@ -103,10 +103,8 @@ pub struct BoardModel {
     pub last_move_from: Option<Square>,
     pub last_move_to: Option<Square>,
     pub in_check: bool,
-    /// Transient illegal-move flash message.
     pub error_flash: Option<String>,
     pub error_flash_at: Option<Instant>,
-    /// Awaiting the player's promotion choice (Q/R/B/N).
     pub pending_promotion: Option<(Square, Square)>,
     pub clocks_white_ms: i32,
     pub clocks_black_ms: i32,
@@ -117,23 +115,15 @@ pub struct BoardModel {
     pub side_to_move: Color,
     pub opponent_is_bot: bool,
     pub opponent_name: String,
-    /// True while the bot thread is actively searching.
     pub bot_thinking: bool,
-    /// Set when playing a local offline bot match.
     pub local_bot_active: bool,
-    /// The legend the local bot is playing as.
     pub local_bot_legend: String,
-    /// Receiver for the non-blocking offline bot's chosen move (None when not searching).
     pub bot_move_rx: Option<std::sync::mpsc::Receiver<MoveCandidate>>,
     /// Move history in SAN.
     pub move_history: Vec<String>,
-    /// Active board skin (cycled with `s`).
     pub board_skin: BoardSkin,
-    /// Square-typing state: first char (file) typed while waiting for rank.
     pub square_typing_file: Option<char>,
-    /// Move input buffer for two-char square entry (file + rank).
     pub move_input: String,
-    /// Set the instant the game ended; None while playing.
     pub game_over: Option<GameOverModel>,
 }
 
@@ -176,14 +166,12 @@ impl BoardModel {
         crate::chess::board::parse_fen(&self.fen).unwrap_or_default()
     }
 
-    /// Is the local player to move and the game not over?
     pub fn my_turn(&self) -> bool {
         self.game_over.is_none()
             && self.my_color.is_some()
             && self.side_to_move == self.my_color.unwrap()
     }
 
-    /// Material lead for `color` (positive = ahead), in centipawns.
     pub fn material_lead(&self, color: Color) -> i32 {
         let engine = crate::chess::engine::Engine::from_fen_or_start(&self.fen);
         let bal = engine.material_balance();
@@ -194,8 +182,8 @@ impl BoardModel {
     }
 }
 
-// Clone manually: `bot_move_rx` (an mpsc::Receiver) is not Clone, so it is
-// reset to None on copy.
+// Clone manually: `bot_move_rx` / `cpl_worker_rx` (mpsc::Receiver) is not
+// Clone, so it is reset to None on copy.
 impl Clone for BoardModel {
     fn clone(&self) -> Self {
         Self {

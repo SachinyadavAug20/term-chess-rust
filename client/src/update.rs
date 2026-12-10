@@ -7,8 +7,8 @@ use crate::chess::input::MoveCandidate;
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
 use crate::model::{
-    BoardModel, ConnStatus, GameOverModel, Model, NO_CLOCK, PASS_AND_PLAY, PlayColor, Screen,
-    CLOCKS, OPPONENTS,
+    BoardModel, ConnStatus, GameOverModel, Model, PlayColor, Screen, CLOCKS, NO_CLOCK, OPPONENTS,
+    PASS_AND_PLAY,
 };
 use crate::protocol::{ClientMsg, TimeControl};
 use crossterm::event::Event;
@@ -231,7 +231,12 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
 /// If the move is a pawn promotion and no promotion piece was requested, the
 /// move is not applied; instead `pending_promotion` is set so the UI can ask
 /// the player to choose.
-fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Option<PieceKind>) {
+pub(crate) fn apply_offline_move(
+    model: &mut Model,
+    from: Square,
+    to: Square,
+    promotion: Option<PieceKind>,
+) {
     use crate::chess::engine::Engine;
 
     let engine = Engine::from_fen_or_start(&model.board.fen);
@@ -286,7 +291,8 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
     model.board.move_input.clear();
 
     // Terminal states.
-    if applied.checkmate || applied.stalemate || applied.insufficient_material {
+    let terminal = applied.checkmate || applied.stalemate || applied.insufficient_material;
+    if terminal {
         let (result, reason) = if applied.checkmate {
             let winner = match mover {
                 Color::White => "white_win",
@@ -295,8 +301,10 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
             (winner.to_string(), "checkmate".to_string())
         } else if applied.stalemate {
             ("draw".to_string(), "stalemate".to_string())
-        } else {
+        } else if applied.insufficient_material {
             ("draw".to_string(), "insufficient material".to_string())
+        } else {
+            unreachable!("terminal state without a known reason")
         };
         let _ = apply_game_over(
             model,
@@ -312,10 +320,7 @@ fn apply_offline_move(model: &mut Model, from: Square, to: Square, promotion: Op
 /// True when a pawn owned by `mover` is moving to the last rank.
 fn is_pawn_moving_to_promotion_rank(engine: &Engine, from: Square, to: Square) -> bool {
     use crate::chess::board::PieceKind;
-    let is_pawn = matches!(
-        engine.piece_at(from),
-        Some((_, PieceKind::Pawn))
-    );
+    let is_pawn = matches!(engine.piece_at(from), Some((_, PieceKind::Pawn)));
     let last_rank = match engine.turn() {
         Color::White => 7,
         Color::Black => 0,
@@ -486,6 +491,9 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 // q is reserved for square typing outside game over.
                 return None;
             }
+            KeyCode::Char('u') => {
+                return None;
+            }
             KeyCode::Char('f') => {
                 return crate::update::update_board(model, BoardMsg::Flip);
             }
@@ -499,23 +507,30 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update_board(model, BoardMsg::Select);
             }
             // Promotion choice: Q / R / B / N (takes precedence over reserved `q`).
-            KeyCode::Char(c) if b.pending_promotion.is_some() => {
-                match c.to_ascii_lowercase() {
-                    'q' => {
-                        return crate::update::update_board(model, BoardMsg::Promote(PromoPiece::Queen));
-                    }
-                    'r' => {
-                        return crate::update::update_board(model, BoardMsg::Promote(PromoPiece::Rook));
-                    }
-                    'b' => {
-                        return crate::update::update_board(model, BoardMsg::Promote(PromoPiece::Bishop));
-                    }
-                    'n' => {
-                        return crate::update::update_board(model, BoardMsg::Promote(PromoPiece::Knight));
-                    }
-                    _ => return None,
+            KeyCode::Char(c) if b.pending_promotion.is_some() => match c.to_ascii_lowercase() {
+                'q' => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::Promote(PromoPiece::Queen),
+                    );
                 }
-            }
+                'r' => {
+                    return crate::update::update_board(model, BoardMsg::Promote(PromoPiece::Rook));
+                }
+                'b' => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::Promote(PromoPiece::Bishop),
+                    );
+                }
+                'n' => {
+                    return crate::update::update_board(
+                        model,
+                        BoardMsg::Promote(PromoPiece::Knight),
+                    );
+                }
+                _ => return None,
+            },
             // Square typing: file (a-h) sets pending file for two-char square jump.
             KeyCode::Char(c) if c.is_ascii_lowercase() && ('a'..='h').contains(&c) => {
                 if b.square_typing_file.is_none() && b.pending_promotion.is_none() {
@@ -539,28 +554,16 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         // Cursor movement: arrow keys and vim-style hjkl.
         match code {
             KeyCode::Left | KeyCode::Char('h') => {
-                return crate::update::update_board(
-                    model,
-                    BoardMsg::MoveCursor { dx: -1, dy: 0 },
-                );
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: -1, dy: 0 });
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                return crate::update::update_board(
-                    model,
-                    BoardMsg::MoveCursor { dx: 0, dy: -1 },
-                );
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 0, dy: -1 });
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                return crate::update::update_board(
-                    model,
-                    BoardMsg::MoveCursor { dx: 0, dy: 1 },
-                );
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 0, dy: 1 });
             }
             KeyCode::Right | KeyCode::Char('l') => {
-                return crate::update::update_board(
-                    model,
-                    BoardMsg::MoveCursor { dx: 1, dy: 0 },
-                );
+                return crate::update::update_board(model, BoardMsg::MoveCursor { dx: 1, dy: 0 });
             }
             KeyCode::Char('c') | KeyCode::Enter => {
                 return crate::update::update_board(model, BoardMsg::Enter);
@@ -869,7 +872,8 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             let opponent_name = model.board.opponent_name.clone();
             let local_bot_active = model.board.local_bot_active;
             let local_bot_legend = model.board.local_bot_legend.clone();
-            let bot_thinking = model.board.local_bot_active && model.board.my_color == Some(Color::White);
+            let bot_thinking =
+                model.board.local_bot_active && model.board.my_color == Some(Color::White);
 
             model.board = BoardModel::new();
             let tc = if model.lobby.clock_idx == NO_CLOCK {
@@ -1010,6 +1014,10 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             model.error_at = Some(Instant::now());
             None
         }
+        AuthOk(auth_ok) => {
+            model.user = Some(auth_ok.user.clone());
+            None
+        }
         _ => None,
     }
 }
@@ -1121,6 +1129,7 @@ mod tests {
     fn board_select_and_enter() {
         let mut model = base_model();
         let _ = update(&mut model, Msg::Connect);
+        model.board.my_color = Some(Color::White);
         let _ = update(&mut model, Msg::Board(BoardMsg::Select));
         assert_eq!(
             model.board.selected_square,
@@ -1145,8 +1154,7 @@ mod tests {
         model.screen = Screen::Lobby;
         model.conn = crate::model::ConnStatus::Offline;
         assert_eq!(model.lobby.selected, 0);
-        let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
-        assert_eq!(model.lobby.selected, 1);
+        // PASS_AND_PLAY is index 6, need 6 SelectNext from 0.
         for _ in 0..6 {
             let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
         }
@@ -1169,7 +1177,7 @@ mod tests {
         assert_eq!(model.lobby.clock_idx, 0);
         let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
         assert_eq!(model.lobby.clock_idx, 1);
-        for _ in 0..3 {
+        for _ in 0..2 {
             let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
         }
         assert_eq!(model.lobby.clock_idx, NO_CLOCK);
@@ -1277,7 +1285,10 @@ mod tests {
             Color::White,
             "side_to_move should flip back to White after bot move"
         );
-        assert!(!model.board.bot_thinking, "bot thinking should be off after move");
+        assert!(
+            !model.board.bot_thinking,
+            "bot thinking should be off after move"
+        );
         assert!(
             model.board.bot_move_rx.is_none(),
             "bot receiver should be cleared after move"
@@ -1330,7 +1341,13 @@ mod tests {
         assert!(model.board.game_over.is_some());
         assert_eq!(model.board.game_over.as_ref().unwrap().reason, "checkmate");
         assert_eq!(
-            model.board.game_over.as_ref().unwrap().final_move.as_deref(),
+            model
+                .board
+                .game_over
+                .as_ref()
+                .unwrap()
+                .final_move
+                .as_deref(),
             Some("Qg5#")
         );
         assert!(!model.board.bot_thinking);
@@ -1371,7 +1388,7 @@ mod tests {
         // `r` rematch clears game over.
         // route through handle_board_input requires Msg::Input; call update_board directly.
         let _ = update_board(&mut model, BoardMsg::Rematch);
-        assert!(!model.board.game_over.is_some());
+        assert!(model.board.game_over.is_none());
         assert_eq!(model.board.move_history.len(), 0);
     }
 

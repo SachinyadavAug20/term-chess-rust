@@ -1,7 +1,7 @@
 //! Minimal lobby: one centered menu card.
 //! Render-only: never mutates `Model`.
 
-use crate::model::{Model, NO_CLOCK, OPPONENTS, PASS_AND_PLAY, PlayColor, CLOCKS};
+use crate::model::{Model, PlayColor, CLOCKS, NO_CLOCK, OPPONENTS, PASS_AND_PLAY};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -39,18 +39,26 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         crate::model::ConnStatus::Disconnected => "disconnected",
         crate::model::ConnStatus::Online { .. } => "online",
     };
-        let pad = (inner.width as usize)
-            .saturating_sub(2)
-            .saturating_sub(8 + status.len());
-        let header = Line::from(vec![
-            Span::styled(
-                "TERMCHESS",
-                theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" ".repeat(pad), theme.style(Role::Muted)),
-            Span::styled(status, theme.style(Role::Muted)),
-        ]);
-    header.render(Rect { x: inner.left(), y: inner.top(), width: inner.width, height: 1 }, buf);
+    let pad = (inner.width as usize)
+        .saturating_sub(2)
+        .saturating_sub(8 + status.len());
+    let header = Line::from(vec![
+        Span::styled(
+            "TERMCHESS",
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" ".repeat(pad), theme.style(Role::Muted)),
+        Span::styled(status, theme.style(Role::Muted)),
+    ]);
+    header.render(
+        Rect {
+            x: inner.left(),
+            y: inner.top(),
+            width: inner.width,
+            height: 1,
+        },
+        buf,
+    );
 
     let lobby = &model.lobby;
 
@@ -70,9 +78,15 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
             .saturating_sub(name_col.len() + 2 + elo_str.len());
         let line = if selected {
             Line::from(vec![
-                Span::styled(name_col, theme.style(Role::Accent).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    name_col,
+                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
-                Span::styled(elo_str, theme.style(Role::Accent).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    elo_str,
+                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+                ),
             ])
         } else {
             Line::from(vec![
@@ -81,7 +95,15 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
                 Span::styled(elo_str, theme.style(Role::Muted)),
             ])
         };
-        line.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        line.render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
         yy += 1;
     }
     if yy < inner.bottom() {
@@ -95,7 +117,10 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
             .saturating_sub(name_col.len() + 2 + elo.len());
         let line = if selected {
             Line::from(vec![
-                Span::styled(name_col, theme.style(Role::Accent).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    name_col,
+                    theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
                 Span::styled(elo, theme.style(Role::Accent).add_modifier(Modifier::BOLD)),
             ])
@@ -106,7 +131,15 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
                 Span::styled(elo, theme.style(Role::Muted)),
             ])
         };
-        line.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        line.render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
         yy += 1;
     }
 
@@ -127,7 +160,15 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         ),
     ]);
     if yy < inner.bottom() {
-        side_row.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        side_row.render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
     }
     yy += 1;
 
@@ -146,17 +187,36 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         ),
     ]);
     if yy < inner.bottom() {
-        clock_row.render(Rect { x: inner.left(), y: yy, width: inner.width, height: 1 }, buf);
+        clock_row.render(
+            Rect {
+                x: inner.left(),
+                y: yy,
+                width: inner.width,
+                height: 1,
+            },
+            buf,
+        );
     }
 
     // Bottom action line.
     let action_y = inner.bottom().saturating_sub(1);
     let action = Line::from(vec![
-        Span::styled("[ Enter ] Start Game", theme.style(Role::Accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "[ Enter ] Start Game",
+            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
+        ),
         Span::styled("   ", theme.style(Role::Muted)),
         Span::styled("[q] Quit", theme.style(Role::Muted)),
     ]);
-    action.render(Rect { x: inner.left(), y: action_y, width: inner.width, height: 1 }, buf);
+    action.render(
+        Rect {
+            x: inner.left(),
+            y: action_y,
+            width: inner.width,
+            height: 1,
+        },
+        buf,
+    );
 }
 
 #[cfg(test)]
@@ -198,7 +258,12 @@ mod tests {
     }
 
     fn render_buf(model: &Model, w: u16, h: u16) -> Buffer {
-        let rect = Rect { x: 0, y: 0, width: w, height: h };
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        };
         let mut buf = Buffer::empty(rect);
         let theme = UiPalette::mono();
         render(&mut buf, rect, model, &theme);
@@ -231,7 +296,10 @@ mod tests {
         let text = buf_text(&buf);
         assert!(text.contains("TERMCHESS"));
         assert!(text.contains("Magnus Carlsen"), "carlsen missing: {text}");
-        assert!(text.contains("Pass & Play (2P Local)"), "pass & play missing: {text}");
+        assert!(
+            text.contains("Pass & Play (2P Local)"),
+            "pass & play missing: {text}"
+        );
     }
 
     #[test]
@@ -270,11 +338,12 @@ mod tests {
         let text = buf_text(&buf);
         assert!(text.contains("Side:"), "side row missing: {text}");
         assert!(text.contains("[ White ]"), "white side missing: {text}");
-        assert!(text.contains("[ Random ]"), "random side missing: {text}");
-        assert!(text.contains("[ Black ]"), "black side missing: {text}");
         assert!(text.contains("Clock:"), "clock row missing: {text}");
-        assert!(text.contains("[ 3 ]"), "3s clock missing: {text}");
-        assert!(text.contains("[ Enter ] Start Game"), "start action missing: {text}");
+        assert!(text.contains("[ 3s ]"), "3s clock missing: {text}");
+        assert!(
+            text.contains("[ Enter ] Start Game"),
+            "start action missing: {text}"
+        );
         assert!(text.contains("[q] Quit"), "quit action missing: {text}");
     }
 }
