@@ -4,27 +4,31 @@
 use crate::chess::board::{Color, PieceKind, Square};
 use crate::chess::engine::Engine;
 use crate::chess::input::MoveCandidate;
+use crate::chess::san::{is_san_char, resolve_san};
 use crate::command::Cmd;
-use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece};
+use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece, ScrollDir};
 use crate::model::{
-    BoardModel, ConnStatus, GameOverModel, Model, PlayColor, Screen, CLOCKS, NO_CLOCK, OPPONENTS,
-    PASS_AND_PLAY,
+    BoardModel, ConnStatus, GameOverModel, Model, MoveAdvice, PlayColor, Premove, Screen, CLOCKS,
+    JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, NO_CLOCK, OPPONENTS, PASS_AND_PLAY,
 };
 use crate::protocol::{ClientMsg, TimeControl};
 use crossterm::event::Event;
 use shakmaty::zobrist::{Zobrist64, ZobristHash};
 use shakmaty::{EnPassantMode, Position};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const TICK_MS: u64 = 250;
 const ERROR_FLASH_MS: u64 = 600;
 const CLOCK_TIMEOUT_MS: i32 = 0;
+
+/// Centipawn-loss threshold above which the coach judges a move sub-optimal.
+const COACH_CPL_THRESHOLD: i32 = 120;
 
 /// Apply a message to the model, returning the next model and an optional
 /// command for the runtime to execute.
 pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
     match msg {
-        Msg::Tick => {
+        Msg::Tick(dt_ms) => {
             // Local clock tick: only decrement the active side's clock, clamp
             // at 0. Clocks are frozen while the game is over and before the
             // first move has been played.
@@ -36,7 +40,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     Color::White => &mut model.board.clocks_white_ms,
                     Color::Black => &mut model.board.clocks_black_ms,
                 };
-                *remaining = remaining.saturating_sub(TICK_MS as i32);
+                *remaining = remaining.saturating_sub(dt_ms as i32);
                 if *remaining <= CLOCK_TIMEOUT_MS {
                     *remaining = CLOCK_TIMEOUT_MS;
                     let loser = match model.board.clocks_active {
@@ -61,6 +65,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                     let _ = winner;
                 }
             }
+            // Deliver any in-flight coach advice from the background worker.
+            poll_coach_advice(model);
+
             // Local bot move: when it is the bot's turn, spawn a background
             // thread to compute the move so the UI event loop never blocks.
             // The receiver is polled on each tick; when it fires, the move is
@@ -124,6 +131,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
                                         applied.to,
                                         applied.promotion,
                                     );
+                                    // Auto-execute a queued premove if it is still legal
+                                    // after the bot's reply.
+                                    apply_queued_premove(model);
                                 }
                             }
                         }
@@ -207,6 +217,171 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
         Msg::Lobby(msg) => update_lobby(model, msg),
         Msg::Board(msg) => update_board(model, msg),
         Msg::Quit => None,
+        Msg::JumpToggle => {
+            let b = &mut model.board;
+            if b.game_over.is_some() {
+                return None;
+            }
+            b.jump_mode = !b.jump_mode;
+            b.jump_stage = 0;
+            b.jump_selected_square = None;
+            b.jump_piece_map.clear();
+            b.jump_target_map.clear();
+            if b.jump_mode {
+                populate_jump_piece_map(b);
+            }
+            b.san_input.clear();
+            b.move_input.clear();
+            None
+        }
+        Msg::JumpKey(key) => {
+            let b = &mut model.board;
+            if !b.jump_mode || b.game_over.is_some() {
+                return None;
+            }
+            let my_turn = b.my_turn();
+            if b.jump_stage == 0 {
+                // Stage 1: select a piece.
+                if let Some((_, sq)) = b.jump_piece_map.iter().find(|(k, _)| *k == key) {
+                    b.jump_selected_square = Some(*sq);
+                    b.jump_stage = 1;
+                    if my_turn {
+                        b.jump_target_map = build_target_map(b, *sq);
+                    } else {
+                        // Bot is thinking: label targets so the player can
+                        // queue a premove.
+                        let my_color = b.my_color.unwrap_or(Color::White);
+                        b.jump_target_map = board_legal_targets_for_side(b, *sq, my_color)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, sq)| (JUMP_TARGET_KEYS[i], sq))
+                            .take(JUMP_TARGET_KEYS.len())
+                            .collect();
+                    }
+                }
+            } else if b.jump_stage == 1 {
+                // Stage 2: play a move to a target, or queue a premove.
+                let to = b
+                    .jump_target_map
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, to)| *to);
+                let from = b.jump_selected_square;
+                // Scope the borrow of `b` so it ends before reborrowing `model`.
+                let act = {
+                    #[allow(clippy::question_mark)]
+                    let (from, to) = match from.zip(to) {
+                        Some(v) => v,
+                        None => return None,
+                    };
+                    let my_turn = b.my_turn();
+                    (from, to, my_turn)
+                };
+                if act.2 {
+                    apply_offline_move(model, act.0, act.1, None);
+                } else {
+                    let san = san_for_move(model, act.0, act.1);
+                    queue_premove(model, act.0, act.1, san);
+                }
+                let b = &mut model.board;
+                b.jump_mode = false;
+                b.jump_stage = 0;
+                b.jump_selected_square = None;
+                b.jump_piece_map.clear();
+                b.jump_target_map.clear();
+            }
+            None
+        }
+        Msg::SanInput(c) => {
+            if model.board.game_over.is_some() {
+                return None;
+            }
+            if san_input_allowed(&model.board, c) {
+                model.board.san_input.push(c);
+                // Auto-execute on the player's turn when the buffer uniquely
+                // identifies a legal move (e.g. `Nf3` → `g1f3`).
+                if model.board.my_turn() {
+                    if let Some(m) = resolve_san(&model.board.fen, &model.board.san_input) {
+                        apply_offline_move(model, m.from, m.to, m.promotion);
+                        model.board.san_input.clear();
+                    }
+                }
+            }
+            None
+        }
+        Msg::SanBackspace => {
+            let b = &mut model.board;
+            if b.game_over.is_some() || !b.my_turn() {
+                return None;
+            }
+            b.san_input.pop();
+            None
+        }
+        Msg::SanClear => {
+            let b = &mut model.board;
+            b.san_input.clear();
+            None
+        }
+        Msg::SanEnter => {
+            if model.board.game_over.is_some() || model.board.san_input.is_empty() {
+                return None;
+            }
+            if model.board.my_turn() {
+                if let Some(m) = resolve_san(&model.board.fen, &model.board.san_input) {
+                    apply_offline_move(model, m.from, m.to, m.promotion);
+                }
+                model.board.san_input.clear();
+            } else if model.board.bot_thinking {
+                // Queue a premove for the move the player intends to play,
+                // resolved as if it were their turn.
+                let fen = fen_for_side(&model.board, model.board.my_color.unwrap_or(Color::White));
+                if let Some(m) = resolve_san(&fen, &model.board.san_input) {
+                    queue_premove(model, m.from, m.to, model.board.san_input.clone());
+                }
+                model.board.san_input.clear();
+            }
+            None
+        }
+        Msg::XRayToggle => {
+            let b = &mut model.board;
+            if b.game_over.is_some() {
+                return None;
+            }
+            b.show_xray = !b.show_xray;
+            None
+        }
+        Msg::PremoveCancel => {
+            model.board.queued_premove = None;
+            None
+        }
+        Msg::ManualOpen => {
+            model.board.show_manual = true;
+            model.board.manual_scroll = 0;
+            None
+        }
+        Msg::ManualClose => {
+            model.board.show_manual = false;
+            None
+        }
+        Msg::ManualScroll(dir) => {
+            let b = &mut model.board;
+            if !b.show_manual {
+                return None;
+            }
+            match dir {
+                ScrollDir::Up => b.manual_scroll = b.manual_scroll.saturating_sub(1),
+                ScrollDir::Down => b.manual_scroll = b.manual_scroll.saturating_add(1),
+                ScrollDir::PageUp => {
+                    b.manual_scroll = b.manual_scroll.saturating_sub(20);
+                }
+                ScrollDir::PageDown => {
+                    b.manual_scroll = b.manual_scroll.saturating_add(20);
+                }
+                ScrollDir::Top => b.manual_scroll = 0,
+                ScrollDir::Bottom => b.manual_scroll = u16::MAX,
+            }
+            None
+        }
         Msg::Input(event) => {
             return match model.screen {
                 Screen::Connect => handle_connect_input(model, event.clone()),
@@ -265,6 +440,10 @@ pub(crate) fn apply_offline_move(
 
     let mover = engine.turn();
 
+    // A new move clears any pending coach whisper.
+    model.board.coach_whisper = None;
+    let fen_before = model.board.fen.clone();
+
     // Pawn promotion awaiting player choice: do not apply yet.
     if promotion.is_none()
         && applied.promotion.is_some()
@@ -287,7 +466,9 @@ pub(crate) fn apply_offline_move(
     }
 
     // Record SAN and commit the new position.
+    let played_san = applied.san.clone();
     model.board.move_history.push(applied.san);
+    model.board.coach_advice.push(None);
     let next_engine = Engine {
         pos: applied.next.clone(),
     };
@@ -311,6 +492,17 @@ pub(crate) fn apply_offline_move(
         .zobrist_hash::<Zobrist64>(EnPassantMode::Legal)
         .0;
     model.board.zobrist_history.push(zobrist);
+
+    // Increment: add increment_ms to the moving side's clock after every
+    // completed legal move (starting time stays exact before Move 1).
+    let increment = model.board.increment_ms;
+    if increment > 0 {
+        match mover {
+            Color::White => model.board.clocks_white_ms += increment,
+            Color::Black => model.board.clocks_black_ms += increment,
+        }
+    }
+
     let zcount = model
         .board
         .zobrist_history
@@ -348,9 +540,282 @@ pub(crate) fn apply_offline_move(
             },
         );
     }
+
+    // Coach advice for the player's move, computed on a background worker so
+    // the UI event loop never blocks. `fen_before` is the position before the
+    // move (captured above).
+    if model.board.game_over.is_none() && mover == model.board.my_color.unwrap_or(Color::White) {
+        spawn_coach_advice(model, fen_before, from, to, promotion, played_san, mover);
+    }
 }
 
-/// True when a pawn owned by `mover` is moving to the last rank.
+/// Build the home-row key → square map for a piece's legal destination
+/// squares (jump-label stage 2). Empty unless it is `side_to_move`'s turn.
+fn build_target_map(b: &BoardModel, from: Square) -> Vec<(char, Square)> {
+    let targets = board_legal_targets(b, from);
+    targets
+        .into_iter()
+        .enumerate()
+        .map(|(i, sq)| (JUMP_TARGET_KEYS[i], sq))
+        .take(JUMP_TARGET_KEYS.len())
+        .collect()
+}
+
+/// Assign home-row keys to every friendly piece that has at least one legal
+/// move (jump-label stage 1).
+fn populate_jump_piece_map(b: &mut BoardModel) {
+    let my_color = b.my_color.unwrap_or(Color::White);
+    let board = b.board();
+    let mut map: Vec<(char, Square)> = Vec::new();
+    for sq in (0..64u8).map(Square) {
+        if map.len() >= JUMP_PIECE_KEYS.len() {
+            break;
+        }
+        let Some(piece) = board.piece_at(sq) else {
+            continue;
+        };
+        if piece.color != my_color {
+            continue;
+        }
+        let targets = if b.my_turn() {
+            board_legal_targets(b, sq)
+        } else {
+            board_legal_targets_for_side(b, sq, my_color)
+        };
+        if !targets.is_empty() {
+            map.push((JUMP_PIECE_KEYS[map.len()], sq));
+        }
+    }
+    b.jump_piece_map = map;
+}
+
+/// Legal destination squares for `from` in the current position.
+fn board_legal_targets(b: &BoardModel, from: Square) -> Vec<Square> {
+    Engine::from_fen_or_start(&b.fen).legal_targets(from)
+}
+
+/// Legal destination squares for `from` assuming `color` were the side to
+/// move. Used for premove target selection while the bot is thinking.
+fn board_legal_targets_for_side(b: &BoardModel, from: Square, color: Color) -> Vec<Square> {
+    let board = b.board();
+    let Some(piece) = board.piece_at(from) else {
+        return Vec::new();
+    };
+    if piece.color != color {
+        return Vec::new();
+    }
+    let mut parts: Vec<&str> = b.fen.split_whitespace().collect();
+    if parts.len() > 1 {
+        parts[1] = match color {
+            Color::White => "w",
+            Color::Black => "b",
+        };
+    }
+    let flipped = parts.join(" ");
+    Engine::from_fen_or_start(&flipped).legal_targets(from)
+}
+
+/// SAN of the move `from`→`to` in the current position, falling back to the
+/// raw squares if no such legal move exists.
+fn san_for_move(model: &Model, from: Square, to: Square) -> String {
+    let engine = Engine::from_fen_or_start(&model.board.fen);
+    match engine.find_move(from, to, None) {
+        Some(mv) => engine.san(mv),
+        None => format!("{from}{to}"),
+    }
+}
+
+/// Return a FEN identical to the current position but with `color` to move.
+fn fen_for_side(b: &BoardModel, color: Color) -> String {
+    let mut parts: Vec<&str> = b.fen.split_whitespace().collect();
+    if parts.len() > 1 {
+        parts[1] = match color {
+            Color::White => "w",
+            Color::Black => "b",
+        };
+    }
+    parts.join(" ")
+}
+
+/// Queue a keyboard premove while the bot is thinking. No-op otherwise.
+fn queue_premove(model: &mut Model, from: Square, to: Square, san: String) {
+    let b = &mut model.board;
+    if b.bot_thinking && b.game_over.is_none() && !b.my_turn() {
+        b.queued_premove = Some(Premove { from, to, san });
+    }
+}
+
+/// Execute the queued premove if it is still legal in the current position;
+/// otherwise clear it silently. Returns true when a move was applied.
+fn apply_queued_premove(model: &mut Model) -> bool {
+    let Some(premove) = model.board.queued_premove.take() else {
+        return false;
+    };
+    let engine = Engine::from_fen_or_start(&model.board.fen);
+    if engine.find_move(premove.from, premove.to, None).is_some() {
+        apply_offline_move(model, premove.from, premove.to, None);
+        return true;
+    }
+    // Premove became illegal: clear silently.
+    false
+}
+
+/// Poll the in-flight coach advice channel and store any result that has
+/// arrived, parallel to `move_history`.
+fn poll_coach_advice(model: &mut Model) {
+    let Some(rx) = model.board.coach_rx.take() else {
+        return;
+    };
+    let index = model.board.coach_pending_index;
+    match rx.try_recv() {
+        Ok(advice) => {
+            let advices = &mut model.board.coach_advice;
+            if index < advices.len() {
+                advices[index] = Some(advice);
+            } else {
+                advices.push(Some(advice));
+            }
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => {
+            // Still computing: put the receiver back.
+            model.board.coach_rx = Some(rx);
+        }
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+    }
+}
+
+/// Compute the best move for the side to move using a one-ply greedy eval,
+/// returning (move, evaluation from the side-to-move's point of view).
+fn best_move_eval(engine: &Engine) -> Option<(shakmaty::Move, i32)> {
+    let mut best: Option<(shakmaty::Move, i32)> = None;
+    for mv in engine.legal_moves() {
+        let applied = engine.apply(mv)?;
+        // eval_cp is from the (opponent) side-to-move's POV after we move,
+        // so negate to get our evaluation.
+        let next_engine = Engine {
+            pos: applied.next.clone(),
+        };
+        let our_eval = -next_engine.eval_cp();
+        let better = best.is_none_or(|(_, b)| our_eval > b);
+        if better {
+            best = Some((mv, our_eval));
+        }
+    }
+    best
+}
+
+/// A short, human-readable tip for why `best` is the coach's pick.
+fn coach_tip(engine: &Engine, best: shakmaty::Move) -> &'static str {
+    use crate::chess::board::PieceKind;
+    let (from, to, _) = Engine::move_parts(best);
+    if engine.piece_at(to).is_some() {
+        return "wins material";
+    }
+    let kind = engine.piece_at(from).map(|(_, k)| k);
+    let center = matches!(to.file(), 3 | 4) && matches!(to.rank(), 3 | 4);
+    if center {
+        return "controls the center";
+    }
+    if matches!(kind, Some(PieceKind::Knight) | Some(PieceKind::Bishop)) {
+        return "develops a minor piece";
+    }
+    if engine.king_square(match engine.turn() {
+        Color::White => Color::Black,
+        Color::Black => Color::White,
+    }) == Some(to)
+        || matches!(kind, Some(PieceKind::King))
+    {
+        return "protects your king";
+    }
+    "improves your position"
+}
+
+/// Spawn the background worker that computes coach advice for the move the
+/// player just played. `fen_before` is the position before the move.
+fn spawn_coach_advice(
+    model: &mut Model,
+    fen_before: String,
+    from: Square,
+    to: Square,
+    promotion: Option<PieceKind>,
+    played_san: String,
+    mover: Color,
+) {
+    let my_color = match model.board.my_color {
+        Some(c) => c,
+        None => return,
+    };
+    if mover != my_color {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    model.board.coach_rx = Some(rx);
+    model.board.coach_pending_index = model.board.move_history.len().saturating_sub(1);
+    std::thread::spawn(move || {
+        let engine_before = Engine::from_fen_or_start(&fen_before);
+        let played = engine_before.find_move(from, to, promotion);
+        let played_our_eval = played
+            .and_then(|m| engine_before.apply(m))
+            .map(|applied| {
+                let next_engine = Engine {
+                    pos: applied.next.clone(),
+                };
+                -next_engine.eval_cp()
+            })
+            .unwrap_or(0);
+        let Some((best_mv, best_our_eval)) = best_move_eval(&engine_before) else {
+            let _ = tx.send(MoveAdvice {
+                played_san,
+                best_san: String::new(),
+                cpl: 0,
+                tip: "improves your position",
+            });
+            return;
+        };
+        let best_san = engine_before.san(best_mv);
+        let tip = coach_tip(&engine_before, best_mv);
+        let cpl = best_our_eval - played_our_eval;
+        let _ = tx.send(MoveAdvice {
+            played_san,
+            best_san,
+            cpl,
+            tip,
+        });
+    });
+}
+
+/// Coach whisper text shown after an undo, based on the engine's advice.
+fn coach_whisper_text(advice: &MoveAdvice) -> String {
+    if advice.cpl >= COACH_CPL_THRESHOLD && advice.played_san != advice.best_san {
+        format!(
+            "Coach: Best was {} (-{:.1} pawns) — {}",
+            advice.best_san,
+            advice.cpl as f32 / 100.0,
+            advice.tip
+        )
+    } else {
+        format!(
+            "Coach: {} was already solid (engine liked {}).",
+            advice.played_san, advice.best_san
+        )
+    }
+}
+
+/// True when a premove may be queued (bot thinking, it is not the player's
+/// turn, game ongoing).
+fn premove_allowed(b: &BoardModel) -> bool {
+    b.bot_thinking && b.game_over.is_none() && !b.my_turn()
+}
+
+/// True when `c` is a valid SAN input character and the buffer state allows
+/// it (a bare `x` toggles X-Ray instead).
+fn san_input_allowed(b: &BoardModel, c: char) -> bool {
+    if c == 'x' && b.san_input.is_empty() {
+        return false;
+    }
+    is_san_char(c)
+}
+
 fn is_pawn_moving_to_promotion_rank(engine: &Engine, from: Square, to: Square) -> bool {
     use crate::chess::board::PieceKind;
     let is_pawn = matches!(engine.piece_at(from), Some((_, PieceKind::Pawn)));
@@ -460,7 +925,7 @@ fn handle_connect_input(model: &mut Model, event: crossterm::event::Event) -> Op
         }
         match code {
             KeyCode::Char('?') => {
-                return crate::update::update(model, Msg::HelpToggle);
+                return crate::update::update(model, Msg::ManualOpen);
             }
             KeyCode::Char('q') => {
                 model.should_quit = true;
@@ -486,7 +951,7 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
         }
         match e.code {
             KeyCode::Char('?') => {
-                return crate::update::update(model, Msg::HelpToggle);
+                return crate::update::update(model, Msg::ManualOpen);
             }
             KeyCode::Char('q') => {
                 model.should_quit = true;
@@ -506,6 +971,9 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             }
             KeyCode::Char('t') => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleClockNext));
+            }
+            KeyCode::Char('m') => {
+                return crate::update::update(model, Msg::ManualOpen);
             }
             KeyCode::Enter => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::StartMatch));
@@ -549,7 +1017,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     return None;
                 }
                 KeyCode::Char('?') => {
-                    return crate::update::update(model, Msg::HelpToggle);
+                    return crate::update::update(model, Msg::ManualOpen);
                 }
                 _ => return None,
             }
@@ -565,7 +1033,7 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
 
         match code {
             KeyCode::Char('?') => {
-                return crate::update::update(model, Msg::HelpToggle);
+                return crate::update::update(model, Msg::ManualOpen);
             }
             KeyCode::Tab => {
                 return crate::update::update_board(model, BoardMsg::CycleTarget);
@@ -599,6 +1067,16 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update_board(model, BoardMsg::CycleSkin);
             }
             KeyCode::Esc => {
+                // Clear SAN input, exit jump mode, cancel premove, then deselect.
+                b.san_input.clear();
+                if b.jump_mode {
+                    b.jump_mode = false;
+                    b.jump_stage = 0;
+                    b.jump_selected_square = None;
+                    b.jump_piece_map.clear();
+                    b.jump_target_map.clear();
+                }
+                b.queued_premove = None;
                 return crate::update::update_board(model, BoardMsg::Select);
             }
             // Promotion choice: Q / R / B / N (takes precedence over reserved `q`).
@@ -642,6 +1120,26 @@ fn handle_board_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                     return crate::update::update_board(model, BoardMsg::JumpToSquare(sq));
                 }
                 return None;
+            }
+            _ => {}
+        }
+
+        // Jump-label mode toggle (Space / ;).
+        if matches!(code, KeyCode::Char(' ') | KeyCode::Char(';')) {
+            return crate::update::update(model, Msg::JumpToggle);
+        }
+
+        // Direct SAN input: valid SAN characters append to the buffer.
+        // `x` alone toggles X-Ray (only when SAN buffer is empty).
+        match code {
+            KeyCode::Char('x') if b.san_input.is_empty() && !b.jump_mode => {
+                return crate::update::update(model, Msg::XRayToggle);
+            }
+            KeyCode::Char('m') => {
+                return crate::update::update(model, Msg::ManualOpen);
+            }
+            KeyCode::Char(c) if !b.jump_mode && is_san_char(c) => {
+                return crate::update::update(model, Msg::SanInput(c));
             }
             _ => {}
         }
@@ -709,8 +1207,19 @@ fn screen_to_square(model: &Model, col: u16, row: u16) -> Option<Square> {
 
 /// Handle a board square click: select/move piece or cycle selection.
 fn handle_board_click(model: &mut Model, sq: Square) {
-    // If it's not the player's turn, ignore.
-    if !model.board.my_turn() {
+    let b = &mut model.board;
+    // Game over: ignore board clicks until the user acts.
+    if b.game_over.is_some() {
+        return;
+    }
+    // Bot thinking: clicking a legal target of the selected piece queues a
+    // premove instead of playing immediately.
+    if !b.my_turn() {
+        if premove_allowed(b) && b.selected_square.is_some() {
+            let from = b.selected_square.unwrap();
+            let san = san_for_move(model, from, sq);
+            queue_premove(model, from, sq, san);
+        }
         return;
     }
 
@@ -798,6 +1307,10 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             None
         }
         LobbyMsg::StartMatch => {
+            // Manual opens the full-screen pager instead of starting a match.
+            if model.lobby.selected == 5 {
+                return crate::update::update(model, Msg::ManualOpen);
+            }
             let (legend_idx, play_as) = if model.lobby.selected == PASS_AND_PLAY {
                 (0, PlayColor::White)
             } else {
@@ -823,6 +1336,7 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             model.board.clocks_white_ms = tc.initial_ms;
             model.board.clocks_black_ms = tc.initial_ms;
             model.board.clocks_active = Color::White;
+            model.board.increment_ms = tc.increment_ms;
             model.board.my_color = Some(match bot_color {
                 Color::White => Color::Black,
                 Color::Black => Color::White,
@@ -868,22 +1382,35 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             None
         }
         BoardMsg::Enter => {
-            if !model.board.my_turn() {
+            if model.board.game_over.is_some() {
                 return None;
             }
-            if let Some(from) = model.board.selected_square {
-                let to = model.board.cursor_square;
-                if model.board.legal_targets.contains(&to) {
-                    apply_offline_move(model, from, to, None);
-                    return None;
+            if model.board.my_turn() {
+                if let Some(from) = model.board.selected_square {
+                    let to = model.board.cursor_square;
+                    if model.board.legal_targets.contains(&to) {
+                        apply_offline_move(model, from, to, None);
+                        return None;
+                    }
+                    model.board.selected_square = None;
+                    model.board.legal_targets.clear();
+                    None
+                } else {
+                    let cursor = model.board.cursor_square;
+                    model.board.selected_square = Some(cursor);
+                    model.board.legal_targets = engine_legal_targets(model, cursor);
+                    None
                 }
-                model.board.selected_square = None;
-                model.board.legal_targets.clear();
+            } else if premove_allowed(&model.board) {
+                // Queue a premove from the selected square to the cursor while
+                // the bot is thinking.
+                if let Some(from) = model.board.selected_square {
+                    let to = model.board.cursor_square;
+                    let san = san_for_move(model, from, to);
+                    queue_premove(model, from, to, san);
+                }
                 None
             } else {
-                let cursor = model.board.cursor_square;
-                model.board.selected_square = Some(cursor);
-                model.board.legal_targets = engine_legal_targets(model, cursor);
                 None
             }
         }
@@ -956,11 +1483,23 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
                 2
             };
             let to_pop = plies.min(b.position_history.len().saturating_sub(1));
+            // Cancel any in-flight coach computation; it referenced a move
+            // that is being undone.
+            b.coach_rx = None;
+            b.coach_pending_index = 0;
+            let mut last_player_advice: Option<MoveAdvice> = None;
             for _ in 0..to_pop {
                 b.position_history.pop();
                 b.zobrist_history.pop();
                 b.move_history.pop();
+                // coach_advice is parallel to move_history; the advice for the
+                // player's own move (the last `Some`) drives the whisper.
+                if let Some(advice) = b.coach_advice.pop() {
+                    last_player_advice = last_player_advice.or(advice);
+                }
             }
+            // Show the coach whisper for the player's move that was undone.
+            b.coach_whisper = last_player_advice.map(|a| coach_whisper_text(&a));
             if let Some(last) = b.position_history.last().cloned() {
                 let engine = Engine { pos: last };
                 b.fen = engine.fen();
@@ -1017,6 +1556,7 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             model.board.clocks_white_ms = tc.initial_ms;
             model.board.clocks_black_ms = tc.initial_ms;
             model.board.clocks_active = Color::White;
+            model.board.increment_ms = tc.increment_ms;
             model.board.my_color = my_color;
             model.board.side_to_move = Color::White;
             model.board.opponent_is_bot = opponent_is_bot;
@@ -1489,7 +2029,7 @@ mod tests {
         let _ = update(&mut model, Msg::Error("boom".into()));
         assert!(model.error.is_some());
         model.error_at = Some(Instant::now() - Duration::from_secs(10));
-        let _ = update(&mut model, Msg::Tick);
+        let _ = update(&mut model, Msg::Tick(250));
         assert!(model.error.is_none());
     }
 
@@ -1663,7 +2203,7 @@ mod tests {
         let history_before = model.board.move_history.len();
 
         // Tick → bot should move immediately (timer at 0).
-        update(&mut model, Msg::Tick);
+        update(&mut model, Msg::Tick(250));
 
         assert_ne!(
             model.board.fen, fen_before,
@@ -1821,5 +2361,165 @@ mod tests {
 
         assert!(model.user.is_some());
         assert_eq!(model.user.as_ref().unwrap().username, "alice");
+    }
+
+    // ---- Clock tests -------------------------------------------------------
+
+    #[test]
+    fn key_mouse_messages_deduct_zero_clock_ms() {
+        use crossterm::event::{
+            Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseEvent,
+            MouseEventKind,
+        };
+        let mut model = match_model();
+        model.board.clocks_white_ms = 300_000;
+        model.board.clocks_black_ms = 300_000;
+        let before_white = model.board.clocks_white_ms;
+        let before_black = model.board.clocks_black_ms;
+
+        // 50 keyboard/mouse messages must not deduct any clock time.
+        for _ in 0..50 {
+            update(
+                &mut model,
+                Msg::Input(Event::Key(KeyEvent {
+                    code: KeyCode::Char('j'),
+                    modifiers: KeyModifiers::NONE,
+                    kind: KeyEventKind::Press,
+                    state: KeyEventState::NONE,
+                })),
+            );
+            update(
+                &mut model,
+                Msg::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    column: 0,
+                    row: 0,
+                    modifiers: KeyModifiers::NONE,
+                }),
+            );
+        }
+
+        assert_eq!(
+            model.board.clocks_white_ms, before_white,
+            "key/mouse events must not drain white clock"
+        );
+        assert_eq!(
+            model.board.clocks_black_ms, before_black,
+            "key/mouse events must not drain black clock"
+        );
+    }
+
+    #[test]
+    fn tick_deducts_zero_before_move_1() {
+        let mut model = match_model();
+        model.board.clocks_white_ms = 300_000;
+        model.board.clocks_black_ms = 300_000;
+        let before_white = model.board.clocks_white_ms;
+        let before_black = model.board.clocks_black_ms;
+
+        // move_history is empty → clocks must stay frozen.
+        update(&mut model, Msg::Tick(250));
+        update(&mut model, Msg::Tick(500));
+
+        assert_eq!(
+            model.board.clocks_white_ms, before_white,
+            "clock frozen before Move 1"
+        );
+        assert_eq!(
+            model.board.clocks_black_ms, before_black,
+            "clock frozen before Move 1"
+        );
+    }
+
+    #[test]
+    fn tick_deducts_exact_dt_after_move_1() {
+        let mut model = match_model();
+        model.board.clocks_white_ms = 300_000;
+        model.board.clocks_black_ms = 300_000;
+        model.board.increment_ms = 0;
+
+        // Play one move so move_history is non-empty.
+        crate::update::apply_offline_move(
+            &mut model,
+            crate::chess::board::Square::from_alg("e2").unwrap(),
+            crate::chess::board::Square::from_alg("e4").unwrap(),
+            None,
+        );
+        assert_eq!(model.board.move_history.len(), 1);
+
+        let before_white = model.board.clocks_white_ms;
+        // White just moved, so Black's clock is now active and ticking.
+        update(&mut model, Msg::Tick(250));
+        assert_eq!(
+            model.board.clocks_black_ms,
+            before_white.saturating_sub(250),
+            "tick deducts exact dt_ms after Move 1"
+        );
+    }
+
+    #[test]
+    fn tick_clamped_at_250ms() {
+        let mut model = match_model();
+        model.board.clocks_white_ms = 300_000;
+        model.board.clocks_black_ms = 300_000;
+        model.board.increment_ms = 0;
+
+        crate::update::apply_offline_move(
+            &mut model,
+            crate::chess::board::Square::from_alg("e2").unwrap(),
+            crate::chess::board::Square::from_alg("e4").unwrap(),
+            None,
+        );
+
+        // Even a 1000 ms tick should only deduct 250 (clamped).
+        update(&mut model, Msg::Tick(1000));
+        assert_eq!(
+            model.board.clocks_black_ms,
+            300_000 - 250,
+            "tick clamped at 250 ms"
+        );
+    }
+
+    #[test]
+    fn increment_added_after_move() {
+        let mut model = match_model();
+        model.board.clocks_white_ms = 180_000;
+        model.board.clocks_black_ms = 180_000;
+        model.board.increment_ms = 2000; // 3+2
+
+        let before_white = model.board.clocks_white_ms;
+        crate::update::apply_offline_move(
+            &mut model,
+            crate::chess::board::Square::from_alg("e2").unwrap(),
+            crate::chess::board::Square::from_alg("e4").unwrap(),
+            None,
+        );
+        assert_eq!(
+            model.board.clocks_white_ms,
+            before_white + 2000,
+            "3+2 adds +2000ms after a move"
+        );
+    }
+
+    #[test]
+    fn match_footer_offline_never_disconnected() {
+        let mut model = match_model();
+        model.config.offline = true;
+        let line = crate::ui::status::render_match_footer(
+            &model,
+            &crate::ui::theme::UiPalette::mono(),
+            120,
+        );
+        let text: String = line
+            .spans
+            .into_iter()
+            .map(|span| span.content.to_string())
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(text.contains("offline"), "footer must say offline: {text}");
+        assert!(
+            !text.contains("disconnected"),
+            "footer must never say disconnected: {text}"
+        );
     }
 }

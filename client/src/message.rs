@@ -11,8 +11,8 @@ use crossterm::event::Event;
 /// perform IO; they only transition the `Model`.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// Clock tick (250 ms) – game/queue timers advance here.
-    Tick,
+    /// Clock tick with wall-clock delta (ms) – game/queue timers advance here.
+    Tick(u64),
     /// Render tick (60 FPS target) – redraw the screen.
     Render,
     /// A raw terminal event from crossterm.
@@ -39,6 +39,39 @@ pub enum Msg {
     Board(BoardMsg),
     /// Request to quit the application.
     Quit,
+    /// Toggle jump-label mode (Space / ; / Esc).
+    JumpToggle,
+    /// Press a home-row key in jump-label mode.
+    JumpKey(char),
+    /// Append a character to the direct SAN input buffer.
+    SanInput(char),
+    /// Backspace in the direct SAN input buffer.
+    SanBackspace,
+    /// Clear the direct SAN input buffer.
+    SanClear,
+    /// Execute the buffered direct SAN input.
+    SanEnter,
+    /// Toggle tactical X-Ray overlay (x).
+    XRayToggle,
+    /// Cancel queued premove (Esc / right-click).
+    PremoveCancel,
+    /// Open the full-screen manual pager (? / m / Menu Manual).
+    ManualOpen,
+    /// Close the manual pager.
+    ManualClose,
+    /// Scroll the manual pager.
+    ManualScroll(ScrollDir),
+}
+
+/// Scroll direction for the manual pager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollDir {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
 }
 
 /// Messages internal to the lobby screen.

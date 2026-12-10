@@ -13,6 +13,13 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
     let bg = Block::default().style(theme.style(Role::Bg));
     bg.render(area, buf);
 
+    // Full-screen manual pager: clears the board entirely so no HD board
+    // bleed-through is possible on this frame.
+    if model.board.show_manual {
+        crate::ui::manual::render_manual(buf, area, model, theme);
+        return;
+    }
+
     // Full-screen help view: clears the board entirely on this frame.
     if model.show_help {
         crate::ui::help::render_help(buf, area, theme);

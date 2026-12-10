@@ -228,6 +228,29 @@ fn state_hash(model: &Model, flipped: bool) -> u64 {
     push(&mut h, flipped as u8);
     // Check state.
     push(&mut h, model.board.in_check as u8);
+    // Jump labels: mode + stage + piece map + target map.
+    push(&mut h, model.board.jump_mode as u8);
+    push(&mut h, model.board.jump_stage);
+    for (k, sq) in &model.board.jump_piece_map {
+        push(&mut h, *k as u8);
+        push(&mut h, sq.0);
+    }
+    push(&mut h, 0xFF); // separator
+    for (k, sq) in &model.board.jump_target_map {
+        push(&mut h, *k as u8);
+        push(&mut h, sq.0);
+    }
+    push(&mut h, 0xFE); // separator
+                        // X-Ray toggle.
+    push(&mut h, model.board.show_xray as u8);
+    // Prename: from/to squares.
+    if let Some(p) = &model.board.queued_premove {
+        push(&mut h, p.from.0);
+        push(&mut h, p.to.0);
+    } else {
+        push(&mut h, 0xFF);
+        push(&mut h, 0xFF);
+    }
     h
 }
 
@@ -296,6 +319,43 @@ fn composite_into(canvas: &mut RgbaImage, model: &Model, flipped: bool, palette:
         }
     }
 
+    // Tactical X-Ray: cool cyan/emerald tint when you control more; warm
+    // crimson tint when opponent controls more.
+    if model.board.show_xray && model.board.game_over.is_none() {
+        let engine = Engine::from_fen_or_start(&model.board.fen);
+        let my_color = model.board.my_color.unwrap_or(Color::White);
+        let opp_color = match my_color {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+        for sq in (0..64u8).map(Square) {
+            let my = engine.control_count(sq, my_color);
+            let opp = engine.control_count(sq, opp_color);
+            if my == 0 && opp == 0 {
+                continue;
+            }
+            let (f, r) = square_px(sq, flipped);
+            let base = tile_base(sq, flipped);
+            let tint = match my.cmp(&opp) {
+                std::cmp::Ordering::Greater => {
+                    // Cool emerald/cyan: +14 G/B lift.
+                    Rgba([
+                        base[0],
+                        (base[1] as u16 + 14).min(255) as u8,
+                        (base[2] as u16 + 14).min(255) as u8,
+                        0xFF,
+                    ])
+                }
+                std::cmp::Ordering::Less => {
+                    // Warm crimson: +18 R lift.
+                    Rgba([(base[0] as u16 + 18).min(255) as u8, base[1], base[2], 0xFF])
+                }
+                std::cmp::Ordering::Equal => base,
+            };
+            fill_tile(canvas, f, r, tint);
+        }
+    }
+
     // Legal move markers: emerald dot on quiet squares; crimson corners on
     // capturable enemy tiles.
     let engine = Engine::from_fen_or_start(&model.board.fen);
@@ -306,6 +366,14 @@ fn composite_into(canvas: &mut RgbaImage, model: &Model, flipped: bool, palette:
             draw_capture_corners(canvas, f, r, Rgba([0xEF, 0x44, 0x44, 0xFF]));
         } else {
             draw_quiet_dot(canvas, f, r, Rgba([0x22, 0xC5, 0x5E, 0xFF]));
+        }
+    }
+
+    // Prename highlight: crisp cyan frame around queued from/to squares.
+    if let Some(premove) = &model.board.queued_premove {
+        for sq in [premove.from, premove.to] {
+            let (f, r) = square_px(sq, flipped);
+            frame_tile(canvas, f, r, Rgba([0x06, 0xB6, 0xD4, 0xFF]));
         }
     }
 
@@ -325,6 +393,255 @@ fn composite_into(canvas: &mut RgbaImage, model: &Model, flipped: bool, palette:
         let ox = f * TILE + MARGIN;
         let oy = r * TILE + MARGIN;
         blit(canvas, sprite, ox, oy, side);
+    }
+
+    // Jump-label keycap badges: 7x7 pixel-art keycap (dark outline #0B0C11,
+    // bright amber fill #F59E0B, crisp pixel letter) in the top-left corner
+    // of each labeled 20x20 tile. Blitted after pieces so they sit on top.
+    if model.board.jump_mode {
+        let keycap_label = |key: char| {
+            let mut pixels = [[false; 7]; 7];
+            // Dark outline.
+            for x in 0..7 {
+                pixels[0][x] = true;
+                pixels[6][x] = true;
+                pixels[x][0] = true;
+                pixels[x][6] = true;
+            }
+            // Crisp pixel letter (5x5 font, simplified).
+            let letter_px = match key {
+                'a' => [
+                    [0, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                ],
+                's' => [
+                    [0, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 0],
+                    [0, 1, 1, 1, 0],
+                    [0, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 0],
+                ],
+                'd' => [
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 1, 1, 0],
+                ],
+                'f' => [
+                    [1, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 0],
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                ],
+                'j' => [
+                    [0, 0, 0, 0, 1],
+                    [0, 0, 0, 0, 1],
+                    [0, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 1, 1, 0],
+                ],
+                'k' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 1, 0],
+                    [1, 0, 1, 0, 0],
+                    [1, 0, 0, 1, 0],
+                    [1, 0, 0, 0, 1],
+                ],
+                'l' => [
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 1, 1, 1, 1],
+                ],
+                'g' => [
+                    [0, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 1, 1, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 1, 1, 0],
+                ],
+                'h' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                ],
+                'w' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 1, 0, 1],
+                    [1, 0, 1, 0, 1],
+                    [1, 1, 1, 1, 1],
+                ],
+                'e' => [
+                    [1, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 0],
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 1, 1, 1, 1],
+                ],
+                'r' => [
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 1, 0],
+                    [1, 0, 0, 0, 1],
+                ],
+                'u' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 1, 1, 0],
+                ],
+                'i' => [
+                    [1, 1, 1, 1, 1],
+                    [0, 0, 1, 0, 0],
+                    [0, 0, 1, 0, 0],
+                    [0, 0, 1, 0, 0],
+                    [1, 1, 1, 1, 1],
+                ],
+                'o' => [
+                    [0, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 1, 1, 0],
+                ],
+                'p' => [
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                ],
+                'z' => [
+                    [1, 1, 1, 1, 1],
+                    [0, 0, 0, 0, 1],
+                    [0, 0, 1, 1, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 1, 1, 1, 1],
+                ],
+                'x' => [
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 0, 1, 0],
+                    [0, 0, 1, 0, 0],
+                    [0, 1, 0, 1, 0],
+                    [1, 0, 0, 0, 1],
+                ],
+                'c' => [
+                    [0, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                    [1, 0, 0, 0, 0],
+                    [0, 1, 1, 1, 0],
+                ],
+                'v' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 0, 1, 0],
+                    [0, 0, 1, 0, 0],
+                ],
+                'b' => [
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 0],
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 0],
+                ],
+                'n' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 0, 0, 1],
+                    [1, 0, 1, 0, 1],
+                    [1, 0, 0, 1, 1],
+                    [1, 0, 0, 0, 1],
+                ],
+                'm' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 1, 0, 1, 1],
+                    [1, 0, 1, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                ],
+                'q' => [
+                    [0, 1, 1, 1, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 1, 1],
+                    [0, 1, 1, 1, 1],
+                ],
+                't' => [
+                    [1, 1, 1, 1, 1],
+                    [0, 0, 1, 0, 0],
+                    [0, 0, 1, 0, 0],
+                    [0, 0, 1, 0, 0],
+                    [0, 0, 1, 0, 0],
+                ],
+                'y' => [
+                    [1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1],
+                    [0, 1, 1, 1, 0],
+                    [0, 0, 1, 0, 0],
+                    [0, 0, 1, 0, 0],
+                ],
+                _ => [
+                    [0, 0, 0, 0, 0],
+                    [0, 0, 0, 0, 0],
+                    [0, 0, 0, 0, 0],
+                    [0, 0, 0, 0, 0],
+                    [0, 0, 0, 0, 0],
+                ],
+            };
+            for (dy, row) in letter_px.iter().enumerate() {
+                for (dx, &on) in row.iter().enumerate() {
+                    if on != 0 {
+                        pixels[1 + dy][1 + dx] = true;
+                    }
+                }
+            }
+            pixels
+        };
+
+        let labels: Vec<(Square, char)> = match model.board.jump_stage {
+            0 => model
+                .board
+                .jump_piece_map
+                .iter()
+                .map(|(k, s)| (*s, *k))
+                .collect(),
+            1 => model
+                .board
+                .jump_target_map
+                .iter()
+                .map(|(k, s)| (*s, *k))
+                .collect(),
+            _ => Vec::new(),
+        };
+
+        for (sq, key) in labels {
+            let (f, r) = square_px(sq, flipped);
+            let ox = f * TILE;
+            let oy = r * TILE;
+            let pixels = keycap_label(key);
+            for py in 0..7u32 {
+                for px in 0..7u32 {
+                    let color = if pixels[py as usize][px as usize] {
+                        Rgba([0xF5, 0x9E, 0x0B, 0xFF]) // amber fill
+                    } else {
+                        Rgba([0x0B, 0x0C, 0x11, 0xFF]) // dark outline
+                    };
+                    canvas.put_pixel(ox + px, oy + py, color);
+                }
+            }
+        }
     }
 }
 

@@ -291,6 +291,26 @@ impl Engine {
         self.pos.is_check()
     }
 
+    /// Count how many legal moves by `color` target `sq` (square control).
+    pub fn control_count(&self, sq: Square, color: Color) -> u32 {
+        let mut count: u32 = 0;
+        for mv in self.legal_moves() {
+            let Some(from) = mv.from() else {
+                continue;
+            };
+            if mv.to() != to_sh(sq) {
+                continue;
+            }
+            let Some(piece) = self.pos.board().piece_at(from) else {
+                continue;
+            };
+            if piece.color == color_to_sh(color) {
+                count += 1;
+            }
+        }
+        count
+    }
+
     /// Is there any legal move?
     pub fn has_legal_moves(&self) -> bool {
         !self.pos.legal_moves().is_empty()
@@ -304,6 +324,29 @@ impl Engine {
     /// Half-move clock: plies since the last pawn move or capture.
     pub fn halfmoves(&self) -> u32 {
         self.pos.halfmoves()
+    }
+
+    /// Decompose a `Move` into UI squares plus promotion kind.
+    ///
+    /// Castling reports the king's origin/destination squares, matching how
+    /// the UI draws the move.
+    pub fn move_parts(m: Move) -> (Square, Square, Option<PieceKind>) {
+        use crate::chess::engine::{from_sh, kind_from_role};
+        match m {
+            Move::Castle { king, rook } => {
+                let rank = king.rank().to_u32() as u8;
+                let king_to_file = if rook > king { 6 } else { 2 };
+                (from_sh(king), Square(rank * 8 + king_to_file), None)
+            }
+            _ => {
+                let promotion = m.promotion().map(kind_from_role);
+                (
+                    from_sh(m.from().expect("move has an origin")),
+                    from_sh(m.to()),
+                    promotion,
+                )
+            }
+        }
     }
 
     /// Evaluation in centipawns from the side-to-move's point of view

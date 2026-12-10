@@ -54,12 +54,19 @@ pub const OPPONENTS: &[(&str, &str, i32)] = &[
 /// Pass & Play slot index into `OPPONENTS` (== OPPONENTS.len()).
 pub const PASS_AND_PLAY: usize = 4;
 
+/// Home-row key labels for jump-mode piece selection (stage 1).
+pub const JUMP_PIECE_KEYS: &[char] = &[
+    'a', 's', 'd', 'f', 'j', 'k', 'l', 'g', 'h', 'w', 'e', 'r', 'u', 'i', 'o', 'p',
+];
+
+/// Home-row key labels for jump-mode target selection (stage 2).
+pub const JUMP_TARGET_KEYS: &[char] = &[
+    'a', 's', 'd', 'f', 'j', 'k', 'l', 'g', 'h', 'w', 'e', 'r', 'u', 'i', 'o', 'p', 'z', 'x', 'c',
+    'v', 'b', 'n', 'm', 'q', 't', 'y',
+];
+
 /// Available clocks in the lobby menu.
 pub const CLOCKS: &[TimeControl] = &[
-    TimeControl {
-        initial_ms: 180_000,
-        increment_ms: 0,
-    }, // 3+0
     TimeControl {
         initial_ms: 300_000,
         increment_ms: 0,
@@ -68,20 +75,34 @@ pub const CLOCKS: &[TimeControl] = &[
         initial_ms: 600_000,
         increment_ms: 0,
     }, // 10+0
+    TimeControl {
+        initial_ms: 180_000,
+        increment_ms: 2000,
+    }, // 3+2
 ];
 
 /// No-clock slot index into `CLOCKS`.
 pub const NO_CLOCK: usize = 3;
 
 /// Lobby screen state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct LobbyModel {
     /// Index into `OPPONENTS` (`PASS_AND_PLAY` = Pass & Play).
     pub selected: usize,
     /// Side the local player takes (White / Random / Black).
     pub side: PlayColor,
-    /// Index into `CLOCKS` (`NO_CLOCK` = none).
+    /// Index into `CLOCKS` (`NO_CLOCK` = none). Defaults to 1 (10+0).
     pub clock_idx: usize,
+}
+
+impl Default for LobbyModel {
+    fn default() -> Self {
+        Self {
+            selected: 0,
+            side: PlayColor::default(),
+            clock_idx: 1, // 10+0
+        }
+    }
 }
 
 /// Terminal game state. `None` while the game is live.
@@ -109,6 +130,8 @@ pub struct BoardModel {
     pub clocks_white_ms: i32,
     pub clocks_black_ms: i32,
     pub clocks_active: Color,
+    /// Increment (ms) added to the moving side's clock after each move.
+    pub increment_ms: i32,
     pub captured_white: Vec<PieceKind>,
     pub captured_black: Vec<PieceKind>,
     pub my_color: Option<Color>,
@@ -128,7 +151,54 @@ pub struct BoardModel {
     pub board_skin: BoardSkin,
     pub square_typing_file: Option<char>,
     pub move_input: String,
+    /// SAN typing buffer for direct SAN entry (Phase 2).
+    pub san_input: String,
+    /// Jump-label mode state (Phase 1).
+    pub jump_mode: bool,
+    /// Jump stage: 0 = idle, 1 = selecting piece, 2 = selecting target.
+    pub jump_stage: u8,
+    /// Currently selected piece square in jump mode stage 1.
+    pub jump_selected_square: Option<Square>,
+    /// Home-row key → square mapping for piece selection (stage 1).
+    pub jump_piece_map: Vec<(char, Square)>,
+    /// Home-row key → square mapping for target selection (stage 2).
+    pub jump_target_map: Vec<(char, Square)>,
+    /// Tactical X-Ray overlay toggle (Phase 3).
+    pub show_xray: bool,
+    /// Coach whisper message shown after undo (Phase 4).
+    pub coach_whisper: Option<String>,
+    /// Keyboard premove queue while bot is thinking (Phase 5).
+    pub queued_premove: Option<Premove>,
+    /// Coach advice computed on a background worker, parallel to
+    /// `move_history` (`None` = advice not yet computed for that ply).
+    pub coach_advice: Vec<Option<MoveAdvice>>,
+    /// Receiver for the in-flight coach advice computation (reset to None on
+    /// clone, mirroring `bot_move_rx`).
+    pub coach_rx: Option<std::sync::mpsc::Receiver<MoveAdvice>>,
+    /// Index into `move_history`/`coach_advice` the in-flight advice belongs to.
+    pub coach_pending_index: usize,
+    /// Full-screen manual pager open state.
+    pub show_manual: bool,
+    /// Manual pager scroll offset (line count).
+    pub manual_scroll: u16,
     pub game_over: Option<GameOverModel>,
+}
+
+/// Lightweight premove: from/to squares plus SAN label.
+#[derive(Debug, Clone)]
+pub struct Premove {
+    pub from: Square,
+    pub to: Square,
+    pub san: String,
+}
+
+/// Engine advice computed on a background worker for the coach whisper.
+#[derive(Debug, Clone)]
+pub struct MoveAdvice {
+    pub played_san: String,
+    pub best_san: String,
+    pub cpl: i32,
+    pub tip: &'static str,
 }
 
 impl BoardModel {
@@ -153,6 +223,7 @@ impl BoardModel {
             clocks_white_ms: 180_000,
             clocks_black_ms: 180_000,
             clocks_active: Color::White,
+            increment_ms: 0,
             captured_white: Vec::new(),
             captured_black: Vec::new(),
             my_color: None,
@@ -169,6 +240,20 @@ impl BoardModel {
             board_skin: BoardSkin::default(),
             square_typing_file: None,
             move_input: String::new(),
+            san_input: String::new(),
+            jump_mode: false,
+            jump_stage: 0,
+            jump_selected_square: None,
+            jump_piece_map: Vec::new(),
+            jump_target_map: Vec::new(),
+            show_xray: false,
+            coach_whisper: None,
+            queued_premove: None,
+            coach_advice: Vec::new(),
+            coach_rx: None,
+            coach_pending_index: 0,
+            show_manual: false,
+            manual_scroll: 0,
             game_over: None,
         }
     }
@@ -212,6 +297,7 @@ impl Clone for BoardModel {
             clocks_white_ms: self.clocks_white_ms,
             clocks_black_ms: self.clocks_black_ms,
             clocks_active: self.clocks_active,
+            increment_ms: self.increment_ms,
             captured_white: self.captured_white.clone(),
             captured_black: self.captured_black.clone(),
             my_color: self.my_color,
@@ -228,6 +314,20 @@ impl Clone for BoardModel {
             board_skin: self.board_skin,
             square_typing_file: self.square_typing_file,
             move_input: self.move_input.clone(),
+            san_input: self.san_input.clone(),
+            jump_mode: self.jump_mode,
+            jump_stage: self.jump_stage,
+            jump_selected_square: self.jump_selected_square,
+            jump_piece_map: self.jump_piece_map.clone(),
+            jump_target_map: self.jump_target_map.clone(),
+            show_xray: self.show_xray,
+            coach_whisper: self.coach_whisper.clone(),
+            queued_premove: self.queued_premove.clone(),
+            coach_advice: self.coach_advice.clone(),
+            coach_rx: None,
+            coach_pending_index: self.coach_pending_index,
+            show_manual: self.show_manual,
+            manual_scroll: self.manual_scroll,
             game_over: self.game_over.clone(),
         }
     }

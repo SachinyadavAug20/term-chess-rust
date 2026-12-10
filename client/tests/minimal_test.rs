@@ -466,7 +466,7 @@ fn offline_two_turn_loop_works() {
     let fen_before = model.board.fen.clone();
     let history_before = model.board.move_history.len();
 
-    update(&mut model, Msg::Tick);
+    update(&mut model, Msg::Tick(250));
 
     assert_ne!(
         model.board.fen, fen_before,
@@ -530,7 +530,7 @@ fn game_over_clocks_frozen_on_subsequent_ticks() {
 
     // Multiple ticks should not change clocks.
     for _ in 0..10 {
-        update(&mut model, Msg::Tick);
+        update(&mut model, Msg::Tick(250));
     }
     assert_eq!(model.board.clocks_white_ms, white_ms_before);
     assert_eq!(model.board.clocks_black_ms, black_ms_before);

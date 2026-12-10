@@ -19,16 +19,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-use tokio::time::{self, MissedTickBehavior};
 
 /// Target render interval (125 FPS ≈ 8 ms) — used while events are flowing.
 const IDLE_RENDER_MS: u64 = 8;
 /// Idle poll interval (100 ms ≈ 0% CPU) — used when nothing is active.
 const IDLE_POLL_MS: u64 = 100;
-/// Game tick interval (250 ms).
-const TICK_MS: u64 = 250;
 /// Max inbound messages processed per frame.
 const MAX_INBOUND_PER_FRAME: usize = 256;
 
@@ -82,22 +79,26 @@ impl App {
             }
         });
 
-        let mut tick_interval = time::interval(Duration::from_millis(TICK_MS));
-        tick_interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        tokio::pin!(tick_interval);
-
         let mut model = Model::new(self.config.clone());
         let mut tick_count: u64 = 0;
         let mut quit = false;
 
         // Dirty-only rendering: only call terminal.draw() when needs_redraw.
         let mut needs_redraw = false;
-        // Track clock seconds so we only redraw when a second boundary is
-        // crossed (not on every 250 ms tick).
+        // Track clock seconds so we only redraw when a clock second boundary is
+        // crossed (not on every tick).
         let mut last_clock_seconds = Some((
             model.board.clocks_white_ms / 1000,
             model.board.clocks_black_ms / 1000,
         ));
+
+        // Wall-clock tick source: track elapsed real time between loop
+        // iterations so clocks drain at true wall-clock speed, never faster.
+        let mut last_tick = Instant::now();
+
+        // Idle-timeout pacing persists across iterations: 8 ms while events
+        // flow, 100 ms when idle (0% CPU, 0 idle redraws).
+        let mut idle_timeout = IDLE_RENDER_MS;
 
         // Initial draw.
         let _ = terminal.draw(|frame| {
@@ -107,16 +108,12 @@ impl App {
             view::render(buf, size, &model, &theme, tick_count);
         });
 
-        // Idle-timeout pacing persists across iterations: 8 ms while events
-        // flow, 100 ms when idle (0% CPU, 0 idle redraws).
-        let mut idle_timeout = IDLE_RENDER_MS;
-
         while !quit
             && !model.should_quit
             && running.load(Ordering::Relaxed)
             && ws_running.load(Ordering::Relaxed)
         {
-            let idle_sleep = time::sleep(Duration::from_millis(idle_timeout));
+            let idle_sleep = tokio::time::sleep(Duration::from_millis(idle_timeout));
             tokio::select! {
                 biased;
                 Some(msg) = msg_rx.recv() => {
@@ -139,19 +136,21 @@ impl App {
                     drain_messages(&outbound_tx, &mut model, &mut msg_rx, &mut inbound_rx, &mut quit);
                     idle_timeout = IDLE_RENDER_MS;
                 }
-                _ = tick_interval.tick() => {
-                    if let Some(cmd) = crate::update::update(&mut model, Msg::Tick) {
-                        exec(&outbound_tx, &mut model, cmd)?;
-                    }
-                    // Only redraw on a tick when a clock second actually changed.
-                    if tick_should_redraw(&model, &mut last_clock_seconds) {
-                        needs_redraw = true;
-                    }
-                    idle_timeout = IDLE_RENDER_MS;
-                }
                 _ = idle_sleep => {
-                    if tick_should_redraw(&model, &mut last_clock_seconds) {
-                        needs_redraw = true;
+                    // Wall-clock delta since the last tick. Never pass a
+                    // hardcoded dt_ms and never deduct time during keyboard /
+                    // mouse event handling — only here, on idle / poll wakeups.
+                    let now = Instant::now();
+                    let elapsed_ms = now.duration_since(last_tick).as_millis() as u64;
+                    if elapsed_ms >= 100 {
+                        last_tick = now;
+                        let clamped_ms = elapsed_ms.min(250);
+                        if let Some(cmd) = crate::update::update(&mut model, Msg::Tick(clamped_ms)) {
+                            exec(&outbound_tx, &mut model, cmd)?;
+                        }
+                        if tick_should_redraw(&model, &mut last_clock_seconds) {
+                            needs_redraw = true;
+                        }
                     }
                     idle_timeout = IDLE_POLL_MS;
                 }

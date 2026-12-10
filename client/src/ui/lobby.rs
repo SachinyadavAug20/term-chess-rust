@@ -69,6 +69,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         ("Hard", "~1600", false),
         ("Master", "~2000", false),
         ("Pass & Play", "2P local", false),
+        ("Manual", "guide & jokes", false),
         ("Online Multiplayer", "coming soon", true), // dimmed
     ];
 
@@ -175,7 +176,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
                 theme.style(Role::Accent).add_modifier(Modifier::BOLD),
             ),
             Span::styled("   ·   ", theme.style(Role::Muted)),
-            Span::styled("[?] Help", theme.style(Role::Muted)),
+            Span::styled("[?] Manual", theme.style(Role::Muted)),
             Span::styled("   ·   ", theme.style(Role::Muted)),
             Span::styled("[q] Quit", theme.style(Role::Muted)),
         ]);
@@ -211,7 +212,7 @@ fn render_side_row(side: PlayColor, theme: &UiPalette) -> Line<'static> {
 }
 
 fn render_clock_row(clock_idx: usize, theme: &UiPalette) -> Line<'static> {
-    let clocks = &[("3+0", 0), ("5+0", 1), ("10+0", 2), ("Off", NO_CLOCK)];
+    let clocks = &[("5+0", 0), ("10+0", 1), ("3+2", 2), ("Off", NO_CLOCK)];
     let mut spans = vec![Span::styled("Clock  ", theme.style(Role::Secondary))];
     for (label, idx) in clocks {
         let active = *idx == clock_idx;

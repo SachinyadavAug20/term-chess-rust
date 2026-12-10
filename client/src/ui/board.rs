@@ -5,6 +5,8 @@
 //! Render-only: never mutates `Model`.
 
 use crate::chess::board::{Color, Piece, Square};
+use crate::chess::engine::Engine;
+use crate::chess::san::{ghost_squares, san_prefix_matches};
 use crate::config::PieceStyle;
 use crate::model::Model;
 use crate::ui::hd_board::HD_BOARD;
@@ -179,6 +181,20 @@ impl BoardWidget {
         let last_move_to = model.board.last_move_to;
         let in_check = model.board.in_check && model.board.game_over.is_none();
         let palette = model.board.board_skin.palette();
+
+        // Tactical X-Ray: per-square control tints and crimson corners on
+        // undefended friendly pieces (Phase 3).
+        let xray = model.board.show_xray && model.board.game_over.is_none();
+        let engine = if xray {
+            Some(Engine::from_fen_or_start(&model.board.fen))
+        } else {
+            None
+        };
+        let my_color = model.board.my_color.unwrap_or(Color::White);
+        let opp_color = match my_color {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
 
         let piece_style = model.config.piece_style;
         let skin_name = model.board.board_skin.name();
@@ -355,6 +371,24 @@ impl BoardWidget {
                     bg = rgb(theme, palette.cursor);
                 }
 
+                // X-Ray: cool cyan/emerald tint when you control more; warm
+                // crimson tint when opponent controls more.
+                if let Some(eng) = &engine {
+                    let my = eng.control_count(square, my_color);
+                    let opp = eng.control_count(square, opp_color);
+                    match my.cmp(&opp) {
+                        std::cmp::Ordering::Greater => {
+                            // Cool emerald/cyan: +14 G/B lift.
+                            bg = xray_tint_bg(bg, 0, 14, 14);
+                        }
+                        std::cmp::Ordering::Less => {
+                            // Warm crimson: +18 R lift.
+                            bg = xray_tint_bg(bg, 18, 0, 0);
+                        }
+                        std::cmp::Ordering::Equal => {}
+                    }
+                }
+
                 let bg_style = theme.style(Role::Bg).bg(bg);
                 for dy in 0..g.cell_h {
                     Line::from(Span::styled(" ".repeat(g.cell_w as usize), bg_style)).render(
@@ -420,6 +454,75 @@ impl BoardWidget {
                             );
                     }
                 }
+
+                // Premove highlight: crisp cyan frame around queued from/to.
+                if let Some(premove) = &model.board.queued_premove {
+                    if premove.from == square || premove.to == square {
+                        let last = g.cell_h.saturating_sub(1);
+                        let frame_style =
+                            theme.style(Role::Accent).fg(RtColor::Rgb(0x06, 0xB6, 0xD4));
+                        // Top/bottom edges.
+                        for dx in 0..g.cell_w {
+                            if let Some(cell) =
+                                buf.cell_mut(ratatui::layout::Position::from((x + dx, y)))
+                            {
+                                cell.set_symbol("─");
+                                cell.set_style(frame_style);
+                            }
+                            if let Some(cell) =
+                                buf.cell_mut(ratatui::layout::Position::from((x + dx, y + last)))
+                            {
+                                cell.set_symbol("─");
+                                cell.set_style(frame_style);
+                            }
+                        }
+                        // Left/right edges.
+                        for dy in 1..last {
+                            if let Some(cell) =
+                                buf.cell_mut(ratatui::layout::Position::from((x, y + dy)))
+                            {
+                                cell.set_symbol("│");
+                                cell.set_style(frame_style);
+                            }
+                            if let Some(cell) = buf.cell_mut(ratatui::layout::Position::from((
+                                x + g.cell_w.saturating_sub(1),
+                                y + dy,
+                            ))) {
+                                cell.set_symbol("│");
+                                cell.set_style(frame_style);
+                            }
+                        }
+                    }
+                }
+
+                // Jump labels: draw a `[f]` pill centered on labeled tiles
+                // (pure-text mode; HD mode draws a keycap badge in hd_board).
+                if model.config.piece_style != PieceStyle::Hd && model.board.jump_mode {
+                    if let Some(key) = jump_label_for(model, square) {
+                        draw_jump_pill(buf, x, y, g.cell_w, g.cell_h, key, theme);
+                    }
+                }
+
+                // Ghost preview: sky-cyan tint on SAN-candidate squares.
+                if model.board.san_input.is_empty() {
+                } else {
+                    let ghosts = ghost_squares(model);
+                    if ghosts.contains(&square) {
+                        let ghost_style = theme.style(Role::Bg).bg(RtColor::Rgb(0x38, 0xBD, 0xF8));
+                        for dy in 0..g.cell_h {
+                            Line::from(Span::styled(" ".repeat(g.cell_w as usize), ghost_style))
+                                .render(
+                                    Rect {
+                                        x,
+                                        y: y + dy,
+                                        width: g.cell_w,
+                                        height: 1,
+                                    },
+                                    buf,
+                                );
+                        }
+                    }
+                }
             }
 
             // HD terminal-graphics overlay (enhancement only).
@@ -460,8 +563,8 @@ impl BoardWidget {
 }
 
 /// Subtle one-line status directly below the bottom `a–h` coordinates: the
-/// square being typed while the user enters a move, or `Check` in crimson
-/// when the side to move is in check. Hidden immediately on Game Over.
+/// SAN ghost preview, coach whisper after undo, premove indicator, square
+/// typing, or check. Hidden immediately on Game Over.
 fn render_status_line(
     buf: &mut Buffer,
     inner: Rect,
@@ -476,10 +579,35 @@ fn render_status_line(
     let my_color = model.board.my_color.unwrap_or(Color::White);
     let is_turn = model.board.side_to_move == my_color && model.board.game_over.is_none();
 
-    let text = if let Some(file) = model.board.square_typing_file {
-        format!("Move: {file} → _")
+    // Priority: coach whisper > premove > SAN ghost > square typing > check.
+    let (text, style) = if let Some(whisper) = &model.board.coach_whisper {
+        let base = theme.style(Role::Muted);
+        (format!(" {whisper}"), base)
+    } else if let Some(premove) = &model.board.queued_premove {
+        let label = format!("Premove: {}  [Esc] cancel", premove.san);
+        (
+            format!(" {label}"),
+            theme.style(Role::Accent).fg(RtColor::Rgb(0x06, 0xB6, 0xD4)),
+        )
+    } else if !model.board.san_input.is_empty() {
+        let matches = san_prefix_matches(&model.board.fen, &model.board.san_input);
+        let text = if matches.len() == 1 {
+            format!("Move: {}", matches[0].san)
+        } else {
+            let last = model.board.san_input.chars().last().unwrap_or('_');
+            format!("Move: {last}_ ({} matches)", matches.len())
+        };
+        (format!(" {text}"), theme.style(Role::Highlight))
+    } else if let Some(file) = model.board.square_typing_file {
+        (format!(" Move: {file} → _"), theme.style(Role::Highlight))
     } else if in_check && is_turn {
-        " Check ".to_string()
+        (
+            " Check ".to_string(),
+            theme
+                .style(Role::Error)
+                .fg(RtColor::Rgb(0xEF, 0x44, 0x44))
+                .add_modifier(Modifier::BOLD),
+        )
     } else {
         return;
     };
@@ -488,14 +616,6 @@ fn render_status_line(
     let x = g.board_x + g.board_w.saturating_sub(width) / 2;
     let y = g.board_y.saturating_add(g.board_h).saturating_add(2);
     if y >= inner.top() && y < inner.bottom() && x < inner.right() {
-        let style = if in_check {
-            theme
-                .style(Role::Error)
-                .fg(RtColor::Rgb(0xEF, 0x44, 0x44))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            theme.style(Role::Highlight)
-        };
         let rect = Rect {
             x: x.max(inner.left()),
             y,
@@ -509,4 +629,63 @@ fn render_status_line(
 /// Expose the skin palette for the sidebar/widgets.
 pub fn active_palette(model: &Model) -> BoardPalette {
     model.board.board_skin.palette()
+}
+
+/// Lift RGB channels of a ratatui RGB color by `amt` (clamped at 255).
+fn xray_tint_bg(bg: RtColor, r: u8, g: u8, b: u8) -> RtColor {
+    let lift = |c: u8, a: u8| (c as u16 + a as u16).min(255) as u8;
+    match bg {
+        RtColor::Rgb(r0, g0, b0) => RtColor::Rgb(lift(r0, r), lift(g0, g), lift(b0, b)),
+        _ => bg,
+    }
+}
+
+/// Return the jump-label home-row key for `square`, if any (stage 0 = pieces,
+/// stage 1 = targets).
+fn jump_label_for(model: &Model, square: Square) -> Option<char> {
+    let b = &model.board;
+    if !b.jump_mode {
+        return None;
+    }
+    match b.jump_stage {
+        0 => b
+            .jump_piece_map
+            .iter()
+            .find(|(_, s)| *s == square)
+            .map(|(k, _)| *k),
+        1 => b
+            .jump_target_map
+            .iter()
+            .find(|(_, s)| *s == square)
+            .map(|(k, _)| *k),
+        _ => None,
+    }
+}
+
+/// Draw a `[f]` pill centered on a tile (pure-text jump labels).
+fn draw_jump_pill(buf: &mut Buffer, x: u16, y: u16, w: u16, h: u16, key: char, theme: &UiPalette) {
+    use ratatui::style::Modifier;
+    use ratatui::text::Span;
+
+    let pill = format!("[{key}]");
+    let pill_w = pill.chars().count() as u16;
+    if w < pill_w || h == 0 {
+        return;
+    }
+    let dx = x + (w.saturating_sub(pill_w)) / 2;
+    let dy = y + h / 2;
+    let style = theme
+        .style(Role::Accent)
+        .fg(RtColor::Rgb(0x0B, 0x0C, 0x11))
+        .bg(RtColor::Rgb(0xF5, 0x9E, 0x0B))
+        .add_modifier(Modifier::BOLD);
+    Paragraph::new(Line::from(Span::styled(pill, style))).render(
+        Rect {
+            x: dx.max(x),
+            y: dy.min(y + h.saturating_sub(1)),
+            width: pill_w.min(w),
+            height: 1,
+        },
+        buf,
+    );
 }

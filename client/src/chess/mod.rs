@@ -6,3 +6,4 @@ pub mod bot;
 pub mod engine;
 pub mod input;
 pub mod openings;
+pub mod san;
