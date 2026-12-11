@@ -1,50 +1,54 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="84" alt="termchess" />
+  <img src="docs/assets/logo.svg" width="72" height="72" alt="termchess" />
 </p>
 
 <h1 align="center">termchess</h1>
 
-<p align="center">Keyboard-first offline terminal chess written in pure Rust.</p>
+<p align="center">
+  Keyboard-first offline terminal chess in pure Rust.<br />
+  16×16 pixel art · Jump labels · SAN typing · Built-in Alpha-Beta engine
+</p>
 
 <p align="center">
-  <a href="https://github.com/SachinyadavAug20/term-chess-rust/releases/tag/v0.1.0">v0.1.0</a> &
-  <a href="LICENSE">MIT License</a> &
-  <a href="https://www.rust-lang.org">Rust</a> &
-  <a href="https://github.com/SachinyadavAug20/term-chess-rust/releases">Releases</a>
+  <a href="https://github.com/SachinyadavAug20/term-chess-rust/releases/tag/v0.1.0">v0.1.0</a> ·
+  <a href="https://crates.io/crates/termchess">crates.io</a> ·
+  <a href="LICENSE">MIT License</a> ·
+  Rust
 </p>
 
 ---
 
 ## Overview
 
-termchess launches directly into an offline terminal user interface with zero browser or network overhead. It renders 16&times;16 pixel-art pieces over the Kitty graphics protocol with automatic pure-text fallbacks, enforces full FIDE rules via `shakmaty`, and includes a built-in Negamax/Alpha-Beta chess engine. Play against the engine, a local opponent, or an external UCI engine &mdash; all from your terminal.
+termchess opens straight into an offline terminal UI with zero browser or network overhead. Play against a built-in engine, a local opponent, or an external UCI engine using keyboard shortcuts or mouse clicks.
 
 ---
 
-## Installation
+## Install
 
-### 1. Cargo (crates.io)
+**Cargo (`crates.io`):**
 
 ```bash
 cargo install termchess
 ```
 
-### 2. Quick install script (Linux x86_64)
+**Quick Script (Linux x86_64):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SachinyadavAug20/term-chess-rust/main/install.sh | sh
 ```
 
-### 3. Prebuilt release binary
+**Release Binary (`v0.1.0`):**
 
 ```bash
-curl -fsSL https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.0/termchess-v0.1.0-x86_64-unknown-linux-gnu.tar.gz -o termchess.tar.gz
-curl -fsSL https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.0/SHA256SUMS.txt -o SHA256SUMS.txt
+curl -LO https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.0/termchess-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.0/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
-tar -xzf termchess.tar.gz && ./termchess
+tar -xzf termchess-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+./termchess-v0.1.0-x86_64-unknown-linux-gnu/termchess
 ```
 
-### 4. Build from source
+**From Source:**
 
 ```bash
 git clone https://github.com/SachinyadavAug20/term-chess-rust.git
@@ -55,44 +59,46 @@ cargo build --release
 
 ---
 
-## Core Capabilities
+## Highlights
 
-**Keyboard-first input.** Home-row jump labels (`Space` / `;`), direct SAN algebraic typing with ghost previews (`e4`, `Nf3`, `exd5`, `O-O`, `e8=Q`), tactical square-control X-Ray (`x`), single-turn undo with engine feedback (`u`), and premove queueing.
-
-**Engine and rules.** Built-in Alpha-Beta with quiescence search across four human-like Softmax tiers (`Easy` ~700, `Medium` ~1150, `Hard` ~1600, `Master` ~2000), local two-player `Pass & Play`, optional external UCI engine (`--engine`), and complete FIDE rule enforcement.
-
-**Terminal rendering.** 16&times;16 pixel-art sprites for Kitty-compatible terminals (Kitty, Ghostty, WezTerm, iTerm2) with `pixel`, `unicode`, and `ascii` render modes (`--pieces` / `v`), four board themes (`s`), and local preference persistence (`~/.config/termchess/prefs.toml`).
+| Area | Details |
+| --- | --- |
+| **Input** | Home-row jump labels (`Space` / `;`), direct SAN typing with ghost preview (`Nf3`, `O-O`, `e8=Q`), tactical X-Ray (`x`), undo with coach tip (`u`), premoves |
+| **Engine** | Negamax + Alpha-Beta + Quiescence search across 4 Softmax tiers (`Easy ~700` to `Master ~2000`), `Pass & Play`, optional external UCI (`--engine`) |
+| **Rules** | Full FIDE compliance via `shakmaty` — castling, en passant, promotions, checkmate, stalemate, threefold repetition, 50-move rule |
+| **Display** | 16×16 pixel-art sprites over Kitty graphics protocol with `pixel`, `unicode`, and `ascii` modes (`v` / `--pieces`), 4 board skins (`s`) |
+| **Config** | Local preference persistence in `~/.config/termchess/prefs.toml` |
 
 ---
 
-## Controls Reference
+## Controls
 
 | Key | Action |
-|-----|--------|
-| `Space` / `;` | Jump labels &mdash; select a piece, then its destination |
-| Type a move | Direct SAN input with ghost preview (`e4`, `Nf3`, `O-O`, `e8=Q`) |
-| Arrows + Enter | Move the cursor and confirm |
-| `x` | Tactical X-Ray &mdash; square control and undefended pieces |
-| `u` | Undo with engine feedback |
-| `v` | Cycle piece style (`pixel` / `unicode` / `ascii`) |
-| `s` | Cycle board theme |
-| `f` | Flip the board |
-| `?` | Open the built-in manual |
-| `Ctrl+R` | Resign |
-| `q` | Quit |
+| --- | --- |
+| `Space` / `;` | Jump labels (piece → destination) |
+| `e4`, `Nf3`, `O-O` | Type SAN move directly with ghost preview |
+| `Arrows` + `Enter` | Move cursor and select square |
+| `x` / `u` | Toggle tactical X-Ray / Undo with coach feedback |
+| `v` / `s` / `f` | Cycle piece style / Cycle board skin / Flip board |
+| `?` / `Ctrl+R` / `q` | Open manual / Resign / Quit |
 
 ---
 
-## CLI Options and Roadmap
+## CLI & Project Structure
 
-```text
+```bash
 termchess [--pieces hd|pixel|unicode|ascii] [--engine PATH] [--version] [--help]
 ```
 
-`v0.1.0` is offline-first. Online multiplayer is planned for a future release.
+```
+client/src/chess/
+client/src/ui/
+docs/assets/logo.svg
+install.sh
+```
 
----
+v0.1.0 is offline-first; online multiplayer is planned next.
 
 ## License
 
-MIT &mdash; see [`LICENSE`](LICENSE).
+MIT — see `LICENSE`.
