@@ -1,6 +1,9 @@
 package match
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // Sweeper expires friend rooms and purges disconnected queue tickets on a
 // fixed tick (1 Hz).
@@ -10,6 +13,7 @@ type Sweeper struct {
 	done chan struct{}
 	tick time.Duration
 	now  func() time.Time
+	mu   sync.RWMutex // protects now
 }
 
 // NewSweeper returns a sweeper that ticks every second.
@@ -21,6 +25,20 @@ func NewSweeper(m *GameManager) *Sweeper {
 		tick: time.Second,
 		now:  time.Now,
 	}
+}
+
+// SetNow allows tests to override the clock without racing the background
+// sweeper goroutine.
+func (s *Sweeper) SetNow(now func() time.Time) {
+	s.mu.Lock()
+	s.now = now
+	s.mu.Unlock()
+}
+
+func (s *Sweeper) nowFunc() func() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.now
 }
 
 // Start runs the sweep loop in a background goroutine.
@@ -51,7 +69,7 @@ func (s *Sweeper) run() {
 // sweep expires friend rooms past their TTL and removes disconnected queue
 // tickets.
 func (s *Sweeper) sweep() {
-	now := s.now()
+	now := s.nowFunc()()
 	s.m.lock()
 	defer s.m.unlock()
 

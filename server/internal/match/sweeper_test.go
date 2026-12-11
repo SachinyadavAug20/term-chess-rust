@@ -11,7 +11,7 @@ func TestSweeperPurgesDisconnectedQueueTicket(t *testing.T) {
 	m := newTestManager(t, matchmaking.StubStrategy{})
 	base := time.Now()
 	m.now = func() time.Time { return base }
-	m.sweeper.now = func() time.Time { return base }
+	m.sweeper.SetNow(func() time.Time { return base })
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
 	if _, err := m.Enqueue("alice", tc, true, 1500, false); err != nil {
 		t.Fatalf("enqueue: %v", err)
@@ -34,7 +34,7 @@ func TestSweeperExpiresFriendRoom(t *testing.T) {
 	m := newTestManager(t, matchmaking.StubStrategy{})
 	base := time.Now()
 	m.now = func() time.Time { return base }
-	m.sweeper.now = func() time.Time { return base.Add(friendRoomTTL + time.Minute) }
+	m.sweeper.SetNow(func() time.Time { return base.Add(friendRoomTTL + time.Minute) })
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
 	code, err := m.CreateFriendRoom("alice", tc, true, "white")
 	if err != nil {
@@ -57,7 +57,7 @@ func TestSweeperKeepsValidRoomAndTicket(t *testing.T) {
 	m := newTestManager(t, matchmaking.StubStrategy{})
 	base := time.Now()
 	m.now = func() time.Time { return base }
-	m.sweeper.now = func() time.Time { return base }
+	m.sweeper.SetNow(func() time.Time { return base })
 	tc := matchmaking.TimeControl{InitialMS: 60000, IncrementMS: 0}
 	code, _ := m.CreateFriendRoom("alice", tc, true, "white")
 	if _, err := m.Enqueue("bob", tc, true, 1500, false); err != nil {
