@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1] - 2026-12-11
+
+### Released
+
+- Add in-TUI "Star Repo" option (`g` / `Star Repo` row): stars `SachinyadavAug20/term-chess-rust` via `gh api` when available, falls back to opening the repo URL in the default browser, and shows the repo URL if both fail. Persists `starred = true` in `~/.config/termchess/prefs.toml`.
+- Add transient `lobby_notice` message shown in the lobby hint strip after starring (cleared on nav).
+- Update lobby footer: wide terminals (>= 96 cols) show `g star`; narrow terminals drop `v art` and `g star` to avoid clipping.
+- Bump version to `0.1.1` across crate, lockfile, and release artifacts.
+
 ## [0.1.0] - 2026-12-11
 
 ### Released

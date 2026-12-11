@@ -1,6 +1,6 @@
 [package]
 name = "termchess"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["TermChess Team <team@termchess.dev>"]
 description = "Keyboard-first offline terminal chess in pure Rust with 16x16 pixel art and built-in engine"

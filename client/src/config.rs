@@ -319,7 +319,7 @@ pub fn show_config(config: &Config) {
 /// Preference keys persisted to `~/.config/termchess/prefs.toml` (overridable
 /// via `TERMCHESS_PREFS_PATH` for tests so the real user config is never
 /// touched).
-pub const PREFS_KEYS: &[&str] = &["pieces", "skin", "clock", "difficulty", "side"];
+pub const PREFS_KEYS: &[&str] = &["pieces", "skin", "clock", "difficulty", "side", "starred"];
 
 /// Resolve the prefs file path. Tests should set `TERMCHESS_PREFS_PATH` to a
 /// temp file so the user's real `~/.config` is never touched.

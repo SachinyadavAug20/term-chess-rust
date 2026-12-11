@@ -91,6 +91,8 @@ pub enum LobbyMsg {
     CycleSkin,
     /// Start the selected match (bot vs legend or Pass & Play).
     StartMatch,
+    /// Star SachinyadavAug20/term-chess-rust on GitHub (gh CLI or browser fallback).
+    StarRepo,
 }
 
 /// Messages internal to the board screen.

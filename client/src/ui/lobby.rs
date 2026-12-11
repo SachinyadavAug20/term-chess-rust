@@ -3,7 +3,7 @@
 //!
 //! Render-only: never mutates `Model`.
 
-use crate::model::{Model, LOBBY_ROWS, MANUAL_ROW, ONLINE_ROW, PASS_AND_PLAY};
+use crate::model::{Model, LOBBY_ROWS, MANUAL_ROW, ONLINE_ROW, PASS_AND_PLAY, STAR_REPO_ROW};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -90,6 +90,13 @@ const MENU_ROWS: [MenuRow; LOBBY_ROWS] = [
         dimmed: false,
     },
     MenuRow {
+        shortcut: "7  ",
+        label: "Star Repo",
+        badge: "github",
+        hint: "Star the repo on GitHub (uses gh CLI or opens browser)",
+        dimmed: false,
+    },
+    MenuRow {
         shortcut: "   ",
         label: "Online",
         badge: "coming soon",
@@ -158,9 +165,15 @@ pub fn lobby_geometry(area: Rect, header_rows: u16) -> Option<LobbyGeometry> {
         width: inner.width,
         height: 1,
     };
-    rows[ONLINE_ROW] = Rect {
+    rows[STAR_REPO_ROW] = Rect {
         x: inner.left(),
         y: inner.top().saturating_add(9),
+        width: inner.width,
+        height: 1,
+    };
+    rows[ONLINE_ROW] = Rect {
+        x: inner.left(),
+        y: inner.top().saturating_add(10),
         width: inner.width,
         height: 1,
     };
@@ -313,15 +326,17 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     // PLAY section: rows start directly below the border title (no redundant
     // "PLAY" hairline).
     for i in 0..=PASS_AND_PLAY {
-        render_menu_row(buf, &geo, selected, i, yy, theme);
+        render_menu_row(buf, &geo, model, selected, i, yy, theme);
         yy = yy.saturating_add(1);
     }
     yy = yy.saturating_add(1); // 1-row visual separation
     render_section_header(buf, geo.inner, "MORE", yy, theme);
     yy = yy.saturating_add(1);
-    render_menu_row(buf, &geo, selected, MANUAL_ROW, yy, theme);
+    render_menu_row(buf, &geo, model, selected, MANUAL_ROW, yy, theme);
     yy = yy.saturating_add(1);
-    render_menu_row(buf, &geo, selected, ONLINE_ROW, yy, theme);
+    render_menu_row(buf, &geo, model, selected, STAR_REPO_ROW, yy, theme);
+    yy = yy.saturating_add(1);
+    render_menu_row(buf, &geo, model, selected, ONLINE_ROW, yy, theme);
     yy = yy.saturating_add(1);
 
     // ---- MATCH SETUP strip (solid inverted pills) ----------------------
@@ -420,12 +435,17 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         buf,
     );
     yy = yy.saturating_add(1);
-    let hint = if selected < LOBBY_ROWS {
-        MENU_ROWS[selected].hint
+    let (hint, hint_style) = if selected == STAR_REPO_ROW {
+        match &model.lobby_notice {
+            Some(msg) => (msg.as_str(), Style::new().fg(theme.status_ok)),
+            None => (MENU_ROWS[STAR_REPO_ROW].hint, secondary_fg),
+        }
+    } else if selected < LOBBY_ROWS {
+        (MENU_ROWS[selected].hint, secondary_fg)
     } else {
-        MENU_ROWS[0].hint
+        (MENU_ROWS[0].hint, secondary_fg)
     };
-    Span::styled(hint, secondary_fg).render(
+    Span::styled(hint, hint_style).render(
         Rect {
             x: geo.inner.left(),
             y: yy,
@@ -454,6 +474,7 @@ fn render_section_header(buf: &mut Buffer, inner: Rect, title: &str, yy: u16, th
 fn render_menu_row(
     buf: &mut Buffer,
     geo: &LobbyGeometry,
+    model: &Model,
     selected: usize,
     i: usize,
     yy: u16,
@@ -499,15 +520,25 @@ fn render_menu_row(
     };
     Span::styled(row.label, label_style)
         .render(Rect::new(label_c.left(), yy, text_width(row.label), 1), buf);
-    let badge_style = if is_selected {
+
+    // Dynamic badge: Star Repo shows "starred *" (amber) when starred,
+    // otherwise "github" (muted). All other rows use the static badge.
+    let badge = if i == STAR_REPO_ROW && model.starred {
+        "starred *"
+    } else {
+        row.badge
+    };
+    let badge_style = if i == STAR_REPO_ROW && model.starred {
+        Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)
+    } else if is_selected {
         Style::new()
             .fg(theme.text_primary)
             .add_modifier(Modifier::BOLD)
     } else {
         Style::new().fg(theme.text_muted)
     };
-    let bw = text_width(row.badge);
-    Span::styled(row.badge, badge_style).render(
+    let bw = text_width(badge);
+    Span::styled(badge, badge_style).render(
         Rect::new(badge_c.right().saturating_sub(bw), yy, bw, 1),
         buf,
     );

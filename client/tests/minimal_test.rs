@@ -21,6 +21,7 @@ use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, Msg};
 use termchess::model::{
     Model, PlayColor, Screen, MANUAL_ROW, NO_CLOCK, ONLINE_ROW, OPPONENTS, PASS_AND_PLAY,
+    STAR_REPO_ROW,
 };
 use termchess::ui::theme::UiPalette;
 use termchess::update::update;
@@ -183,8 +184,9 @@ fn minimal_menu_settings_and_action_row() {
 fn lobby_selected_pass_and_play() {
     let mut model = base_model();
     model.screen = termchess::model::Screen::Lobby;
-    // 6 selectable rows: Easy(0), Medium(1), Hard(2), Master(3),
-    // Pass & Play(4), Manual(5).
+    // 7 selectable rows: Easy(0), Medium(1), Hard(2), Master(3),
+    // Pass & Play(4), Manual(5), Star Repo(6). Wrap from Star Repo
+    // back to Easy (Online is dimmed at index 7).
     for _ in 0..4 {
         update(
             &mut model,
@@ -192,12 +194,17 @@ fn lobby_selected_pass_and_play() {
         );
     }
     assert_eq!(model.lobby.selected, PASS_AND_PLAY);
-    // Manual is index 5, then wraps to Easy (0).
+    // Manual is index 5, Star Repo is index 6, then wraps to Easy (0).
     update(
         &mut model,
         Msg::Lobby(termchess::message::LobbyMsg::SelectNext),
     );
     assert_eq!(model.lobby.selected, 5);
+    update(
+        &mut model,
+        Msg::Lobby(termchess::message::LobbyMsg::SelectNext),
+    );
+    assert_eq!(model.lobby.selected, 6);
     update(
         &mut model,
         Msg::Lobby(termchess::message::LobbyMsg::SelectNext),
@@ -594,14 +601,23 @@ fn lobby_footer_adapts_to_width() {
         "full legend missing Enter play: {full}"
     );
     assert!(full.contains("v art"), "full legend missing v art: {full}");
+    assert!(
+        full.contains("g star"),
+        "full legend missing g star: {full}"
+    );
     let narrow = footer_at(80);
     assert!(
         narrow.contains("Enter play"),
         "narrow legend missing Enter play: {narrow}"
     );
+    // Narrow (< 96 cols) drops v art and g star to avoid clipping.
     assert!(
-        narrow.contains("v art"),
-        "narrow legend missing v art: {narrow}"
+        !narrow.contains("v art"),
+        "narrow legend should drop v art: {narrow}"
+    );
+    assert!(
+        !narrow.contains("g star"),
+        "narrow legend should drop g star: {narrow}"
     );
     assert!(
         narrow.contains("q quit"),
@@ -632,8 +648,8 @@ fn lobby_navigation_and_hotkeys() {
     assert_eq!(model.lobby.selected, 2);
     update(&mut model, key(KeyCode::Char('k')));
     assert_eq!(model.lobby.selected, 1);
-    // Wrap from Manual back to Easy.
-    model.lobby.selected = MANUAL_ROW;
+    // Wrap from Star Repo back to Easy.
+    model.lobby.selected = STAR_REPO_ROW;
     update(&mut model, key(KeyCode::Char('j')));
     assert_eq!(model.lobby.selected, 0);
 
@@ -1036,4 +1052,146 @@ fn manual_simple_layout() {
         !text.contains("event loop"),
         "manual mentions event loop: {text}"
     );
+}
+
+// ------------------------------------------------------------------
+// Star Repo regression tests (v0.1.1).
+// ------------------------------------------------------------------
+
+#[test]
+fn star_repo_row_renders() {
+    for (w, h) in [(90, 38), (120, 42)] {
+        let mut model = base_model();
+        model.screen = termchess::model::Screen::Lobby;
+        let buf = render(&model, w, h);
+        let text = buf_text(&buf);
+        assert!(
+            text.contains("Star Repo"),
+            "Star Repo row missing at {w}×{h}: {text}"
+        );
+        assert!(
+            text.contains("github"),
+            "github badge missing at {w}×{h}: {text}"
+        );
+    }
+}
+
+#[test]
+fn star_repo_right_column_aligned() {
+    let model = base_model();
+    let buf = render(&model, 120, 42);
+    // All badges are right-aligned in the same Length(13) column → same end x.
+    let badge_end_xs: Vec<u16> = [
+        "~700",
+        "~1150",
+        "~1600",
+        "~2000",
+        "2P local",
+        "quick guide",
+        "github",
+    ]
+    .iter()
+    .map(|b| badge_end_x_lobby(&buf, b))
+    .collect();
+    let first = badge_end_xs[0];
+    for (badge, &x) in [
+        "~700",
+        "~1150",
+        "~1600",
+        "~2000",
+        "2P local",
+        "quick guide",
+        "github",
+    ]
+    .iter()
+    .zip(badge_end_xs.iter())
+    {
+        assert_eq!(
+            x, first,
+            "badge {badge} right column misaligned: x={x} expected {first}"
+        );
+    }
+    assert_ne!(first, 0, "no badges found in buffer");
+}
+
+/// Find the rightmost x of `badge` in the lobby buffer (any row).
+fn badge_end_x_lobby(buf: &Buffer, badge: &str) -> u16 {
+    let area = buf.area();
+    let glyphs: Vec<String> = badge.chars().map(|c| c.to_string()).collect();
+    let mut max_end = 0u16;
+    for y in 0..area.height {
+        for x in 0..area.width.saturating_sub(glyphs.len() as u16) {
+            if (0..glyphs.len())
+                .all(|i| buf[(x.saturating_add(i as u16), y)].symbol() == glyphs[i].as_str())
+            {
+                max_end = max_end.max(x.saturating_add(glyphs.len() as u16).saturating_sub(1));
+            }
+        }
+    }
+    max_end
+}
+
+#[test]
+fn g_key_stars_repo() {
+    let mut model = base_model();
+    model.screen = termchess::model::Screen::Lobby;
+    assert!(!model.starred);
+    assert!(model.lobby_notice.is_none());
+
+    // Press `g` to star the repo.
+    update(&mut model, key(KeyCode::Char('g')));
+    assert!(model.starred, "model.starred should be true after g");
+    assert!(
+        model.lobby_notice.is_some(),
+        "lobby_notice should be set after g"
+    );
+    assert_eq!(
+        model.lobby.selected, STAR_REPO_ROW,
+        "selection should move to Star Repo row"
+    );
+}
+
+#[test]
+fn enter_on_star_repo_row_stars() {
+    let mut model = base_model();
+    model.screen = termchess::model::Screen::Lobby;
+    model.lobby.selected = STAR_REPO_ROW;
+    assert!(!model.starred);
+
+    update(&mut model, key(KeyCode::Enter));
+    assert!(
+        model.starred,
+        "model.starred should be true after Enter on Star Repo"
+    );
+    assert!(model.lobby_notice.is_some());
+}
+
+#[test]
+fn prefs_starred_round_trip() {
+    use std::collections::HashMap;
+    use std::env;
+    use std::fs;
+
+    let tmp = env::temp_dir().join(format!(
+        "termchess-prefs-star-test-{}.toml",
+        std::process::id()
+    ));
+    env::set_var("TERMCHESS_PREFS_PATH", &tmp);
+    let _ = fs::remove_file(&tmp);
+
+    let mut prefs: HashMap<String, String> = HashMap::new();
+    prefs.insert("starred".into(), "true".into());
+    termchess::config::save_prefs(&prefs).expect("save prefs");
+
+    let loaded = termchess::config::load_prefs();
+    assert_eq!(loaded.get("starred"), Some(&"true".to_string()));
+
+    // apply_prefs round-trips into the model.
+    let mut model = base_model();
+    assert!(!model.starred);
+    model.apply_prefs(&loaded);
+    assert!(model.starred, "apply_prefs should set starred=true");
+
+    let _ = fs::remove_file(&tmp);
+    env::remove_var("TERMCHESS_PREFS_PATH");
 }

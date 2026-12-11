@@ -67,19 +67,22 @@ pub const JUMP_TARGET_KEYS: &[char] = &[
 ];
 
 /// Selectable lobby menu rows: Easy, Medium, Hard, Master, Pass & Play,
-/// Manual. The dimmed "Online / coming soon" row sits at `ONLINE_ROW` and is
-/// never part of the selectable cycle.
-pub const LOBBY_SELECTABLE: usize = 6;
+/// Manual, Star Repo. The dimmed "Online / coming soon" row sits at
+/// `ONLINE_ROW` and is never part of the selectable cycle.
+pub const LOBBY_SELECTABLE: usize = 7;
 
 /// Index of the Manual row (direct hotkey `6`).
 pub const MANUAL_ROW: usize = 5;
 
+/// Index of the Star Repo row (direct hotkey `g`).
+pub const STAR_REPO_ROW: usize = 6;
+
 /// Index of the dimmed "Online Multiplayer / coming soon" row. Selectable for
 /// reading the note, but never starts a game or switches screens.
-pub const ONLINE_ROW: usize = 6;
+pub const ONLINE_ROW: usize = 7;
 
 /// Total rows rendered in the lobby menu (incl. dimmed Online).
-pub const LOBBY_ROWS: usize = 7;
+pub const LOBBY_ROWS: usize = 8;
 
 /// Board art styles cycled with `v` in the lobby menu.
 pub const BOARD_ARTS: &[&str] = &["hd", "pixel", "unicode"];
@@ -369,6 +372,11 @@ pub struct Model {
     pub error_at: Option<Instant>,
     pub mode: Mode,
     pub should_quit: bool,
+    /// Whether the user has starred SachinyadavAug20/term-chess-rust on GitHub.
+    pub starred: bool,
+    /// Transient notice shown in the lobby hint strip after starring (cleared
+    /// when moving to another menu row).
+    pub lobby_notice: Option<String>,
 }
 
 impl Model {
@@ -399,6 +407,8 @@ impl Model {
             error_at: None,
             mode: Mode::default(),
             should_quit: false,
+            starred: false,
+            lobby_notice: None,
         }
     }
 
@@ -453,6 +463,9 @@ impl Model {
                 "black" => PlayColor::Black,
                 _ => self.lobby.side,
             };
+        }
+        if let Some(v) = prefs.get("starred") {
+            self.starred = v == "true";
         }
     }
 }

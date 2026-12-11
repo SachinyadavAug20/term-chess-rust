@@ -20,24 +20,36 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
 }
 
 /// Lobby footer hints — Helix/Lazygit-style keycaps (bold amber key, muted
-/// label, 2-space gaps). Always shows the compact set so nothing is ever
-/// clipped mid-word: `offline   Enter play   j/k move   h/l side   t clock
-/// v art   ? guide   q quit`. Fits inside 80 columns, guaranteeing zero
-/// clipping at 80×24, 88×36, 140×48.
-fn render_lobby_footer(_model: &Model, theme: &UiPalette, _width: u16) -> Line<'static> {
+/// label, 2-space gaps). Wide terminals (>= 96 cols) show the full set
+/// including `v art` and `g star`; narrow terminals drop both to guarantee
+/// zero clipping at 80×24, 88×36, 140×48.
+fn render_lobby_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
     let gap = Span::styled("  ", label);
     let mut spans: Vec<Span> = vec![Span::styled("offline", label), Span::styled("  ", label)];
-    let pairs: &[(&str, &str)] = &[
-        ("Enter", "play"),
-        ("j/k", "move"),
-        ("h/l", "side"),
-        ("t", "clock"),
-        ("v", "art"),
-        ("?", "guide"),
-        ("q", "quit"),
-    ];
+    let wide = width >= 96;
+    let pairs: &[(&str, &str)] = if wide {
+        &[
+            ("Enter", "play"),
+            ("j/k", "move"),
+            ("h/l", "side"),
+            ("t", "clock"),
+            ("v", "art"),
+            ("?", "guide"),
+            ("g", "star"),
+            ("q", "quit"),
+        ]
+    } else {
+        &[
+            ("Enter", "play"),
+            ("j/k", "move"),
+            ("h/l", "side"),
+            ("t", "clock"),
+            ("?", "guide"),
+            ("q", "quit"),
+        ]
+    };
     for &(k, l) in pairs {
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(" ", label));

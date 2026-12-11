@@ -10,13 +10,15 @@ use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece, ScrollDir};
 use crate::model::{
     BoardModel, ConnStatus, GameOverModel, Model, MoveAdvice, PlayColor, Premove, Screen,
     BOARD_ARTS, CLOCKS, JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, MANUAL_ROW, NO_CLOCK, ONLINE_ROW,
-    OPPONENTS, PASS_AND_PLAY,
+    OPPONENTS, PASS_AND_PLAY, STAR_REPO_ROW,
 };
 use crate::protocol::{ClientMsg, TimeControl};
 use crossterm::event::Event;
 use ratatui::layout::Rect;
 use shakmaty::zobrist::{Zobrist64, ZobristHash};
 use shakmaty::{EnPassantMode, Position};
+#[cfg(not(test))]
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +27,107 @@ const CLOCK_TIMEOUT_MS: i32 = 0;
 
 /// Centipawn-loss threshold above which the coach judges a move sub-optimal.
 const COACH_CPL_THRESHOLD: i32 = 120;
+
+/// Outcome of attempting to star the GitHub repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StarOutcome {
+    /// `gh api` succeeded.
+    StarredViaGh,
+    /// `gh` unavailable; opened the repo URL in the default browser.
+    OpenedBrowser,
+    /// Both failed; show the URL for manual starring.
+    ShowUrl,
+}
+
+impl StarOutcome {
+    pub fn message(self) -> &'static str {
+        match self {
+            StarOutcome::StarredViaGh => {
+                "Starred SachinyadavAug20/term-chess-rust via gh — thank you!"
+            }
+            StarOutcome::OpenedBrowser => {
+                "Opened github.com/SachinyadavAug20/term-chess-rust in browser"
+            }
+            StarOutcome::ShowUrl => "Star at: https://github.com/SachinyadavAug20/term-chess-rust",
+        }
+    }
+}
+
+/// GitHub repository to star.
+#[cfg(not(test))]
+const STAR_REPO_OWNER: &str = "SachinyadavAug20";
+#[cfg(not(test))]
+const STAR_REPO_NAME: &str = "term-chess-rust";
+#[cfg(not(test))]
+const STAR_REPO_URL: &str = "https://github.com/SachinyadavAug20/term-chess-rust";
+
+/// Attempt to star the repo via `gh` CLI, falling back to the browser, then
+/// showing the URL. All stdout/stderr are suppressed so the terminal raw mode
+/// is never corrupted. In tests (`#[cfg(test)]`), this is stubbed so no
+/// external process is ever spawned.
+#[cfg(not(test))]
+fn execute_star_actions() -> StarOutcome {
+    // 1. Try `gh api --method PUT /user/starred/{owner}/{repo}`
+    let gh_status = Command::new("gh")
+        .arg("api")
+        .arg("--method")
+        .arg("PUT")
+        .arg(format!("/user/starred/{STAR_REPO_OWNER}/{STAR_REPO_NAME}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    if let Ok(status) = gh_status {
+        if status.success() {
+            return StarOutcome::StarredViaGh;
+        }
+    }
+
+    // 2. Try opening the repo URL in the default browser.
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "xdg-open"
+    };
+
+    let spawn_result = if cfg!(target_os = "windows") {
+        Command::new(opener)
+            .arg("/C")
+            .arg("start")
+            .arg("\"\"")
+            .arg(STAR_REPO_URL)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else {
+        Command::new(opener)
+            .arg(STAR_REPO_URL)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+
+    if spawn_result.is_ok() {
+        return StarOutcome::OpenedBrowser;
+    }
+
+    // 3. Both failed.
+    StarOutcome::ShowUrl
+}
+
+/// Stubbed version for tests: never runs `gh` or a browser.
+#[cfg(test)]
+fn execute_star_actions() -> StarOutcome {
+    StarOutcome::StarredViaGh
+}
+
+/// Star `SachinyadavAug20/term-chess-rust` via `gh` CLI (or browser fallback).
+/// Returns the outcome so the caller can store a transient notice.
+pub fn star_repo() -> StarOutcome {
+    execute_star_actions()
+}
 
 /// Apply a message to the model, returning the next model and an optional
 /// command for the runtime to execute.
@@ -960,10 +1063,10 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return None;
             }
             // Direct number hotkeys: 1-5 select the opponent row, 6 selects
-            // Manual (Enter then opens it).
-            KeyCode::Char(c) if ('1'..='6').contains(&c) => {
+            // Manual (Enter then opens it), 7 selects Star Repo.
+            KeyCode::Char(c) if ('1'..='7').contains(&c) => {
                 let idx = (c as u8 - b'1') as usize;
-                model.lobby.selected = idx.min(MANUAL_ROW);
+                model.lobby.selected = idx.min(STAR_REPO_ROW);
                 if idx == MANUAL_ROW {
                     return crate::update::update(model, Msg::ManualOpen);
                 }
@@ -992,6 +1095,11 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             }
             KeyCode::Char('m') => {
                 return crate::update::update(model, Msg::ManualOpen);
+            }
+            // `g` stars the repo immediately (gh CLI or browser fallback).
+            KeyCode::Char('g') => {
+                model.lobby.selected = STAR_REPO_ROW;
+                return handle_star_repo(model);
             }
             KeyCode::Enter => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::StartMatch));
@@ -1343,14 +1451,16 @@ fn handle_lobby_click(model: &mut Model, area: Rect, col: u16, row: u16) {
 fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
     match msg {
         LobbyMsg::SelectNext => {
-            // 6 selectable rows: Easy, Medium, Hard, Master, Pass & Play, Manual.
-            // Online Multiplayer (index 6) is dimmed/"coming soon" and skipped.
-            let n = OPPONENTS.len() + 2;
+            model.lobby_notice = None;
+            // 7 selectable rows: Easy, Medium, Hard, Master, Pass & Play,
+            // Manual, Star Repo. Online Multiplayer (index 7) is dimmed.
+            let n = OPPONENTS.len() + 3;
             model.lobby.selected = (model.lobby.selected + 1).rem_euclid(n);
             None
         }
         LobbyMsg::SelectPrev => {
-            let n = OPPONENTS.len() + 2;
+            model.lobby_notice = None;
+            let n = OPPONENTS.len() + 3;
             model.lobby.selected = (model.lobby.selected + n - 1).rem_euclid(n);
             None
         }
@@ -1383,11 +1493,15 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
         }
         LobbyMsg::StartMatch => {
             // Manual opens the full-screen pager instead of starting a match.
-            if model.lobby.selected == 5 {
+            if model.lobby.selected == MANUAL_ROW {
                 return crate::update::update(model, Msg::ManualOpen);
             }
+            // Star Repo triggers the star action instead of starting a match.
+            if model.lobby.selected == STAR_REPO_ROW {
+                return handle_star_repo(model);
+            }
             // Online Multiplayer is dimmed/"coming soon": do nothing.
-            if model.lobby.selected == 6 {
+            if model.lobby.selected == ONLINE_ROW {
                 return None;
             }
             let (legend_idx, play_as) = if model.lobby.selected == PASS_AND_PLAY {
@@ -1435,7 +1549,20 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             model.screen = Screen::Match;
             None
         }
+        LobbyMsg::StarRepo => handle_star_repo(model),
     }
+}
+
+/// Star `SachinyadavAug20/term-chess-rust`: persist `starred = true` in prefs,
+/// store the outcome message as a transient lobby notice.
+fn handle_star_repo(model: &mut Model) -> Option<Cmd> {
+    let outcome = star_repo();
+    model.starred = true;
+    let mut prefs = crate::config::load_prefs();
+    prefs.insert("starred".to_string(), "true".to_string());
+    let _ = crate::config::save_prefs(&prefs);
+    model.lobby_notice = Some(outcome.message().to_string());
+    None
 }
 
 fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
@@ -2168,14 +2295,17 @@ mod tests {
         model.screen = Screen::Lobby;
         model.conn = crate::model::ConnStatus::Offline;
         assert_eq!(model.lobby.selected, 0);
-        // 6 selectable rows: Easy(0), Medium(1), Hard(2), Master(3),
-        // Pass & Play(4), Manual(5). Wrap from Manual back to Easy.
+        // 7 selectable rows: Easy(0), Medium(1), Hard(2), Master(3),
+        // Pass & Play(4), Manual(5), Star Repo(6). Wrap from Star Repo
+        // back to Easy.
         for _ in 0..4 {
             let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
         }
         assert_eq!(model.lobby.selected, PASS_AND_PLAY);
         let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
         assert_eq!(model.lobby.selected, 5); // Manual
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
+        assert_eq!(model.lobby.selected, STAR_REPO_ROW); // Star Repo
         let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
         assert_eq!(model.lobby.selected, 0); // wrap to Easy
     }

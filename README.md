@@ -18,7 +18,7 @@
   <p>RUST · RATATUI · SHAKMATY · ALPHA-BETA ENGINE · KITTY GRAPHICS PROTOCOL</p>
   <p>
     <a href="https://crates.io/crates/termchess"><strong>crates.io</strong></a> ·
-    <a href="https://github.com/SachinyadavAug20/term-chess-rust/releases/tag/v0.1.0">v0.1.0 Release</a> ·
+    <a href="https://github.com/SachinyadavAug20/term-chess-rust/releases/tag/v0.1.1">v0.1.1 Release</a> ·
     <a href="LICENSE">MIT License</a>
   </p>
 </div>
@@ -72,14 +72,14 @@ cargo install termchess
 curl -fsSL https://raw.githubusercontent.com/SachinyadavAug20/term-chess-rust/main/install.sh | sh
 ```
 
-### 3. Prebuilt Release Binary (`v0.1.0`)
+### 3. Prebuilt Release Binary (`v0.1.1`)
 
 ```bash
-curl -LO https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.0/termchess-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.0/SHA256SUMS.txt
+curl -LO https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.1/termchess-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/SachinyadavAug20/term-chess-rust/releases/download/v0.1.1/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
-tar -xzf termchess-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-./termchess-v0.1.0-x86_64-unknown-linux-gnu/termchess
+tar -xzf termchess-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+./termchess-v0.1.1-x86_64-unknown-linux-gnu/termchess
 ```
 
 ### 4. Build from Source
@@ -101,6 +101,7 @@ cargo build --release
 | `x` | Toggle tactical X-Ray (square control & hanging pieces) |
 | `u` | Undo last turn and show a one-line coach tip |
 | `v` / `s` / `f` | Cycle piece style / Cycle board skin / Flip board |
+| `g` | Star `SachinyadavAug20/term-chess-rust` on GitHub |
 | `?` / `Ctrl+R` / `q` | Open quick guide / Resign match / Quit |
 
 ## CLI Options
@@ -134,7 +135,7 @@ install.sh          POSIX one-command Linux installer
 
 ## Roadmap
 
-v0.1.0 is offline-first; online multiplayer (matchmaking and friend rooms) is planned for a future release.
+v0.1.1 is offline-first; online multiplayer (matchmaking and friend rooms) is planned for a future release.
 
 ## License
 
