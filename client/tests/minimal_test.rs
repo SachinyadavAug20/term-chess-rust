@@ -822,6 +822,7 @@ fn prefs_persistence_round_trip() {
     use std::env;
     use std::fs;
 
+    let original = env::var("TERMCHESS_PREFS_PATH").ok();
     let tmp = env::temp_dir().join(format!("termchess-prefs-test-{}.toml", std::process::id()));
     env::set_var("TERMCHESS_PREFS_PATH", &tmp);
     let _ = fs::remove_file(&tmp);
@@ -853,7 +854,10 @@ fn prefs_persistence_round_trip() {
     assert_eq!(model.lobby.side, PlayColor::Black);
 
     let _ = fs::remove_file(&tmp);
-    env::remove_var("TERMCHESS_PREFS_PATH");
+    match &original {
+        Some(v) => env::set_var("TERMCHESS_PREFS_PATH", v),
+        None => env::remove_var("TERMCHESS_PREFS_PATH"),
+    }
 }
 
 // ------------------------------------------------------------------
@@ -1172,6 +1176,7 @@ fn prefs_starred_round_trip() {
     use std::env;
     use std::fs;
 
+    let original = env::var("TERMCHESS_PREFS_PATH").ok();
     let tmp = env::temp_dir().join(format!(
         "termchess-prefs-star-test-{}.toml",
         std::process::id()
@@ -1193,5 +1198,8 @@ fn prefs_starred_round_trip() {
     assert!(model.starred, "apply_prefs should set starred=true");
 
     let _ = fs::remove_file(&tmp);
-    env::remove_var("TERMCHESS_PREFS_PATH");
+    match &original {
+        Some(v) => env::set_var("TERMCHESS_PREFS_PATH", v),
+        None => env::remove_var("TERMCHESS_PREFS_PATH"),
+    }
 }
