@@ -8,9 +8,9 @@ use crate::chess::san::{is_san_char, resolve_san};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece, ScrollDir};
 use crate::model::{
-    BoardModel, ConnStatus, GameOverModel, Model, MoveAdvice, PlayColor, Premove, Screen,
-    BOARD_ARTS, CLOCKS, JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, MANUAL_ROW, NO_CLOCK, ONLINE_ROW,
-    OPPONENTS, PASS_AND_PLAY, STAR_REPO_ROW,
+    BoardModel, ChatEntry, ConnStatus, GameOverModel, Model, MoveAdvice, OnlineLobbyModel,
+    PlayColor, Premove, Screen, BOARD_ARTS, CLOCKS, JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, MANUAL_ROW,
+    NO_CLOCK, ONLINE_ROW, OPPONENTS, PASS_AND_PLAY, STAR_REPO_ROW,
 };
 use crate::protocol::{ClientMsg, TimeControl};
 use crossterm::event::Event;
@@ -315,6 +315,165 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             model.error_at = None;
             None
         }
+        Msg::NetAuthOk { user_id, token: _ } => {
+            model.user = Some(crate::protocol::User {
+                user_id,
+                username: model.config.username.clone(),
+                rating: 0,
+                games_played: 0,
+                wins: 0,
+                losses: 0,
+                draws: 0,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
+            });
+            model.conn = ConnStatus::Online {
+                username: model.config.username.clone(),
+                rating: 0,
+            };
+            None
+        }
+        Msg::NetMatchFound {
+            match_id,
+            color,
+            you,
+            opponent,
+            time_control: tc,
+        } => {
+            model.user = Some(you.clone());
+            model.conn = ConnStatus::Online {
+                username: you.username.clone(),
+                rating: you.rating,
+            };
+            model.screen = Screen::OnlineMatch;
+            model.online_match = Some(crate::model::OnlineMatchModel {
+                match_id,
+                my_color: match color.as_str() {
+                    "black" => Color::Black,
+                    _ => Color::White,
+                },
+                opponent: crate::protocol::User {
+                    user_id: opponent.user_id.clone(),
+                    username: opponent.username.clone(),
+                    rating: opponent.rating,
+                    games_played: opponent.games_played,
+                    wins: 0,
+                    losses: 0,
+                    draws: 0,
+                    is_bot: opponent.is_bot,
+                    legend_id: opponent.legend_id.clone(),
+                    style_tag: opponent.style_tag.clone(),
+                },
+                fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string(),
+                turn: "white".to_string(),
+                white_ms: tc.initial_ms,
+                black_ms: tc.initial_ms,
+                status: "in_progress".to_string(),
+                last_move: None,
+                is_check: false,
+                chat: Vec::new(),
+                chat_input: String::new(),
+                chat_focus: false,
+                my_rating: you.rating,
+                opponent_rating: opponent.rating,
+            });
+            None
+        }
+        Msg::NetBoardStateSync(sync) => {
+            if let Some(m) = &mut model.online_match {
+                m.fen = sync.fen.clone();
+                m.turn = sync.turn.clone();
+                m.status = sync.status.clone();
+                m.last_move = Some(sync.last_move.uci.clone());
+                m.is_check = sync.check;
+            }
+            // Fall through to board sync if we're in OnlineMatch screen.
+            if model.screen == Screen::OnlineMatch || model.screen == Screen::Match {
+                let b = &mut model.board;
+                b.fen = sync.fen;
+                b.last_move_from = Square::from_alg(&sync.last_move.from);
+                b.last_move_to = Square::from_alg(&sync.last_move.to);
+                b.in_check = sync.check;
+                b.selected_square = None;
+                b.legal_targets = sync
+                    .legal_moves
+                    .iter()
+                    .filter_map(|m| {
+                        let parts: Vec<&str> = m.split_whitespace().collect();
+                        if parts.len() >= 2 {
+                            Square::from_alg(parts[1])
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                b.clocks_white_ms = 0;
+                b.clocks_black_ms = 0;
+                b.side_to_move = match sync.turn.as_str() {
+                    "black" => Color::Black,
+                    _ => Color::White,
+                };
+                b.clocks_active = b.side_to_move;
+                b.captured_white.clear();
+                b.captured_black.clear();
+                b.move_history = sync.history.iter().map(|h| h.san.clone()).collect();
+            }
+            None
+        }
+        Msg::NetChatBroadcast {
+            match_id: _,
+            user_id: _,
+            username,
+            text,
+            seq: _,
+            ts: _,
+        } => {
+            if let Some(m) = &mut model.online_match {
+                m.chat.push(crate::model::ChatEntry {
+                    sender: username.clone(),
+                    text: text.clone(),
+                    ts: 0,
+                });
+                if m.chat.len() > 50 {
+                    m.chat.remove(0);
+                }
+            }
+            None
+        }
+        Msg::NetMoveRejected {
+            match_id: _,
+            reason,
+        } => {
+            model.error = Some(format!("move rejected: {reason}"));
+            model.error_at = Some(Instant::now());
+            None
+        }
+        Msg::NetGameOver {
+            match_id: _,
+            result,
+            reason,
+            winner: _,
+        } => {
+            if let Some(m) = &mut model.online_match {
+                m.status = "game_over".to_string();
+            }
+            let _ = crate::update::update_board(
+                model,
+                BoardMsg::GameOverShown {
+                    result,
+                    reason,
+                    final_move: None,
+                },
+            );
+            None
+        }
+        Msg::NetOpponentDisconnected { grace_ms: gm, .. } => {
+            if let Some(m) = &mut model.online_match {
+                m.status = format!("opponent disconnected (grace: {gm}ms)");
+            }
+            None
+        }
         Msg::HelpToggle => {
             model.show_help = !model.show_help;
             None
@@ -491,7 +650,8 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
             return match model.screen {
                 Screen::Connect => handle_connect_input(model, event.clone()),
                 Screen::Lobby => handle_lobby_input(model, event.clone()),
-                Screen::Match => handle_board_input(model, event.clone()),
+                Screen::OnlineLobby => handle_online_lobby_input(model, event.clone()),
+                Screen::OnlineMatch | Screen::Match => handle_board_input(model, event.clone()),
             };
         }
         Msg::Mouse(event) => {
@@ -1063,12 +1223,16 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return None;
             }
             // Direct number hotkeys: 1-5 select the opponent row, 6 selects
-            // Manual (Enter then opens it), 7 selects Star Repo.
-            KeyCode::Char(c) if ('1'..='7').contains(&c) => {
+            // Manual (Enter then opens it), 7 selects Star Repo, 8 selects
+            // Online.
+            KeyCode::Char(c) if ('1'..='8').contains(&c) => {
                 let idx = (c as u8 - b'1') as usize;
-                model.lobby.selected = idx.min(STAR_REPO_ROW);
+                model.lobby.selected = idx.min(ONLINE_ROW);
                 if idx == MANUAL_ROW {
                     return crate::update::update(model, Msg::ManualOpen);
+                }
+                if idx == ONLINE_ROW {
+                    return crate::update::update(model, Msg::Lobby(LobbyMsg::EnterOnline));
                 }
                 return None;
             }
@@ -1105,6 +1269,53 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::StartMatch));
             }
             _ => {}
+        }
+    }
+    None
+}
+
+/// Online lobby input: route keys to the active sub-view.
+fn handle_online_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Option<Cmd> {
+    use crossterm::event::{KeyCode, KeyEventKind};
+    if let Event::Key(e) = &event {
+        if e.kind != KeyEventKind::Press {
+            return None;
+        }
+        match e.code {
+            KeyCode::Char('q') | KeyCode::Esc => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::LeaveOnline));
+            }
+            KeyCode::Char('1') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::OnlineQuickMatch));
+            }
+            KeyCode::Char('2') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::OnlineCreateRoom));
+            }
+            KeyCode::Char('3') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::OnlineJoinRoom));
+            }
+            KeyCode::Char('c') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::OnlineChatFocus));
+            }
+            _ => {}
+        }
+        // Route to sub-view specific handlers.
+        if model.online_lobby.sub_view == 3 {
+            // Join room: type room code.
+            if let KeyCode::Char(c) = e.code {
+                if c.is_ascii_alphanumeric() {
+                    return crate::update::update(
+                        model,
+                        Msg::Lobby(LobbyMsg::OnlineRoomCodeChar(c)),
+                    );
+                }
+            }
+            if e.code == KeyCode::Backspace {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::OnlineRoomCodeBackspace));
+            }
+            if e.code == KeyCode::Enter {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::OnlineRoomCodeSubmit));
+            }
         }
     }
     None
@@ -1500,7 +1711,7 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             if model.lobby.selected == STAR_REPO_ROW {
                 return handle_star_repo(model);
             }
-            // Online Multiplayer is dimmed/"coming soon": do nothing.
+            // Online row is handled by EnterOnline/LeaveOnline, not StartMatch.
             if model.lobby.selected == ONLINE_ROW {
                 return None;
             }
@@ -1550,6 +1761,84 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             None
         }
         LobbyMsg::StarRepo => handle_star_repo(model),
+        LobbyMsg::EnterOnline => {
+            model.screen = Screen::OnlineLobby;
+            None
+        }
+        LobbyMsg::LeaveOnline => {
+            model.screen = Screen::Lobby;
+            model.online_lobby = OnlineLobbyModel::default();
+            None
+        }
+        LobbyMsg::OnlineQuickMatch => {
+            model.online_lobby.sub_view = 1;
+            model.online_lobby.queue_elapsed_s = 0;
+            model.online_lobby.status = "joining queue…".to_string();
+            None
+        }
+        LobbyMsg::OnlineCancelQueue => {
+            model.online_lobby.sub_view = 0;
+            model.online_lobby.queue_elapsed_s = 0;
+            model.online_lobby.status = "queue cancelled".to_string();
+            None
+        }
+        LobbyMsg::OnlineCreateRoom => {
+            model.online_lobby.sub_view = 2;
+            model.online_lobby.status = "creating room…".to_string();
+            None
+        }
+        LobbyMsg::OnlineJoinRoom => {
+            model.online_lobby.sub_view = 3;
+            model.online_lobby.room_code.clear();
+            model.online_lobby.status = "enter room code".to_string();
+            None
+        }
+        LobbyMsg::OnlineRoomCodeChar(c) => {
+            if model.online_lobby.room_code.len() < 6 {
+                model.online_lobby.room_code.push(c);
+            }
+            None
+        }
+        LobbyMsg::OnlineRoomCodeBackspace => {
+            model.online_lobby.room_code.pop();
+            None
+        }
+        LobbyMsg::OnlineRoomCodeSubmit => {
+            model.online_lobby.status = format!("joining room {}…", model.online_lobby.room_code);
+            None
+        }
+        LobbyMsg::OnlineChatFocus => {
+            if let Some(m) = &mut model.online_match {
+                m.chat_focus = true;
+            }
+            None
+        }
+        LobbyMsg::OnlineChatClear => {
+            if let Some(m) = &mut model.online_match {
+                m.chat_input.clear();
+            }
+            None
+        }
+        LobbyMsg::OnlineChatSend => {
+            if let Some(m) = &mut model.online_match {
+                if !m.chat_input.is_empty() {
+                    let text = m.chat_input.trim().to_string();
+                    if !text.is_empty() {
+                        m.chat.push(ChatEntry {
+                            sender: model
+                                .user
+                                .as_ref()
+                                .map(|u| u.username.clone())
+                                .unwrap_or_default(),
+                            text,
+                            ts: 0,
+                        });
+                        m.chat_input.clear();
+                    }
+                }
+            }
+            None
+        }
     }
 }
 

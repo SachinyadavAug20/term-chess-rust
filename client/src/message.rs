@@ -4,7 +4,7 @@
 //! the `Model`.
 
 use crate::chess::board::Square;
-use crate::protocol::{ServerEvent, User};
+use crate::protocol::{ServerEvent, TimeControl, User};
 use crossterm::event::Event;
 
 /// Input to the update function. Pure consumers of these messages never
@@ -25,6 +25,38 @@ pub enum Msg {
     Connected { user: Option<User> },
     /// Websocket disconnected.
     Disconnected,
+    /// Websocket authentication succeeded.
+    NetAuthOk { user_id: String, token: String },
+    /// Server found a match for us.
+    NetMatchFound {
+        match_id: String,
+        color: String,
+        you: User,
+        opponent: User,
+        time_control: TimeControl,
+    },
+    /// Authoritative board state from the server.
+    NetBoardStateSync(crate::protocol::BoardStateSync),
+    /// In-match chat message from the opponent.
+    NetChatBroadcast {
+        match_id: String,
+        user_id: String,
+        username: String,
+        text: String,
+        seq: u64,
+        ts: i64,
+    },
+    /// Server rejected our move.
+    NetMoveRejected { match_id: String, reason: String },
+    /// Game over from the server.
+    NetGameOver {
+        match_id: String,
+        result: String,
+        reason: String,
+        winner: String,
+    },
+    /// Opponent disconnected mid-game.
+    NetOpponentDisconnected { grace_ms: u64 },
     /// Raw server event received from the websocket task.
     ServerEvent(ServerEvent),
     /// A UI command completed with an error message.
@@ -91,6 +123,30 @@ pub enum LobbyMsg {
     CycleSkin,
     /// Start the selected match (bot vs legend or Pass & Play).
     StartMatch,
+    /// Enter the online multiplayer lobby.
+    EnterOnline,
+    /// Leave the online lobby back to the main menu.
+    LeaveOnline,
+    /// Quick match: join the ranked matchmaking queue.
+    OnlineQuickMatch,
+    /// Quick match: cancel waiting in the queue.
+    OnlineCancelQueue,
+    /// Create a friend room.
+    OnlineCreateRoom,
+    /// Join a friend room by code.
+    OnlineJoinRoom,
+    /// Online lobby: type a character into the room code input.
+    OnlineRoomCodeChar(char),
+    /// Online lobby: backspace in the room code input.
+    OnlineRoomCodeBackspace,
+    /// Online lobby: submit the room code (join friend room).
+    OnlineRoomCodeSubmit,
+    /// Online chat: toggle focus to chat input.
+    OnlineChatFocus,
+    /// Online chat: clear the chat input buffer.
+    OnlineChatClear,
+    /// Online chat: send the chat input buffer.
+    OnlineChatSend,
     /// Star SachinyadavAug20/term-chess-rust on GitHub (gh CLI or browser fallback).
     StarRepo,
 }

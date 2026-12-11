@@ -84,7 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/version", s.handleVersion)
 	mux.Handle("/metrics", s.metrics.Handler())
-	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/ws", s.HandleWS)
 	return observability.RequestIDMiddleware(mux)
 }
 
@@ -94,7 +94,7 @@ func (s *Server) Run() error {
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/version", s.handleVersion)
 	mux.Handle("/metrics", s.metrics.Handler())
-	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/ws", s.HandleWS)
 
 	handler := observability.RequestIDMiddleware(s.Handler())
 
@@ -181,8 +181,8 @@ func (s *Server) getSession(userID match.UserID) (*session, bool) {
 	return sess, ok
 }
 
-// handleWS upgrades the connection and runs a session.
-func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+// HandleWS upgrades the connection and runs a session.
+func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		s.logger.Error("websocket upgrade failed", "error", err)
@@ -191,4 +191,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	session := newSession(s, conn)
 	go session.writePump()
 	go session.readPump()
+}
+
+// Stop closes all sessions and shuts down the write pumps.
+func (s *Server) Stop() {
+	s.sessionsMu.Lock()
+	sessions := make([]*session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		sessions = append(sessions, sess)
+	}
+	s.sessionsMu.Unlock()
+	for _, sess := range sessions {
+		sess.Close()
+	}
 }

@@ -128,7 +128,8 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
     match model.screen {
         Screen::Connect => render_connect(buf, main_area, model, theme),
         Screen::Lobby => lobby::render(buf, main_area, model, theme),
-        Screen::Match => render_match(buf, main_area, model, theme),
+        Screen::OnlineLobby => lobby::render_online_lobby(buf, main_area, model, theme),
+        Screen::OnlineMatch | Screen::Match => render_match(buf, main_area, model, theme),
     }
     status::render(buf, footer_area, model, theme, _tick);
 }

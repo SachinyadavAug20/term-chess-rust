@@ -13,10 +13,44 @@ use ratatui::widgets::{Paragraph, Widget};
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _tick: u64) {
     let line = match model.screen {
         Screen::Lobby => render_lobby_footer(model, theme, area.width),
-        Screen::Match => render_match_footer(model, theme, area.width),
+        Screen::OnlineLobby => render_online_lobby_footer(model, theme, area.width),
+        Screen::OnlineMatch | Screen::Match => render_match_footer(model, theme, area.width),
         Screen::Connect => render_connect_footer(model, theme),
     };
     Paragraph::new(line).render(area, buf);
+}
+
+/// Online lobby footer hints.
+fn render_online_lobby_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
+    let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
+    let label = theme.style(Role::Muted);
+    let gap = Span::styled("  ", label);
+    let status = model.online_lobby.status.clone();
+    let mut spans: Vec<Span> = vec![Span::styled(status, label), Span::styled("  ", label)];
+    let wide = width >= 96;
+    let pairs: &[(&str, &str)] = if wide {
+        &[
+            ("1", "quick"),
+            ("2", "create"),
+            ("3", "join"),
+            ("c", "chat"),
+            ("q", "back"),
+        ]
+    } else {
+        &[
+            ("1", "quick"),
+            ("2", "create"),
+            ("3", "join"),
+            ("q", "back"),
+        ]
+    };
+    for &(k, l) in pairs {
+        spans.push(Span::styled(k, key));
+        spans.push(Span::styled(" ", label));
+        spans.push(Span::styled(l, label));
+        spans.push(gap.clone());
+    }
+    Line::from(spans)
 }
 
 /// Lobby footer hints — Helix/Lazygit-style keycaps (bold amber key, muted

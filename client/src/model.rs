@@ -16,6 +16,8 @@ use std::time::Instant;
 pub enum Screen {
     Connect,
     Lobby,
+    OnlineLobby,
+    OnlineMatch,
     Match,
 }
 
@@ -67,9 +69,8 @@ pub const JUMP_TARGET_KEYS: &[char] = &[
 ];
 
 /// Selectable lobby menu rows: Easy, Medium, Hard, Master, Pass & Play,
-/// Manual, Star Repo. The dimmed "Online / coming soon" row sits at
-/// `ONLINE_ROW` and is never part of the selectable cycle.
-pub const LOBBY_SELECTABLE: usize = 7;
+/// Manual, Star Repo, Online. All 8 rows are now selectable.
+pub const LOBBY_SELECTABLE: usize = 8;
 
 /// Index of the Manual row (direct hotkey `6`).
 pub const MANUAL_ROW: usize = 5;
@@ -77,11 +78,10 @@ pub const MANUAL_ROW: usize = 5;
 /// Index of the Star Repo row (direct hotkey `g`).
 pub const STAR_REPO_ROW: usize = 6;
 
-/// Index of the dimmed "Online Multiplayer / coming soon" row. Selectable for
-/// reading the note, but never starts a game or switches screens.
+/// Index of the Online row (direct hotkey `8`).
 pub const ONLINE_ROW: usize = 7;
 
-/// Total rows rendered in the lobby menu (incl. dimmed Online).
+/// Total rows rendered in the lobby menu (all selectable).
 pub const LOBBY_ROWS: usize = 8;
 
 /// Board art styles cycled with `v` in the lobby menu.
@@ -128,6 +128,85 @@ impl Default for LobbyModel {
             board_art_idx: 0,
         }
     }
+}
+
+/// Online lobby screen state.
+#[derive(Debug, Clone, Default)]
+pub struct OnlineLobbyModel {
+    /// 0 = main menu, 1 = quick match queue, 2 = create friend room,
+    /// 3 = join friend room input.
+    pub sub_view: u8,
+    /// Elapsed seconds since joining the quick-match queue.
+    pub queue_elapsed_s: u64,
+    /// 6-char friend room code being entered.
+    pub room_code: String,
+    /// 6-char room code displayed after creating a room.
+    pub my_room_code: Option<String>,
+    /// Connection status text.
+    pub status: String,
+    /// Error message shown transiently.
+    pub error: Option<String>,
+}
+
+/// Online match screen state.
+#[derive(Debug, Clone)]
+pub struct OnlineMatchModel {
+    pub match_id: String,
+    pub my_color: Color,
+    pub opponent: crate::protocol::User,
+    pub fen: String,
+    pub turn: String,
+    pub white_ms: i32,
+    pub black_ms: i32,
+    pub status: String,
+    pub last_move: Option<String>,
+    pub is_check: bool,
+    pub chat: Vec<ChatEntry>,
+    pub chat_input: String,
+    pub chat_focus: bool,
+    pub my_rating: i32,
+    pub opponent_rating: i32,
+}
+
+impl Default for OnlineMatchModel {
+    fn default() -> Self {
+        Self {
+            match_id: String::new(),
+            my_color: Color::White,
+            opponent: crate::protocol::User {
+                user_id: String::new(),
+                username: String::new(),
+                rating: 0,
+                games_played: 0,
+                wins: 0,
+                losses: 0,
+                draws: 0,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
+            },
+            fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string(),
+            turn: "white".to_string(),
+            white_ms: 300_000,
+            black_ms: 300_000,
+            status: "in_progress".to_string(),
+            last_move: None,
+            is_check: false,
+            chat: Vec::new(),
+            chat_input: String::new(),
+            chat_focus: false,
+            my_rating: 1200,
+            opponent_rating: 1200,
+        }
+    }
+}
+
+/// A single in-match chat message.
+#[derive(Debug, Clone)]
+pub struct ChatEntry {
+    pub sender: String,
+    pub text: String,
+    pub ts: i64,
 }
 
 /// Terminal game state. `None` while the game is live.
@@ -366,6 +445,8 @@ pub struct Model {
     pub config: Config,
     pub user: Option<User>,
     pub lobby: LobbyModel,
+    pub online_lobby: OnlineLobbyModel,
+    pub online_match: Option<OnlineMatchModel>,
     pub board: BoardModel,
     pub show_help: bool,
     pub error: Option<String>,
@@ -401,6 +482,8 @@ impl Model {
                 style_tag: String::new(),
             }),
             lobby: LobbyModel::default(),
+            online_lobby: OnlineLobbyModel::default(),
+            online_match: None,
             board: BoardModel::new(),
             show_help: false,
             error: None,

@@ -456,6 +456,133 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     );
 }
 
+/// Online multiplayer lobby sub-view: quick match queue, friend rooms.
+/// Renders inside the centered lobby card when `model.screen == OnlineLobby`.
+pub fn render_online_lobby(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
+    let inner = Block::default()
+        .padding(Padding::new(1, 1, 0, 0))
+        .inner(area);
+    let ol = &model.online_lobby;
+    let secondary_fg = theme.style(Role::Muted);
+
+    // Sub-view tabs.
+    let tabs = [
+        "  [1] Quick Match  ",
+        "  [2] Create Room  ",
+        "  [3] Join Room  ",
+    ];
+    let active = ol.sub_view.clamp(0, 2) as usize;
+    let mut x = inner.left();
+    for (i, tab) in tabs.iter().enumerate() {
+        let style = if i == active {
+            Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(theme.text_muted)
+        };
+        let w = text_width(tab);
+        Span::styled(*tab, style).render(Rect::new(x, inner.top(), w, 1), buf);
+        x = x.saturating_add(w).saturating_add(1);
+    }
+
+    let mut yy = inner.top().saturating_add(2);
+
+    match ol.sub_view {
+        0 => {
+            // Main online menu.
+            Span::styled(
+                "Online multiplayer",
+                Style::new()
+                    .fg(theme.text_primary)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .render(Rect::new(inner.left(), yy, 20, 1), buf);
+            yy += 1;
+            Span::styled(
+                "Find an opponent via ranked matchmaking or a private friend room.",
+                secondary_fg,
+            )
+            .render(Rect::new(inner.left(), yy, 56, 1), buf);
+            yy += 2;
+            for line in [
+                "1 — Quick Match  (ranked, score-based pairing)",
+                "2 — Create Friend Room  (6-char code to share)",
+                "3 — Join Friend Room  (enter a friend's code)",
+            ]
+            .iter()
+            {
+                Span::styled(*line, secondary_fg)
+                    .render(Rect::new(inner.left(), yy, text_width(line), 1), buf);
+                yy += 1;
+            }
+        }
+        1 => {
+            // Quick match queue.
+            Span::styled(
+                "Quick Match — searching…",
+                Style::new()
+                    .fg(theme.text_primary)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .render(Rect::new(inner.left(), yy, 26, 1), buf);
+            yy += 1;
+            let status = format!("Waiting: {}s", ol.queue_elapsed_s);
+            Span::styled(status.as_str(), secondary_fg)
+                .render(Rect::new(inner.left(), yy, status.len() as u16, 1), buf);
+            yy += 1;
+            Span::styled("Press Esc to cancel.", secondary_fg)
+                .render(Rect::new(inner.left(), yy, 22, 1), buf);
+        }
+        2 => {
+            // Create friend room.
+            Span::styled(
+                "Create Friend Room",
+                Style::new()
+                    .fg(theme.text_primary)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .render(Rect::new(inner.left(), yy, 24, 1), buf);
+            yy += 1;
+            if let Some(code) = &ol.my_room_code {
+                Span::styled(
+                    format!("Your room code: {code}").as_str(),
+                    Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+                )
+                .render(Rect::new(inner.left(), yy, 20, 1), buf);
+                yy += 1;
+                Span::styled("Share this code with your opponent.", secondary_fg)
+                    .render(Rect::new(inner.left(), yy, 32, 1), buf);
+            } else {
+                Span::styled("Creating room…", secondary_fg)
+                    .render(Rect::new(inner.left(), yy, 18, 1), buf);
+            }
+        }
+        3 => {
+            // Join friend room.
+            Span::styled(
+                "Join Friend Room",
+                Style::new()
+                    .fg(theme.text_primary)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .render(Rect::new(inner.left(), yy, 22, 1), buf);
+            yy += 1;
+            let prompt = format!("Room code: {}_", ol.room_code);
+            Span::styled(prompt.as_str(), secondary_fg)
+                .render(Rect::new(inner.left(), yy, prompt.len() as u16, 1), buf);
+            yy += 1;
+            Span::styled("Press Enter to join, Esc to cancel.", secondary_fg)
+                .render(Rect::new(inner.left(), yy, 32, 1), buf);
+        }
+        _ => {}
+    }
+
+    if let Some(err) = &ol.error {
+        yy += 1;
+        Span::styled(err.as_str(), Style::new().fg(theme.status_err))
+            .render(Rect::new(inner.left(), yy, text_width(err), 1), buf);
+    }
+}
+
 /// Section hairline: "SECTION ─────────…" filling the inner width.
 fn render_section_header(buf: &mut Buffer, inner: Rect, title: &str, yy: u16, theme: &UiPalette) {
     let fill = "─".repeat(inner.width.saturating_sub(text_width(title) + 1) as usize);

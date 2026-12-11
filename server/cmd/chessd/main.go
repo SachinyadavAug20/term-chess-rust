@@ -6,7 +6,10 @@ import (
 
 	"github.com/termchess/chess/server/internal/config"
 	"github.com/termchess/chess/server/internal/logging"
+	"github.com/termchess/chess/server/internal/match"
+	"github.com/termchess/chess/server/internal/matchmaking"
 	"github.com/termchess/chess/server/internal/server"
+	"github.com/termchess/chess/server/internal/store"
 )
 
 func main() {
@@ -18,7 +21,21 @@ func main() {
 
 	logger := logging.NewLogger(string(cfg.Env), cfg.LogLevel)
 
-	srv := server.New(cfg, logger)
+	// SQLite store: users, sessions, matches, moves, ratings.
+	s, err := store.Open(cfg.DB, cfg.AuthSecret)
+	if err != nil {
+		logger.Error("failed to open store", "err", err)
+		os.Exit(1)
+	}
+	defer s.Close()
+
+	// Score-based matchmaking with expanding Elo tolerance.
+	strategy := matchmaking.ScoreBasedMatching{}
+
+	// Game manager: active matches, queues, friend rooms.
+	manager := match.New(strategy, s, nil, nil)
+
+	srv := server.New(cfg, logger, manager, s)
 	if err := srv.ListenAndServe(); err != nil {
 		logger.Error("server exited with error", "err", err)
 		os.Exit(1)
