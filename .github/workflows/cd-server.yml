@@ -44,7 +44,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: project
+          context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -63,7 +63,6 @@ jobs:
       - name: Run fly deploy
         if: ${{ secrets.FLY_API_TOKEN != '' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
         run: |
-          cd project
           fly deploy --config deploy/fly/fly.toml || true
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

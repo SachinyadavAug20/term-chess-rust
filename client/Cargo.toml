@@ -3,13 +3,13 @@ name = "termchess"
 version = "0.1.0"
 edition = "2021"
 authors = ["TermChess Team <team@termchess.dev>"]
-description = "Terminal-native online chess for developers"
+description = "Keyboard-first offline terminal chess in pure Rust with 16x16 pixel art and built-in engine"
 license = "MIT"
-repository = "https://github.com/termchess/chess"
-homepage = "https://github.com/termchess/chess"
-readme = "README.md"
-keywords = ["chess", "tui", "terminal", "ratatui"]
-categories = ["games"]
+repository = "https://github.com/SachinyadavAug20/term-chess-rust"
+homepage = "https://github.com/SachinyadavAug20/term-chess-rust"
+readme = "../README.md"
+keywords = ["chess", "tui", "terminal", "ratatui", "game"]
+categories = ["games", "command-line-utilities"]
 
 [workspace]
 
