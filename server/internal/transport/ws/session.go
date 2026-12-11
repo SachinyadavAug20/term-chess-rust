@@ -140,9 +140,9 @@ func (s *session) handleDisconnect() {
 	s.matchMu.Unlock()
 	if opponent != "" {
 		if osess, ok := s.server.getSession(opponent); ok && !osess.closed.Load() {
-			_ = osess.sendEvent("opponent_disconnected", map[string]any{
-				"grace_ms": 30000,
-				"deadline": time.Now().Add(30 * time.Second).Format(time.RFC3339),
+			_ = osess.sendEvent("opponent_disconnected", protocol.OpponentDisconnected{
+				MatchID: m.ID().String(),
+				GraceS:  30,
 			}, "")
 			// Start abandonment timer: if no reconnect within 30s, end the match.
 			osess.startAbandonmentTimer(m)

@@ -367,8 +367,8 @@ func TestDisconnectNotifiesOpponent(t *testing.T) {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		t.Fatalf("failed to unmarshal opponent_disconnected: %v", err)
 	}
-	if p.GraceMS != 30000 {
-		t.Fatalf("expected grace_ms 30000, got %v", p.GraceMS)
+	if p.GraceS != 30 {
+		t.Fatalf("expected grace_s 30, got %v", p.GraceS)
 	}
 }
 

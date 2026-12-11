@@ -52,7 +52,7 @@ func TestDisconnectReconnectWithinGrace(t *testing.T) {
 	if err := json.Unmarshal(ev.Payload, &od); err != nil {
 		t.Fatalf("failed to unmarshal opponent_disconnected: %v", err)
 	}
-	if od.GraceMS != 30000 {
+	if od.GraceS != 30 {
 		t.Fatalf("expected 30s grace, got %+v", ev.Payload)
 	}
 
@@ -74,8 +74,8 @@ func TestDisconnectReconnectWithinGrace(t *testing.T) {
 	if bs.MatchID != matchID || bs.Ply != 1 || bs.Fen == "" {
 		t.Fatalf("expected backfilled board state, got %+v", bs)
 	}
-	if bs.Clocks.WhiteMS <= 0 || bs.Clocks.BlackMS <= 0 {
-		t.Fatalf("expected clocks present on resume, got %+v", bs.Clocks)
+	if bs.WhiteMS <= 0 || bs.BlackMS <= 0 {
+		t.Fatalf("expected clocks present on resume, got white_ms=%d black_ms=%d", bs.WhiteMS, bs.BlackMS)
 	}
 	// Opponent is notified of the reconnection.
 	ev = cb.readEventOfType("opponent_reconnected", 120*time.Second)

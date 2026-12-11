@@ -43,6 +43,10 @@ func Route(s *session, msg *protocol.ClientMsg) error {
 		return s.handleMakeMove(msg)
 	case "send_chat":
 		return s.handleSendChat(msg)
+	case "draw_offer":
+		return s.handleDrawOffer(msg)
+	case "draw_respond":
+		return s.handleDrawRespond(msg)
 	case "resign":
 		return s.handleResign(msg)
 	case "queue_leave":
@@ -132,7 +136,12 @@ func (s *session) handleQueueJoin(msg *protocol.ClientMsg) error {
 		}
 		return s.notifyOpponentMatchFound(matchObj)
 	}
-	return nil
+	// No match yet: broadcast queue status so the client can show a wait timer.
+	stats := s.server.manager.Stats()
+	return s.sendEvent("queue_status", protocol.QueueStatus{
+		WaitingCount: stats.QueuedPlayers,
+		ElapsedS:     0,
+	}, idStr(msg.ID))
 }
 
 // notifyOpponentMatchFound delivers match_found to the waiting opponent's
@@ -159,13 +168,17 @@ func (s *session) notifyOpponentMatchFound(m *match.Match) error {
 	if opponent == m.BlackUser() {
 		youRating, oppRating = br, wr
 	}
+	wms, bms := m.ClockMs()
 	return osess.sendEvent("match_found", protocol.MatchFound{
 		MatchID:     m.ID().String(),
 		Rated:       true,
 		Color:       color,
 		You:         protocol.User{UserID: string(opponent), Username: osess.username, Rating: youRating, GamesPlayed: 0},
-		Opponent:    protocol.OpponentInfo{UserID: string(s.userID), Username: s.username, Rating: oppRating, GamesPlayed: 0},
+		Opponent:    protocol.User{UserID: string(s.userID), Username: s.username, Rating: oppRating, GamesPlayed: 0},
 		TimeControl: protocol.TimeControl{InitialMS: 60000, IncrementMS: 0},
+		FEN:         m.FEN(),
+		WhiteMS:     int(wms),
+		BlackMS:     int(bms),
 		StartedAt:   time.Now().Format(time.RFC3339),
 	}, "")
 }
@@ -221,11 +234,19 @@ func (s *session) handleCreateBotMatch(msg *protocol.ClientMsg) error {
 	matchObj.AddColleague(s.userID, s)
 	s.setMatch(matchObj)
 	return s.sendEvent("match_found", protocol.MatchFound{
-		MatchID:     matchObj.ID().String(),
-		Rated:       rated,
-		Color:       humanColor,
-		You:         protocol.User{UserID: string(s.userID), Username: s.username, Rating: 1500, GamesPlayed: 0},
-		Opponent:    protocol.OpponentInfo{UserID: string(botID), Username: legend.Name, Rating: 1500, GamesPlayed: 0, IsBot: true, LegendID: legend.ID, StyleTag: legend.Tag},
+		MatchID: matchObj.ID().String(),
+		Rated:   rated,
+		Color:   humanColor,
+		You:     protocol.User{UserID: string(s.userID), Username: s.username, Rating: 1500, GamesPlayed: 0},
+		Opponent: protocol.User{
+			UserID:      string(botID),
+			Username:    legend.Name,
+			Rating:      1500,
+			GamesPlayed: 0,
+			IsBot:       true,
+			LegendID:    legend.ID,
+			StyleTag:    legend.Tag,
+		},
 		TimeControl: protocol.TimeControl{InitialMS: tc.InitialMS, IncrementMS: tc.IncrementMS},
 		StartedAt:   time.Now().Format(time.RFC3339),
 	}, "")
@@ -247,7 +268,7 @@ func (s *session) handleCreateFriendRoom(msg *protocol.ClientMsg) error {
 	if err != nil {
 		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
 	}
-	return s.sendEvent("friend_room_created", protocol.FriendRoomCreated{
+	return s.sendEvent("friend_room_created", protocol.RoomCreated{
 		Code:        code,
 		ExpiresAt:   time.Now().Add(15 * time.Minute).Format(time.RFC3339),
 		ShareText:   fmt.Sprintf("Join my room: %s", code),
@@ -284,13 +305,17 @@ func (s *session) sendMatchFound(m *match.Match) error {
 		color = "black"
 	}
 	wr, br := m.Ratings()
+	wms, bms := m.ClockMs()
 	return s.sendEvent("match_found", protocol.MatchFound{
 		MatchID:     m.ID().String(),
 		Rated:       true,
 		Color:       color,
 		You:         protocol.User{UserID: string(s.userID), Username: s.username, Rating: wr, GamesPlayed: 0},
-		Opponent:    protocol.OpponentInfo{UserID: string(opponent), Username: "", Rating: br, GamesPlayed: 0},
+		Opponent:    protocol.User{UserID: string(opponent), Username: "", Rating: br, GamesPlayed: 0},
 		TimeControl: protocol.TimeControl{InitialMS: 60000, IncrementMS: 0},
+		FEN:         m.FEN(),
+		WhiteMS:     int(wms),
+		BlackMS:     int(bms),
 		StartedAt:   time.Now().Format(time.RFC3339),
 	}, "")
 }
@@ -372,6 +397,65 @@ func (s *session) handleResign(msg *protocol.ClientMsg) error {
 	return nil
 }
 
+func (s *session) handleDrawOffer(msg *protocol.ClientMsg) error {
+	if !s.requireAuth() {
+		return nil
+	}
+	var p protocol.DrawOffer
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
+	m := s.currentMatch()
+	if m == nil {
+		return s.sendError(protocol.ErrMatchNotFound, "no active match", idStr(msg.ID))
+	}
+	// Broadcast draw_offered to the opponent.
+	opponent := match.UserID("")
+	if s.userID == m.WhiteUser() {
+		opponent = m.BlackUser()
+	} else {
+		opponent = m.WhiteUser()
+	}
+	osess, ok := s.server.getSession(opponent)
+	if !ok || osess.closed.Load() {
+		return s.sendError(protocol.ErrMatchNotFound, "opponent not connected", idStr(msg.ID))
+	}
+	return osess.sendEvent("draw_offered", protocol.DrawOffered{
+		MatchID:    p.MatchID,
+		FromHandle: s.username,
+	}, "")
+}
+
+func (s *session) handleDrawRespond(msg *protocol.ClientMsg) error {
+	if !s.requireAuth() {
+		return nil
+	}
+	var p protocol.AcceptDraw
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
+	m := s.currentMatch()
+	if m == nil {
+		return s.sendError(protocol.ErrMatchNotFound, "no active match", idStr(msg.ID))
+	}
+	if !p.Accept {
+		return s.sendEvent("server_notice", protocol.ServerNotice{
+			Code:    "draw_declined",
+			Message: "Draw offer declined",
+			TS:      time.Now().UnixMilli(),
+		}, idStr(msg.ID))
+	}
+	// Accepted: end the match as a draw.
+	ev, err := m.Draw(string(s.userID), idStr(msg.ID))
+	if err != nil {
+		return s.sendError(protocol.ErrMatchOver, "cannot draw", idStr(msg.ID))
+	}
+	bs := boardStateSync(m, ev)
+	_ = s.broadcastSync(bs)
+	s.endGame(m, ev)
+	return nil
+}
+
 func (s *session) handleQueueLeave() error {
 	if !s.requireAuth() {
 		return nil
@@ -399,17 +483,6 @@ func (s *session) handleResumeMatch(msg *protocol.ClientMsg) error {
 	m.AddColleague(s.userID, s)
 	// Backfill the reconnecting client with the current board state and clocks.
 	bs := boardStateSync(m, match.Event{})
-	wms, bms := m.ClockMs()
-	bs.Clocks = protocol.Clocks{
-		WhiteMS:      int(wms),
-		BlackMS:      int(bms),
-		Active:       m.Front().String(),
-		ServerTimeMS: time.Now().UnixMilli(),
-	}
-	bs.Players = protocol.Players{
-		White: protocol.Player{UserID: string(m.WhiteUser()), Rating: 0, Connected: true},
-		Black: protocol.Player{UserID: string(m.BlackUser()), Rating: 0, Connected: true},
-	}
 	_ = s.sendEvent("board_state_sync", bs, "")
 	// Notify the opponent that the player reconnected.
 	opponent := match.UserID("")
@@ -438,7 +511,8 @@ func (s *session) broadcastSync(bs protocol.BoardStateSync) error {
 		Black: protocol.Player{UserID: string(m.BlackUser()), Rating: 0, Connected: true},
 	}
 	wms, bms := m.ClockMs()
-	bs.Clocks = protocol.Clocks{WhiteMS: int(wms), BlackMS: int(bms), Active: m.Front().String(), ServerTimeMS: time.Now().UnixMilli()}
+	bs.WhiteMS = int(wms)
+	bs.BlackMS = int(bms)
 	bs.Players = players
 	// Send to sender and opponent.
 	s.sendEvent("board_state_sync", bs, "")
@@ -455,15 +529,41 @@ func (s *session) broadcastSync(bs protocol.BoardStateSync) error {
 }
 
 func (s *session) endGame(m *match.Match, ev match.Event) {
-	res := map[string]any{
-		"match_id":  m.ID().String(),
-		"result":    ev.Status.String(),
-		"reason":    ev.Reason.String(),
-		"winner":    string(ev.Winner),
-		"final_fen": m.FEN(),
-		"ended_at":  time.Now().Format(time.RFC3339),
+	wr, br := m.Ratings()
+	winner := string(ev.Winner)
+	var whiteDelta, blackDelta int
+	switch ev.Status {
+	case match.StatusCheckmate:
+		if ev.Winner == m.WhiteUser() {
+			whiteDelta = 16
+			blackDelta = -16
+		} else if ev.Winner == m.BlackUser() {
+			whiteDelta = -16
+			blackDelta = 16
+		}
+	case match.StatusResigned:
+		if ev.Winner == m.WhiteUser() {
+			whiteDelta = 16
+			blackDelta = -16
+		} else if ev.Winner == m.BlackUser() {
+			whiteDelta = -16
+			blackDelta = 16
+		}
+	case match.StatusDraw, match.StatusStalemate:
+		whiteDelta = 0
+		blackDelta = 0
 	}
-	_ = s.broadcastEvent("game_over", res)
+	_ = s.broadcastEvent("game_over", protocol.GameOver{
+		MatchID:     m.ID().String(),
+		Result:      ev.Status.String(),
+		Reason:      ev.Reason.String(),
+		WinnerID:    winner,
+		WhiteRating: wr,
+		BlackRating: br,
+		WhiteDelta:  whiteDelta,
+		BlackDelta:  blackDelta,
+		FEN:         m.FEN(),
+	})
 }
 
 func (s *session) broadcastEvent(typ string, payload any) error {
@@ -489,15 +589,30 @@ func boardStateSync(m *match.Match, ev match.Event) protocol.BoardStateSync {
 	if m.Front() == match.Black {
 		turn = "black"
 	}
-	last := protocol.LastMove{Uci: m.LastMoveUCI()}
+	wms, bms := m.ClockMs()
+	lastUci := m.LastMoveUCI()
+	var from, to, san string
+	if len(lastUci) >= 4 {
+		from = lastUci[:2]
+		to = lastUci[2:4]
+		if len(lastUci) > 4 {
+			san = lastUci[4:]
+		}
+	}
 	return protocol.BoardStateSync{
 		MatchID:    m.ID().String(),
 		Fen:        m.FEN(),
 		Turn:       turn,
+		WhiteMS:    int(wms),
+		BlackMS:    int(bms),
 		Status:     m.StatusString(),
 		Ply:        m.Ply(),
 		Check:      m.InCheck(),
-		LastMove:   last,
+		LastMove:   protocol.LastMove{From: from, To: to, San: san, Uci: lastUci},
 		LegalMoves: m.LegalMovesUCI(),
+		Players: protocol.Players{
+			White: protocol.Player{UserID: string(m.WhiteUser()), Rating: 0, Connected: true},
+			Black: protocol.Player{UserID: string(m.BlackUser()), Rating: 0, Connected: true},
+		},
 	}
 }

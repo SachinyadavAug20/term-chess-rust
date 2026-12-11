@@ -1,8 +1,6 @@
 package match
 
 import (
-	"time"
-
 	"github.com/termchess/chess/server/internal/protocol"
 )
 
@@ -45,6 +43,7 @@ func (m *Match) BroadcastBoardState() {
 		lastUCI = m.history[len(m.history)-1].UCI
 	}
 	ply := len(m.history)
+	_ = ply
 	b := m.game.Board()
 	side := m.game.Side()
 	inCheck := b.IsAttacked(b.KingSquare(side), side.Opposite())
@@ -59,23 +58,27 @@ func (m *Match) BroadcastBoardState() {
 		MatchID:  id.String(),
 		Fen:      fen,
 		Turn:     turn,
+		WhiteMS:  int(wms),
+		BlackMS:  int(bms),
 		Status:   status,
 		Ply:      ply,
 		Check:    inCheck,
-		LastMove: protocol.LastMove{Uci: lastUCI},
+		LastMove: protocol.LastMove{},
+		Players: protocol.Players{
+			White: protocol.Player{UserID: string(whiteUser), Rating: 0, Connected: true},
+			Black: protocol.Player{UserID: string(blackUser), Rating: 0, Connected: true},
+		},
+	}
+	if len(lastUCI) >= 4 {
+		bs.LastMove = protocol.LastMove{
+			From: lastUCI[:2],
+			To:   lastUCI[2:4],
+			San:  "",
+			Uci:  lastUCI,
+		}
 	}
 	for _, mv := range m.game.LegalMoves() {
 		bs.LegalMoves = append(bs.LegalMoves, mv.UCI())
-	}
-	bs.Clocks = protocol.Clocks{
-		WhiteMS:      int(wms),
-		BlackMS:      int(bms),
-		Active:       turn,
-		ServerTimeMS: time.Now().UnixMilli(),
-	}
-	bs.Players = protocol.Players{
-		White: protocol.Player{UserID: string(whiteUser), Rating: 0, Connected: true},
-		Black: protocol.Player{UserID: string(blackUser), Rating: 0, Connected: true},
 	}
 	for _, c := range colleagues {
 		c.ReceiveBoardState(bs)

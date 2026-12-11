@@ -113,7 +113,7 @@ func TestCreateFriendRoom(t *testing.T) {
 	if ev.Type != "friend_room_created" {
 		t.Fatalf("expected friend_room_created, got %s: %+v", ev.Type, ev.Payload)
 	}
-	var frc protocol.FriendRoomCreated
+	var frc protocol.RoomCreated
 	if err := json.Unmarshal(ev.Payload, &frc); err != nil {
 		t.Fatalf("failed to unmarshal friend_room_created: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestJoinFriendRoom(t *testing.T) {
 	if ev.Type != "friend_room_created" {
 		t.Fatalf("expected friend_room_created, got %s", ev.Type)
 	}
-	var frc2 protocol.FriendRoomCreated
+	var frc2 protocol.RoomCreated
 	if err := json.Unmarshal(ev.Payload, &frc2); err != nil {
 		t.Fatalf("failed to unmarshal friend_room_created: %v", err)
 	}

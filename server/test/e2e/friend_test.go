@@ -26,7 +26,7 @@ func TestFriendRoomCreateJoinResignAndCodeReuse(t *testing.T) {
 		Rated:       boolPtr(true),
 	})
 	ev := alice.readEventOfType("friend_room_created", 120*time.Second)
-	var room protocol.FriendRoomCreated
+	var room protocol.RoomCreated
 	if err := json.Unmarshal(ev.Payload, &room); err != nil {
 		t.Fatalf("failed to unmarshal friend_room_created: %v", err)
 	}

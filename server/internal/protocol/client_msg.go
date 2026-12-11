@@ -41,6 +41,7 @@ type TimeControl struct {
 // --- queue ---
 type QueueJoin struct {
 	TimeControl      TimeControl `json:"time_control"`
+	Mode             string      `json:"mode"`
 	Rated            *bool       `json:"rated,omitempty"`
 	AllowBotFallback *bool       `json:"allow_bot_fallback,omitempty"`
 }
@@ -86,6 +87,7 @@ type RequestDraw struct {
 }
 type AcceptDraw struct {
 	MatchID string `json:"match_id"`
+	Accept  bool   `json:"accept"`
 }
 type DeclineDraw struct {
 	MatchID string `json:"match_id"`

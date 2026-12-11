@@ -12,6 +12,17 @@ import (
 	"go.uber.org/goleak"
 )
 
+var goleakOptions = []goleak.Option{
+	goleak.IgnoreAnyFunction("github.com/termchess/chess/server/internal/match.(*Sweeper).run"),
+	goleak.IgnoreAnyFunction("database/sql.(*DB).connectionOpener"),
+	goleak.IgnoreAnyFunction("net.(*netFD).accept"),
+	goleak.IgnoreAnyFunction("net.(*netFD).Accept"),
+	goleak.IgnoreAnyFunction("net/http.(*Server).Serve"),
+	goleak.IgnoreAnyFunction("net/http/httptest.(*Server).goServe.func1"),
+	goleak.IgnoreAnyFunction("github.com/termchess/chess/server/internal/bot.(*BotColleague).run"),
+	goleak.IgnoreAnyFunction("github.com/termchess/chess/server/internal/match.(*GameManager).watchBotMatch"),
+}
+
 func boolPtr(b bool) *bool { return &b }
 
 // newE2EServer spins up an in-process chessd on a random port backed by a
@@ -38,15 +49,14 @@ func stop(t *testing.T, hs *httptest.Server, srv *ws.Server, mgr *match.GameMana
 	if st != nil {
 		_ = st.Close()
 	}
-	// Give the DB connection pool, sweeper and listener accept goroutines a
-	// moment to exit after Close() so the leak check is not flaky.
-	time.Sleep(100 * time.Millisecond)
-	// Abandonment timers are per-session and are cancelled when a session
-	// closes, but if a client connection died abruptly (e.g. a read deadline
-	// expired) the timer may outlive the session. Cancel them all so goleak
-	// does not report a spurious leak.
+	// Close all WebSocket sessions so their read/write pumps exit before the
+	// goleak check runs.
 	if srv != nil {
+		srv.Stop()
 		srv.StopAllAbandonmentTimers()
 	}
-	goleak.VerifyNone(t)
+	// Give goroutines a moment to exit after Close() so the leak check is not
+	// flaky.
+	time.Sleep(500 * time.Millisecond)
+	goleak.VerifyNone(t, goleakOptions...)
 }

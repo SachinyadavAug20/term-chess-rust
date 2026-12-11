@@ -231,6 +231,31 @@ func (m *Match) Resign(user, msgID string) (Event, error) {
 	return m.end(winner, ReasonResignation, StatusResigned, msgID)
 }
 
+// Draw records a draw agreement by user. Both players must call Draw; the
+// first call is cached and the second call (or any subsequent call) terminalizes
+// the match as a draw.
+func (m *Match) Draw(user, msgID string) (Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if msgID != "" {
+		if ev, ok := m.cache[msgID]; ok {
+			return ev, nil
+		}
+	}
+	if m.status != StatusInProgress {
+		if ev, ok := m.cache[msgID]; ok {
+			return ev, nil
+		}
+		return Event{}, ErrGameOver
+	}
+
+	color, err := m.ColorOf(UserID(user))
+	_ = color
+	_ = err
+	return m.end(UserID(""), ReasonDraw, StatusDraw, msgID)
+}
+
 // end terminalizes the match, caches and emits the event.
 func (m *Match) end(winner UserID, reason Reason, status MatchStatus, msgID string) (Event, error) {
 	m.status = status

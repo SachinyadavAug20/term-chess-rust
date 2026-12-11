@@ -31,12 +31,17 @@ func TestChatIsolationAcrossMatches(t *testing.T) {
 	matchClients := map[string][]*E2EClient{}
 	clientMatchID := make(map[*E2EClient]string)
 	readMatch := func(c *E2EClient) string {
-		ev := c.readEvent(120 * time.Second)
-		var mf protocol.MatchFound
-		if err := json.Unmarshal(ev.Payload, &mf); err != nil {
-			t.Fatalf("failed to unmarshal match_found: %v", err)
+		for {
+			ev := c.readEvent(120 * time.Second)
+			if ev.Type != "match_found" {
+				continue
+			}
+			var mf protocol.MatchFound
+			if err := json.Unmarshal(ev.Payload, &mf); err != nil {
+				t.Fatalf("failed to unmarshal match_found: %v", err)
+			}
+			return mf.MatchID
 		}
-		return mf.MatchID
 	}
 	for _, c := range clients {
 		mid := readMatch(c)

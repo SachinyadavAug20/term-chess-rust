@@ -45,24 +45,29 @@ type User struct {
 	Username    string `json:"username"`
 	Rating      int    `json:"rating"`
 	GamesPlayed int    `json:"games_played"`
+	IsBot       bool   `json:"is_bot,omitempty"`
+	LegendID    string `json:"legend_id,omitempty"`
+	StyleTag    string `json:"style_tag,omitempty"`
 }
 
 // --- queue ---
 type QueueStatus struct {
-	Position        int `json:"position"`
-	EstimatedWaitMS int `json:"estimated_wait_ms"`
-	Tolerance       int `json:"tolerance"`
+	WaitingCount int `json:"waiting_count"`
+	ElapsedS     int `json:"elapsed_s"`
 }
 
 // --- match ---
 type MatchFound struct {
-	MatchID     string       `json:"match_id"`
-	You         User         `json:"you"`
-	Opponent    OpponentInfo `json:"opponent"`
-	Color       string       `json:"color"`
-	Rated       bool         `json:"rated"`
-	TimeControl TimeControl  `json:"time_control"`
-	StartedAt   string       `json:"started_at"`
+	MatchID     string      `json:"match_id"`
+	Color       string      `json:"color"`
+	You         User        `json:"you"`
+	Opponent    User        `json:"opponent"`
+	TimeControl TimeControl `json:"time_control"`
+	FEN         string      `json:"fen"`
+	WhiteMS     int         `json:"white_ms"`
+	BlackMS     int         `json:"black_ms"`
+	Rated       bool        `json:"rated"`
+	StartedAt   string      `json:"started_at"`
 }
 
 type OpponentInfo struct {
@@ -76,25 +81,33 @@ type OpponentInfo struct {
 }
 
 // --- friend rooms ---
-type FriendRoomCreated struct {
+type RoomCreated struct {
 	Code        string      `json:"code"`
 	ExpiresAt   string      `json:"expires_at"`
 	ShareText   string      `json:"share_text"`
 	TimeControl TimeControl `json:"time_control"`
 }
 
-type FriendRoomJoined struct {
+type RoomJoined struct {
 	Code     string `json:"code"`
 	Opponent string `json:"opponent"`
 }
 
+type RoomError struct {
+	Reason string `json:"reason"`
+}
+
 type OpponentDisconnected struct {
-	GraceMS int `json:"grace_ms"`
+	MatchID string `json:"match_id"`
+	GraceS  int    `json:"grace_s"`
 }
 
 // --- board ---
 type LastMove struct {
-	Uci string `json:"uci"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	San  string `json:"san"`
+	Uci  string `json:"uci"`
 }
 
 type Player struct {
@@ -112,20 +125,14 @@ type BoardStateSync struct {
 	MatchID    string   `json:"match_id"`
 	Fen        string   `json:"fen"`
 	Turn       string   `json:"turn"`
+	WhiteMS    int      `json:"white_ms"`
+	BlackMS    int      `json:"black_ms"`
 	Status     string   `json:"status"`
 	Ply        int      `json:"ply"`
-	Check      bool     `json:"check"`
+	Check      bool     `json:"is_check"`
 	LastMove   LastMove `json:"last_move"`
-	Clocks     Clocks   `json:"clocks"`
 	LegalMoves []string `json:"legal_moves"`
 	Players    Players  `json:"players"`
-}
-
-type Clocks struct {
-	WhiteMS      int    `json:"white_ms"`
-	BlackMS      int    `json:"black_ms"`
-	Active       string `json:"active"`
-	ServerTimeMS int64  `json:"server_time_ms"`
 }
 
 // --- chat ---
@@ -143,14 +150,25 @@ type GameOver struct {
 	MatchID     string       `json:"match_id"`
 	Result      string       `json:"result"`
 	Reason      string       `json:"reason"`
-	FinalMove   *string      `json:"final_move,omitempty"`
+	WinnerID    string       `json:"winner_id"`
+	WhiteRating int          `json:"white_rating"`
+	BlackRating int          `json:"black_rating"`
+	WhiteDelta  int          `json:"white_delta"`
+	BlackDelta  int          `json:"black_delta"`
 	RatingDelta *RatingDelta `json:"rating_delta,omitempty"`
+	FinalMove   *string      `json:"final_move,omitempty"`
 	FEN         string       `json:"fen"`
 }
 
 type RatingDelta struct {
 	White int `json:"white"`
 	Black int `json:"black"`
+}
+
+// --- draw ---
+type DrawOffered struct {
+	MatchID    string `json:"match_id"`
+	FromHandle string `json:"from_handle"`
 }
 
 // --- server notice ---
