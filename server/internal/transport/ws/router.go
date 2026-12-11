@@ -23,6 +23,8 @@ func idStr(id *string) string {
 func Route(s *session, msg *protocol.ClientMsg) error {
 	id := idStr(msg.ID)
 	switch msg.Type {
+	case "hello":
+		return s.handleHello(msg)
 	case "auth":
 		var p protocol.Auth
 		if err := json.Unmarshal(msg.Payload, &p); err != nil {
@@ -52,6 +54,54 @@ func Route(s *session, msg *protocol.ClientMsg) error {
 	default:
 		return s.sendError(protocol.ErrBadRequest, "unknown message type", id)
 	}
+}
+
+// handleHello performs the client handshake: assigns a user profile
+// (creating one if needed) and sends welcome/auth_ok.
+func (s *session) handleHello(msg *protocol.ClientMsg) error {
+	var p protocol.Hello
+	if err := json.Unmarshal(msg.Payload, &p); err != nil {
+		return s.sendError(protocol.ErrBadRequest, err.Error(), idStr(msg.ID))
+	}
+	handle := p.Handle
+	if handle == "" {
+		handle = s.username
+	}
+	if handle == "" {
+		handle = "player"
+	}
+	// Create or get user by handle.
+	userID, _, err := s.server.store.CreateOrGetUser(handle)
+	if err != nil {
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
+	}
+	token, _, err := s.server.store.CreateSession(userID)
+	if err != nil {
+		return s.sendError(protocol.ErrInternal, err.Error(), idStr(msg.ID))
+	}
+	s.userID = match.UserID(userID)
+	s.username = handle
+	s.token = token
+	s.authed = true
+	s.authedAt = time.Now()
+	s.authTimer.Stop()
+	s.server.registerSession(s.userID, s)
+
+	// Get rating from store.
+	rating, err := s.server.store.GetRating(userID)
+	if err != nil {
+		rating = 1200
+	}
+
+	// Send welcome first, then auth_ok.
+	if err := s.sendEvent("welcome", protocol.Welcome{
+		UserID: userID,
+		Handle: handle,
+		Rating: rating,
+	}, idStr(msg.ID)); err != nil {
+		return err
+	}
+	return s.sendAuthOK(s.userID, token, idStr(msg.ID))
 }
 
 func (s *session) handleQueueJoin(msg *protocol.ClientMsg) error {

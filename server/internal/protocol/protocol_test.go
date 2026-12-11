@@ -42,7 +42,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 func TestClientTypes(t *testing.T) {
 	types := ClientTypes()
 	expected := []string{
-		TypeAuth, TypeQueueJoin, TypeQueueLeave,
+		TypeHello, TypeAuth, TypeQueueJoin, TypeQueueLeave,
 		TypeCreateFriendRoom, TypeJoinFriendRoom,
 		TypeMakeMove, TypeSendChat, TypeResign,
 		TypeResumeMatch, TypeRequestDraw, TypeAcceptDraw,
@@ -63,7 +63,7 @@ func TestClientTypes(t *testing.T) {
 func TestServerTypes(t *testing.T) {
 	types := ServerTypes()
 	expected := []string{
-		TypeAuthOK, TypeQueueStatus, TypeMatchFound,
+		TypeWelcome, TypeAuthOK, TypeQueueStatus, TypeMatchFound,
 		TypeBoardStateSync, TypeChatBroadcast, TypeGameOver,
 		TypeError, TypeServerNotice, TypeOpponentReconnected,
 		TypePong, TypeFriendRoomCreated, TypeFriendRoomJoined,

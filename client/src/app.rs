@@ -5,6 +5,7 @@ use crate::command::{Cmd, Inbound};
 use crate::config::Config;
 use crate::message::Msg;
 use crate::model::Model;
+use crate::net::ws::WsClient;
 use crate::ui::widgets::apply_theme;
 use crate::view;
 use crossterm::execute;
@@ -43,13 +44,20 @@ impl App {
         let terminal = guard.terminal_mut();
 
         let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<Inbound>();
-        let (outbound_tx, _outbound_rx) = mpsc::unbounded_channel::<Cmd>();
+        let (outbound_tx, outbound_rx) = mpsc::unbounded_channel::<Cmd>();
         let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Msg>();
 
-        // Offline-first: never spawn a WebSocket task or dial the server on
-        // startup. The app boots straight into the Main Menu (Lobby).
-        let _ = inbound_tx.send(Inbound::Connected);
-        let ws_running = Arc::new(AtomicBool::new(true));
+        // Spawn the WebSocket client task. It dials the server immediately and
+        // sends `hello` on connect. Inbound events flow to the TEA loop via
+        // `inbound_rx`; outbound commands flow via `outbound_tx`.
+        let ws_client = WsClient::new(
+            self.config.server_url.clone(),
+            self.config.clone(),
+            inbound_tx.clone(),
+            outbound_rx,
+        );
+        let ws_running = ws_client.running();
+        let _ws_handle = ws_client.spawn();
 
         // Input thread: blocking crossterm reads -> Msg::Input/Msg::Mouse.
         // Filter out key releases and mouse moves to avoid spurious redraws

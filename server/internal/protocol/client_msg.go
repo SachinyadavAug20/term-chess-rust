@@ -18,6 +18,12 @@ type Envelope struct {
 	TS   *int64  `json:"ts,omitempty"`
 }
 
+// --- handshake ---
+type Hello struct {
+	Handle        string `json:"handle"`
+	ClientVersion string `json:"client_version,omitempty"`
+}
+
 // --- auth ---
 type Auth struct {
 	Username string `json:"username"`
@@ -105,6 +111,7 @@ type DrawOffer struct {
 
 // Known client message types.
 const (
+	TypeHello            = "hello"
 	TypeAuth             = "auth"
 	TypeQueueJoin        = "queue_join"
 	TypeQueueLeave       = "queue_leave"
@@ -125,6 +132,7 @@ const (
 // ClientTypes returns the set of all known client message type strings.
 func ClientTypes() []string {
 	return []string{
+		TypeHello,
 		TypeAuth,
 		TypeQueueJoin,
 		TypeQueueLeave,

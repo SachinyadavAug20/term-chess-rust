@@ -8,11 +8,13 @@ use crate::chess::san::{is_san_char, resolve_san};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece, ScrollDir};
 use crate::model::{
-    BoardModel, ChatEntry, ConnStatus, GameOverModel, Model, MoveAdvice, OnlineLobbyModel,
-    PlayColor, Premove, Screen, BOARD_ARTS, CLOCKS, JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, MANUAL_ROW,
-    NO_CLOCK, ONLINE_ROW, OPPONENTS, PASS_AND_PLAY, STAR_REPO_ROW,
+    BoardModel, ConnStatus, GameOverModel, Model, MoveAdvice, OnlineLobbyModel, PlayColor, Premove,
+    Screen, BOARD_ARTS, CLOCKS, JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, MANUAL_ROW, NO_CLOCK,
+    ONLINE_ROW, OPPONENTS, PASS_AND_PLAY, STAR_REPO_ROW,
 };
-use crate::protocol::{ClientMsg, TimeControl};
+use crate::protocol::{
+    ClientMsg, CreateFriendRoom, JoinFriendRoom, QueueJoin, QueueLeave, SendChat, TimeControl,
+};
 use crossterm::event::Event;
 use ratatui::layout::Rect;
 use shakmaty::zobrist::{Zobrist64, ZobristHash};
@@ -589,6 +591,30 @@ pub fn update(model: &mut Model, msg: Msg) -> Option<Cmd> {
         Msg::SanEnter => {
             if model.board.game_over.is_some() || model.board.san_input.is_empty() {
                 return None;
+            }
+            // Online match: send the move to the server instead of applying
+            // locally. The server's authoritative move_applied will update the board.
+            if model.screen == Screen::OnlineMatch {
+                if let Some(m) = resolve_san(&model.board.fen, &model.board.san_input) {
+                    let match_id = model
+                        .online_match
+                        .as_ref()
+                        .map(|m| m.match_id.clone())
+                        .unwrap_or_default();
+                    model.board.san_input.clear();
+                    return Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                        match_id,
+                        from: m.from.to_string(),
+                        to: m.to.to_string(),
+                        promotion: m.promotion.map(|p| match p {
+                            PieceKind::Queen => "q".to_string(),
+                            PieceKind::Rook => "r".to_string(),
+                            PieceKind::Bishop => "b".to_string(),
+                            PieceKind::Knight => "n".to_string(),
+                            PieceKind::Pawn | PieceKind::King => "".to_string(),
+                        }),
+                    })));
+                }
             }
             if model.board.my_turn() {
                 if let Some(m) = resolve_san(&model.board.fen, &model.board.san_input) {
@@ -1774,18 +1800,42 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             model.online_lobby.sub_view = 1;
             model.online_lobby.queue_elapsed_s = 0;
             model.online_lobby.status = "joining queue…".to_string();
-            None
+            let tc = if model.lobby.clock_idx == NO_CLOCK {
+                TimeControl {
+                    initial_ms: 0,
+                    increment_ms: 0,
+                }
+            } else {
+                CLOCKS[model.lobby.clock_idx].clone()
+            };
+            Some(Cmd::Send(ClientMsg::QueueJoin(QueueJoin {
+                time_control: tc,
+                mode: "ranked".to_string(),
+                rated: Some(true),
+            })))
         }
         LobbyMsg::OnlineCancelQueue => {
             model.online_lobby.sub_view = 0;
             model.online_lobby.queue_elapsed_s = 0;
             model.online_lobby.status = "queue cancelled".to_string();
-            None
+            Some(Cmd::Send(ClientMsg::QueueLeave(QueueLeave)))
         }
         LobbyMsg::OnlineCreateRoom => {
             model.online_lobby.sub_view = 2;
             model.online_lobby.status = "creating room…".to_string();
-            None
+            let tc = if model.lobby.clock_idx == NO_CLOCK {
+                TimeControl {
+                    initial_ms: 0,
+                    increment_ms: 0,
+                }
+            } else {
+                CLOCKS[model.lobby.clock_idx].clone()
+            };
+            Some(Cmd::Send(ClientMsg::CreateFriendRoom(CreateFriendRoom {
+                time_control: tc,
+                color_pref: "".to_string(),
+                rated: Some(true),
+            })))
         }
         LobbyMsg::OnlineJoinRoom => {
             model.online_lobby.sub_view = 3;
@@ -1804,8 +1854,11 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             None
         }
         LobbyMsg::OnlineRoomCodeSubmit => {
-            model.online_lobby.status = format!("joining room {}…", model.online_lobby.room_code);
-            None
+            let code = model.online_lobby.room_code.clone();
+            model.online_lobby.status = format!("joining room {code}…");
+            Some(Cmd::Send(ClientMsg::JoinFriendRoom(JoinFriendRoom {
+                code,
+            })))
         }
         LobbyMsg::OnlineChatFocus => {
             if let Some(m) = &mut model.online_match {
@@ -1824,16 +1877,9 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
                 if !m.chat_input.is_empty() {
                     let text = m.chat_input.trim().to_string();
                     if !text.is_empty() {
-                        m.chat.push(ChatEntry {
-                            sender: model
-                                .user
-                                .as_ref()
-                                .map(|u| u.username.clone())
-                                .unwrap_or_default(),
-                            text,
-                            ts: 0,
-                        });
+                        let match_id = m.match_id.clone();
                         m.chat_input.clear();
+                        return Some(Cmd::Send(ClientMsg::SendChat(SendChat { match_id, text })));
                     }
                 }
             }
@@ -1880,7 +1926,36 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             if model.board.game_over.is_some() {
                 return None;
             }
-            if model.board.my_turn() {
+            // Online match: send the move to the server instead of applying
+            // locally. The server's authoritative move_applied will update the board.
+            if model.screen == Screen::OnlineMatch && model.board.my_turn() {
+                if let Some(from) = model.board.selected_square {
+                    let to = model.board.cursor_square;
+                    if model.board.legal_targets.contains(&to) {
+                        let match_id = model
+                            .online_match
+                            .as_ref()
+                            .map(|m| m.match_id.clone())
+                            .unwrap_or_default();
+                        model.board.selected_square = None;
+                        model.board.legal_targets.clear();
+                        return Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                            match_id,
+                            from: from.to_string(),
+                            to: to.to_string(),
+                            promotion: None,
+                        })));
+                    }
+                    model.board.selected_square = None;
+                    model.board.legal_targets.clear();
+                    None
+                } else {
+                    let cursor = model.board.cursor_square;
+                    model.board.selected_square = Some(cursor);
+                    model.board.legal_targets = engine_legal_targets(model, cursor);
+                    None
+                }
+            } else if model.board.my_turn() {
                 if let Some(from) = model.board.selected_square {
                     let to = model.board.cursor_square;
                     if model.board.legal_targets.contains(&to) {
@@ -1930,6 +2005,26 @@ fn update_board(model: &mut Model, msg: BoardMsg) -> Option<Cmd> {
             };
             if let Some((from, to)) = model.board.pending_promotion.take() {
                 model.board.pending_promotion = None;
+                // Online match: send promotion move to the server.
+                if model.screen == Screen::OnlineMatch {
+                    let match_id = model
+                        .online_match
+                        .as_ref()
+                        .map(|m| m.match_id.clone())
+                        .unwrap_or_default();
+                    return Some(Cmd::Send(ClientMsg::MakeMove(crate::protocol::MakeMove {
+                        match_id,
+                        from: from.to_string(),
+                        to: to.to_string(),
+                        promotion: Some(match promo {
+                            PieceKind::Queen => "q".to_string(),
+                            PieceKind::Rook => "r".to_string(),
+                            PieceKind::Bishop => "b".to_string(),
+                            PieceKind::Knight => "n".to_string(),
+                            PieceKind::Pawn | PieceKind::King => "".to_string(),
+                        }),
+                    })));
+                }
                 apply_offline_move(model, from, to, Some(promo));
                 return None;
             }
@@ -2107,7 +2202,27 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
                 username: mf.you.username.clone(),
                 rating: mf.you.rating,
             };
-            model.screen = Screen::Match;
+            model.screen = Screen::OnlineMatch;
+            model.online_match = Some(crate::model::OnlineMatchModel {
+                match_id: mf.match_id.clone(),
+                my_color: match mf.color.as_str() {
+                    "black" => Color::Black,
+                    _ => Color::White,
+                },
+                opponent: mf.opponent.clone(),
+                fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string(),
+                turn: "white".to_string(),
+                white_ms: mf.time_control.initial_ms,
+                black_ms: mf.time_control.initial_ms,
+                status: "in_progress".to_string(),
+                last_move: None,
+                is_check: false,
+                chat: Vec::new(),
+                chat_input: String::new(),
+                chat_focus: false,
+                my_rating: mf.you.rating,
+                opponent_rating: mf.opponent.rating,
+            });
             model.board.my_color = Some(match mf.color.as_str() {
                 "white" => Color::White,
                 _ => Color::Black,
@@ -2118,6 +2233,37 @@ fn handle_server_event(model: &mut Model, event: crate::protocol::ServerEvent) -
             model.board.local_bot_legend = mf.opponent.legend_id.clone();
             model.board.side_to_move = Color::White;
             model.board.clocks_active = Color::White;
+            None
+        }
+        Welcome(w) => {
+            model.user = Some(crate::protocol::User {
+                user_id: w.user_id.clone(),
+                username: w.handle.clone(),
+                rating: w.rating,
+                games_played: 0,
+                wins: 0,
+                losses: 0,
+                draws: 0,
+                is_bot: false,
+                legend_id: String::new(),
+                style_tag: String::new(),
+            });
+            model.conn = ConnStatus::Online {
+                username: w.handle.clone(),
+                rating: w.rating,
+            };
+            None
+        }
+        QueueStatus(qs) => {
+            let ol = &mut model.online_lobby;
+            ol.queue_elapsed_s = qs.elapsed_s;
+            ol.status = format!("waiting ({} ahead)", qs.waiting_count);
+            None
+        }
+        RoomError(re) => {
+            let ol = &mut model.online_lobby;
+            ol.error = Some(re.reason.clone());
+            ol.status = "room error".to_string();
             None
         }
         BoardStateSync(sync) => {

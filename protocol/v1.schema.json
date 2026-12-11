@@ -28,5 +28,267 @@
       "description": "Type-specific message body."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "definitions": {
+    "TimeControl": {
+      "type": "object",
+      "required": ["initial_ms", "increment_ms"],
+      "properties": {
+        "initial_ms": {"type": "integer", "description": "Starting clock in milliseconds."},
+        "increment_ms": {"type": "integer", "description": "Increment added after each move in milliseconds."}
+      }
+    },
+    "User": {
+      "type": "object",
+      "required": ["user_id", "username", "rating"],
+      "properties": {
+        "user_id": {"type": "string"},
+        "username": {"type": "string"},
+        "rating": {"type": "integer"},
+        "games_played": {"type": "integer"},
+        "wins": {"type": "integer"},
+        "losses": {"type": "integer"},
+        "draws": {"type": "integer"},
+        "is_bot": {"type": "boolean"},
+        "legend_id": {"type": "string"},
+        "style_tag": {"type": "string"}
+      }
+    },
+    "hello": {
+      "type": "object",
+      "required": ["handle"],
+      "properties": {
+        "handle": {"type": "string"},
+        "client_version": {"type": "string"}
+      }
+    },
+    "welcome": {
+      "type": "object",
+      "required": ["user_id", "handle", "rating"],
+      "properties": {
+        "user_id": {"type": "string"},
+        "handle": {"type": "string"},
+        "rating": {"type": "integer"}
+      }
+    },
+    "queue_join": {
+      "type": "object",
+      "required": ["time_control", "mode"],
+      "properties": {
+        "time_control": {"$ref": "#/definitions/TimeControl"},
+        "mode": {"type": "string", "enum": ["ranked", "casual"]}
+      }
+    },
+    "queue_leave": {
+      "type": "object",
+      "required": [],
+      "properties": {}
+    },
+    "queue_status": {
+      "type": "object",
+      "required": ["waiting_count", "elapsed_s"],
+      "properties": {
+        "waiting_count": {"type": "integer"},
+        "elapsed_s": {"type": "integer"}
+      }
+    },
+    "room_create": {
+      "type": "object",
+      "required": ["time_control"],
+      "properties": {
+        "time_control": {"$ref": "#/definitions/TimeControl"}
+      }
+    },
+    "room_created": {
+      "type": "object",
+      "required": ["room_code"],
+      "properties": {
+        "room_code": {"type": "string", "pattern": "^[A-Z0-9]{6}$"}
+      }
+    },
+    "room_join": {
+      "type": "object",
+      "required": ["room_code"],
+      "properties": {
+        "room_code": {"type": "string", "pattern": "^[A-Z0-9]{6}$"}
+      }
+    },
+    "room_error": {
+      "type": "object",
+      "required": ["reason"],
+      "properties": {
+        "reason": {"type": "string"}
+      }
+    },
+    "match_found": {
+      "type": "object",
+      "required": ["match_id", "color", "opponent", "time_control", "fen", "white_ms", "black_ms"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "color": {"type": "string", "enum": ["white", "black"]},
+        "opponent": {"$ref": "#/definitions/User"},
+        "time_control": {"$ref": "#/definitions/TimeControl"},
+        "fen": {"type": "string"},
+        "white_ms": {"type": "integer"},
+        "black_ms": {"type": "integer"}
+      }
+    },
+    "move_submit": {
+      "type": "object",
+      "required": ["match_id", "uci"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "uci": {"type": "string"}
+      }
+    },
+    "move_applied": {
+      "type": "object",
+      "required": ["match_id", "uci", "san", "fen", "turn", "white_ms", "black_ms", "is_check", "last_move"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "uci": {"type": "string"},
+        "san": {"type": "string"},
+        "fen": {"type": "string"},
+        "turn": {"type": "string"},
+        "white_ms": {"type": "integer"},
+        "black_ms": {"type": "integer"},
+        "is_check": {"type": "boolean"},
+        "last_move": {
+          "type": "object",
+          "required": ["from", "to", "san", "uci"],
+          "properties": {
+            "from": {"type": "string"},
+            "to": {"type": "string"},
+            "san": {"type": "string"},
+            "uci": {"type": "string"}
+          }
+        }
+      }
+    },
+    "move_rejected": {
+      "type": "object",
+      "required": ["match_id", "reason"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    },
+    "resign": {
+      "type": "object",
+      "required": ["match_id"],
+      "properties": {
+        "match_id": {"type": "string"}
+      }
+    },
+    "draw_offer": {
+      "type": "object",
+      "required": ["match_id"],
+      "properties": {
+        "match_id": {"type": "string"}
+      }
+    },
+    "draw_offered": {
+      "type": "object",
+      "required": ["match_id", "from_handle"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "from_handle": {"type": "string"}
+      }
+    },
+    "draw_respond": {
+      "type": "object",
+      "required": ["match_id", "accept"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "accept": {"type": "boolean"}
+      }
+    },
+    "game_over": {
+      "type": "object",
+      "required": ["match_id", "result", "reason", "winner_id", "white_rating", "black_rating", "white_delta", "black_delta"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "result": {"type": "string", "enum": ["1-0", "0-1", "1/2-1/2"]},
+        "reason": {"type": "string"},
+        "winner_id": {"type": "string"},
+        "white_rating": {"type": "integer"},
+        "black_rating": {"type": "integer"},
+        "white_delta": {"type": "integer"},
+        "black_delta": {"type": "integer"}
+      }
+    },
+    "chat_send": {
+      "type": "object",
+      "required": ["match_id", "text"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "text": {"type": "string"}
+      }
+    },
+    "chat_recv": {
+      "type": "object",
+      "required": ["match_id", "sender_handle", "text", "ts"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "sender_handle": {"type": "string"},
+        "text": {"type": "string"},
+        "ts": {"type": "integer"}
+      }
+    },
+    "ping": {
+      "type": "object",
+      "required": [],
+      "properties": {}
+    },
+    "pong": {
+      "type": "object",
+      "required": [],
+      "properties": {}
+    },
+    "opponent_disconnected": {
+      "type": "object",
+      "required": ["match_id", "grace_s"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "grace_s": {"type": "integer"}
+      }
+    },
+    "board_state_sync": {
+      "type": "object",
+      "required": ["match_id", "fen", "turn", "white_ms", "black_ms", "is_check", "last_move"],
+      "properties": {
+        "match_id": {"type": "string"},
+        "fen": {"type": "string"},
+        "turn": {"type": "string"},
+        "white_ms": {"type": "integer"},
+        "black_ms": {"type": "integer"},
+        "is_check": {"type": "boolean"},
+        "last_move": {
+          "type": "object",
+          "required": ["from", "to", "san", "uci"],
+          "properties": {
+            "from": {"type": "string"},
+            "to": {"type": "string"},
+            "san": {"type": "string"},
+            "uci": {"type": "string"}
+          }
+        }
+      }
+    },
+    "auth_ok": {
+      "type": "object",
+      "required": ["user"],
+      "properties": {
+        "user": {"$ref": "#/definitions/User"}
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"type": "string"},
+        "message": {"type": "string"}
+      }
+    }
+  }
 }

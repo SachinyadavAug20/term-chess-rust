@@ -52,6 +52,8 @@ type Game struct {
 type Store interface {
 	// CreateOrGetUser returns the id for username, creating it on first sight.
 	CreateOrGetUser(username string) (userID string, created bool, err error)
+	// GetRating returns the user's current rating.
+	GetRating(userID string) (int, error)
 	// SetPassword stores an Argon2id hash for the user.
 	SetPassword(userID, password string) error
 	// CheckPassword verifies the password. Unknown users and bad passwords are

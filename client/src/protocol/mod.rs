@@ -111,6 +111,7 @@ pub struct User {
 /// forward-compatibility catch-all carrying the raw payload `Value`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ClientMsg {
+    Hello(Hello),
     Auth(Auth),
     QueueJoin(QueueJoin),
     CreateFriendRoom(CreateFriendRoom),
@@ -142,8 +143,34 @@ pub struct Auth {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct QueueJoin {
     pub time_control: TimeControl,
+    pub mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rated: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Hello {
+    pub handle: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Welcome {
+    pub user_id: String,
+    pub handle: String,
+    pub rating: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QueueStatus {
+    pub waiting_count: u32,
+    pub elapsed_s: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RoomError {
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -226,6 +253,11 @@ impl ClientMsg {
         }
         let payload = envelope.payload.clone();
         let msg = match envelope.kind.as_str() {
+            "hello" => ClientMsg::Hello(decode_payload(
+                &payload,
+                &envelope.kind,
+                envelope.id.as_deref(),
+            )?),
             "auth" => ClientMsg::Auth(decode_payload(
                 &payload,
                 &envelope.kind,
@@ -332,6 +364,9 @@ fn decode_payload<T: serde::de::DeserializeOwned>(
 /// A decoded, type-dispatched server event.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ServerEvent {
+    Welcome(Welcome),
+    QueueStatus(QueueStatus),
+    RoomError(RoomError),
     MatchFound(MatchFound),
     BoardStateSync(BoardStateSync),
     ChatBroadcast(ChatBroadcast),
@@ -512,6 +547,21 @@ impl ServerEvent {
         }
         let payload = envelope.payload.clone();
         let ev = match envelope.kind.as_str() {
+            "welcome" => ServerEvent::Welcome(decode_payload(
+                &payload,
+                &envelope.kind,
+                envelope.id.as_deref(),
+            )?),
+            "queue_status" => ServerEvent::QueueStatus(decode_payload(
+                &payload,
+                &envelope.kind,
+                envelope.id.as_deref(),
+            )?),
+            "room_error" => ServerEvent::RoomError(decode_payload(
+                &payload,
+                &envelope.kind,
+                envelope.id.as_deref(),
+            )?),
             "match_found" => ServerEvent::MatchFound(decode_payload(
                 &payload,
                 &envelope.kind,

@@ -32,6 +32,7 @@ fn session_path() -> std::path::PathBuf {
         .join(".config/termchess/session.json")
 }
 
+#[allow(dead_code)]
 fn load_token() -> Option<String> {
     let path = session_path();
     let data = std::fs::read_to_string(&path).ok()?;
@@ -281,6 +282,7 @@ mod base64 {
 
 pub struct WsClient {
     url: String,
+    config: crate::config::Config,
     inbound_tx: tokio::sync::mpsc::UnboundedSender<Inbound>,
     outbound_rx: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
     running: Arc<AtomicBool>,
@@ -291,11 +293,13 @@ pub struct WsClient {
 impl WsClient {
     pub fn new(
         url: String,
+        config: crate::config::Config,
         inbound_tx: tokio::sync::mpsc::UnboundedSender<Inbound>,
         outbound_rx: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
     ) -> Self {
         Self {
             url,
+            config,
             inbound_tx,
             outbound_rx,
             running: Arc::new(AtomicBool::new(true)),
@@ -349,20 +353,16 @@ impl WsClient {
 
         let _ = inbound_tx.send(Inbound::Connected);
 
-        // Send auth once connected — always, whether or not a persisted token
-        // exists. When no token is available we authenticate with the configured
-        // username so the session is authenticated before the user acts.
-        if let Some(token) = load_token() {
-            let auth = crate::protocol::ClientMsg::Auth(crate::protocol::Auth {
-                username: String::new(),
-                password: None,
-                token: Some(token),
-                client: "termchess-tui".into(),
-            });
-            if let Ok(out) = Outbound::from_client_msg(auth, next_id()) {
-                let text = serde_json::to_string(&out.envelope)?;
-                let _ = ws.send_text(&text).await;
-            }
+        // Send `hello` to authenticate and get a user profile. The server
+        // replies with `welcome` then `auth_ok` (or just `welcome` if the
+        // server doesn't require a separate auth step).
+        let hello = crate::protocol::ClientMsg::Hello(crate::protocol::Hello {
+            handle: self.config.username.clone(),
+            client_version: Some(self.config.version.clone()),
+        });
+        if let Ok(out) = Outbound::from_client_msg(hello, next_id()) {
+            let text = serde_json::to_string(&out.envelope)?;
+            let _ = ws.send_text(&text).await;
         }
 
         // Resume match on reconnect if we have a match id.

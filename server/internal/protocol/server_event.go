@@ -18,6 +18,13 @@ type ErrorEvent struct {
 	MsgID   string `json:"msg_id,omitempty"`
 }
 
+// --- handshake ---
+type Welcome struct {
+	UserID string `json:"user_id"`
+	Handle string `json:"handle"`
+	Rating int    `json:"rating"`
+}
+
 // --- auth ---
 type AuthOK struct {
 	UserID      string `json:"user_id"`
@@ -166,6 +173,7 @@ type Pong struct{}
 
 // Known server event types.
 const (
+	TypeWelcome             = "welcome"
 	TypeAuthOK              = "auth_ok"
 	TypeQueueStatus         = "queue_status"
 	TypeMatchFound          = "match_found"
@@ -183,6 +191,7 @@ const (
 // ServerTypes returns the set of all known server event type strings.
 func ServerTypes() []string {
 	return []string{
+		TypeWelcome,
 		TypeAuthOK,
 		TypeQueueStatus,
 		TypeMatchFound,

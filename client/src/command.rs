@@ -50,6 +50,7 @@ impl Outbound {
 impl ClientMsg {
     pub fn kind(&self) -> String {
         match self {
+            ClientMsg::Hello(_) => "hello".to_string(),
             ClientMsg::Auth(_) => "auth".to_string(),
             ClientMsg::QueueJoin(_) => "queue_join".to_string(),
             ClientMsg::CreateFriendRoom(_) => "create_friend_room".to_string(),
@@ -73,6 +74,7 @@ impl ClientMsg {
     /// the wire format the Go server expects (no external enum tag).
     pub fn payload_value(&self) -> Result<serde_json::Value, serde_json::Error> {
         match self {
+            ClientMsg::Hello(m) => serde_json::to_value(m),
             ClientMsg::Auth(m) => serde_json::to_value(m),
             ClientMsg::QueueJoin(m) => serde_json::to_value(m),
             ClientMsg::CreateFriendRoom(m) => serde_json::to_value(m),

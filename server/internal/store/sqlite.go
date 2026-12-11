@@ -68,7 +68,7 @@ func (s *SQLiteStore) CreateOrGetUser(username string) (string, bool, error) {
 	}
 	// Insert; the unique index guarantees a single winner under concurrency.
 	id = newID()
-	_, err := s.db.Exec(`INSERT INTO users(id, username, password_hash) VALUES (?, ?, '')`,
+	_, err := s.db.Exec(`INSERT INTO users(id, username, password_hash, rating) VALUES (?, ?, '', 1200)`,
 		id, username)
 	if err == nil {
 		return id, true, nil
@@ -80,6 +80,15 @@ func (s *SQLiteStore) CreateOrGetUser(username string) (string, bool, error) {
 		return "", false, err
 	}
 	return "", false, ErrUserExists
+}
+
+// GetRating returns the user's current rating.
+func (s *SQLiteStore) GetRating(userID string) (int, error) {
+	var rating int
+	if err := s.db.QueryRow(`SELECT COALESCE(rating, 1200) FROM users WHERE id = ?`, userID).Scan(&rating); err != nil {
+		return 0, err
+	}
+	return rating, nil
 }
 
 func newID() string {

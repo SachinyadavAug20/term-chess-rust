@@ -22,6 +22,7 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) CreateOrGetUser(string) (string, bool, error) { return "u", true, nil }
+func (f *fakeStore) GetRating(string) (int, error)                { return 1200, nil }
 func (f *fakeStore) SetPassword(string, string) error             { return nil }
 func (f *fakeStore) CheckPassword(string, string) (bool, error)   { return true, nil }
 func (f *fakeStore) CreateSession(string) (string, time.Time, error) {

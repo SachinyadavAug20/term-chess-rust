@@ -302,8 +302,8 @@ func (s *session) handleMessage(data []byte) {
 	}
 	id := idStr(msg.ID)
 
-	// Auth gate: only the auth message is accepted before authentication.
-	if !s.authed && msg.Type != "auth" {
+	// Auth gate: only `hello` and `auth` are accepted before authentication.
+	if !s.authed && msg.Type != "hello" && msg.Type != "auth" {
 		_ = s.sendError(protocol.ErrUnauthorized, "authentication required", id)
 		return
 	}

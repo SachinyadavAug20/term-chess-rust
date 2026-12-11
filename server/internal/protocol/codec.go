@@ -45,7 +45,7 @@ func (c *Codec) DecodeServerEvent(data []byte) (ServerEvent, error) {
 // Unknown types return an error.
 func (c *Codec) Dispatch(msg ClientMsg) (string, error) {
 	switch msg.Type {
-	case TypeAuth, TypeQueueJoin, TypeQueueLeave,
+	case TypeHello, TypeAuth, TypeQueueJoin, TypeQueueLeave,
 		TypeCreateFriendRoom, TypeJoinFriendRoom,
 		TypeMakeMove, TypeSendChat, TypeResign,
 		TypeResumeMatch, TypeRequestDraw, TypeAcceptDraw,

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
 	id            TEXT PRIMARY KEY NOT NULL,
 	username      TEXT NOT NULL UNIQUE,
 	password_hash TEXT NOT NULL DEFAULT '',
+	rating        INTEGER NOT NULL DEFAULT 1200,
 	created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
