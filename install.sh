@@ -43,8 +43,11 @@ curl -fsS -L -o "${TMPDIR}/SHA256SUMS.txt" "https://github.com/${REPO}/releases/
 
 tar -xzf "${TMPDIR}/${ASSET}" -C "${TMPDIR}"
 
+BINARY=$(find "${TMPDIR}" -name "${CRATE}" -type f | head -n 1)
+[ -n "${BINARY}" ] || { echo "Binary '${CRATE}' not found in archive" >&2; exit 1; }
+
 mkdir -p "${INSTALL_DIR}"
-install -m 755 "${TMPDIR}/${CRATE}" "${INSTALL_DIR}/${CRATE}"
+install -m 755 "${BINARY}" "${INSTALL_DIR}/${CRATE}"
 
 echo "Installed ${CRATE} to ${INSTALL_DIR}/${CRATE}"
 case ":${PATH}:" in
