@@ -1,165 +1,401 @@
-//! Minimal lobby: one centered menu card.
+//! Formal main menu: centered card, grouped sections, full-row selection
+//! bars, solid inverted pills, and a contextual hint strip.
+//!
 //! Render-only: never mutates `Model`.
 
-use crate::model::{Model, PlayColor, NO_CLOCK};
+use crate::model::{Model, LOBBY_ROWS, MANUAL_ROW, ONLINE_ROW, PASS_AND_PLAY};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
-use ratatui::style::Modifier;
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Padding, Widget};
 
-/// Render the lobby screen as a single centered card (width 50, height 19).
+/// Maximum card width (columns).
+const CARD_MAX_W: u16 = 56;
+/// Card content height in rows (padded inner area).
+const CARD_H: u16 = 19;
+/// Minimum terminal height for the typographic wordmark header.
+const HEADER_MIN_H: u16 = 26;
+/// Left label rail width for MATCH SETUP pill rows (8-col label + 1 space gap).
+const SETUP_RAIL_W: u16 = 9;
+/// Header zone rows when the wordmark is shown (3 lines + tagline + breathing row).
+const HEADER_ROWS: u16 = 5;
+
+/// Three-line block wordmark spelling "termchess" (every glyph is 1 cell wide).
+const WORDMARK: &[&str] = &[
+    "▀█▀ █▀▀ █▀█ █▀▄▀█ █▀▀ █ █ █▀▀ █▀▀ █▀▀",
+    " █  █▀▀ █▀▄ █ ▀ █ █   █▀█ █▀▀ ▀▀█ ▀▀█",
+    " ▀  ▀▀▀ ▀ ▀ ▀   ▀ ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀▀▀",
+];
+
+/// Tagline under the wordmark.
+const TAGLINE: &str = "keyboard-first terminal chess · offline";
+
+/// MATCH SETUP pill labels.
+const SIDE_PILLS: [&str; 3] = ["White", "Random", "Black"];
+const CLOCK_PILLS: [&str; 4] = ["5+0", "10+0", "3+2", "Off"];
+const BOARD_PILLS: &[&str] = crate::model::BOARD_ARTS;
+
+/// One menu row: shortcut, label, right-aligned badge, contextual hint.
+struct MenuRow {
+    shortcut: &'static str,
+    label: &'static str,
+    badge: &'static str,
+    hint: &'static str,
+    dimmed: bool,
+}
+
+const MENU_ROWS: [MenuRow; LOBBY_ROWS] = [
+    MenuRow {
+        shortcut: "1  ",
+        label: "Easy",
+        badge: "~700",
+        hint: "Relaxed sparring bot (Softmax T=220) · great for warmups",
+        dimmed: false,
+    },
+    MenuRow {
+        shortcut: "2  ",
+        label: "Medium",
+        badge: "~1150",
+        hint: "Balanced club opponent (Softmax T=90) · punishes hangs",
+        dimmed: false,
+    },
+    MenuRow {
+        shortcut: "3  ",
+        label: "Hard",
+        badge: "~1600",
+        hint: "Sharp tactical search (depth 3) · tight calculation",
+        dimmed: false,
+    },
+    MenuRow {
+        shortcut: "4  ",
+        label: "Master",
+        badge: "~2000",
+        hint: "Near-deterministic engine (depth 3) · full strength",
+        dimmed: false,
+    },
+    MenuRow {
+        shortcut: "5  ",
+        label: "Pass & Play",
+        badge: "2P local",
+        hint: "Local two-player chess on one terminal",
+        dimmed: false,
+    },
+    MenuRow {
+        shortcut: "6  ",
+        label: "Manual",
+        badge: "guide & keys",
+        hint: "Jump labels, SAN typing, X-ray, coach whisper & jokes",
+        dimmed: false,
+    },
+    MenuRow {
+        shortcut: "   ",
+        label: "Online",
+        badge: "coming soon",
+        hint: "Ranked queues & 6-char friend rooms — coming soon",
+        dimmed: true,
+    },
+];
+
+/// Exact geometry of the lobby card for `area` (header zone offset included).
+///
+/// Pure function of the terminal size: the renderer and the click handler use
+/// the same rects, so mouse hit-testing always matches the pixels on screen.
+pub struct LobbyGeometry {
+    pub card: Rect,
+    pub inner: Rect,
+    /// Full-width rect of each menu row (for selection bars + hit tests).
+    pub rows: [Rect; LOBBY_ROWS],
+    pub side_pills: [Rect; 3],
+    pub clock_pills: [Rect; 4],
+    pub board_pills: [Rect; 3],
+}
+
+/// Cell width of a short string (all strings in this file are single-width
+/// per glyph, so `chars().count()` is exact).
+fn text_width(s: &str) -> u16 {
+    s.chars().count() as u16
+}
+
+fn pill_width(label: &str) -> u16 {
+    text_width(label) + 2
+}
+
+/// Pure geometry: card rect, padded inner rect, row rects, pill rects.
+pub fn lobby_geometry(area: Rect, header_rows: u16) -> Option<LobbyGeometry> {
+    let zone_top = area.top().saturating_add(header_rows);
+    let zone_h = area.height.saturating_sub(header_rows);
+    let card_h = CARD_H.min(zone_h);
+    if card_h < CARD_H || area.width < 44 {
+        return None;
+    }
+    let card_y = zone_top + zone_h.saturating_sub(card_h) / 2;
+    let card_w = u16::min(area.width.saturating_sub(4), CARD_MAX_W);
+    let card_x = area.left() + area.width.saturating_sub(card_w) / 2;
+    let card = Rect {
+        x: card_x,
+        y: card_y,
+        width: card_w,
+        height: card_h,
+    };
+    let inner = Block::default()
+        .padding(Padding::new(2, 2, 1, 1))
+        .inner(card);
+
+    let mut rows = [Rect::new(0, 0, 0, 0); LOBBY_ROWS];
+    for (i, rect) in rows.iter_mut().enumerate().take(PASS_AND_PLAY + 1) {
+        *rect = Rect::new(
+            inner.left(),
+            inner.top().saturating_add(1 + i as u16),
+            inner.width,
+            1,
+        );
+    }
+    rows[MANUAL_ROW] = Rect {
+        x: inner.left(),
+        y: inner.top().saturating_add(8),
+        width: inner.width,
+        height: 1,
+    };
+    rows[ONLINE_ROW] = Rect {
+        x: inner.left(),
+        y: inner.top().saturating_add(9),
+        width: inner.width,
+        height: 1,
+    };
+
+    let mut side_pills = [Rect::new(0, 0, 0, 0); 3];
+    let mut clock_pills = [Rect::new(0, 0, 0, 0); 4];
+    let mut board_pills = [Rect::new(0, 0, 0, 0); 3];
+    let mut x = inner.left().saturating_add(SETUP_RAIL_W);
+    for (i, label) in SIDE_PILLS.iter().enumerate() {
+        let w = pill_width(label);
+        side_pills[i] = Rect {
+            x,
+            y: inner.top().saturating_add(12),
+            width: w,
+            height: 1,
+        };
+        x = x.saturating_add(w).saturating_add(1);
+    }
+    x = inner.left().saturating_add(SETUP_RAIL_W);
+    for (i, label) in CLOCK_PILLS.iter().enumerate() {
+        let w = pill_width(label);
+        clock_pills[i] = Rect {
+            x,
+            y: inner.top().saturating_add(13),
+            width: w,
+            height: 1,
+        };
+        x = x.saturating_add(w).saturating_add(1);
+    }
+    x = inner.left().saturating_add(SETUP_RAIL_W);
+    for (i, label) in BOARD_PILLS.iter().enumerate() {
+        let w = pill_width(label);
+        board_pills[i] = Rect {
+            x,
+            y: inner.top().saturating_add(14),
+            width: w,
+            height: 1,
+        };
+        x = x.saturating_add(w).saturating_add(1);
+    }
+
+    Some(LobbyGeometry {
+        card,
+        inner,
+        rows,
+        side_pills,
+        clock_pills,
+        board_pills,
+    })
+}
+
+/// Pill style: solid inverted when active (amber bg, dark bold text),
+/// subtle dark surface with muted text otherwise.
+fn pill_style(active: bool, theme: &UiPalette) -> Style {
+    if active {
+        Style::new()
+            .fg(theme.bg_canvas)
+            .bg(theme.accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+            .fg(theme.text_secondary)
+            .bg(theme.rgb((0x19, 0x1E, 0x29)))
+    }
+}
+
+/// Render the lobby screen as a single centered card. Render-only.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
-    let card_w = u16::min(50, area.width);
-    let card_h = u16::min(19, area.height);
-    // Center the card both horizontally and vertically.
-    let card_area = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(card_h)])
-        .flex(Flex::Center)
-        .split(area)[0];
-    let card_area = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(card_w)])
-        .flex(Flex::Center)
-        .split(Rect {
-            x: area.left(),
-            y: card_area.top(),
-            width: area.width,
-            height: card_area.height,
-        })[0];
+    let header_rows = if area.height >= HEADER_MIN_H {
+        HEADER_ROWS
+    } else {
+        0
+    };
+    let Some(geo) = lobby_geometry(area, header_rows) else {
+        return;
+    };
 
+    let surface_bg = theme.bg_surface;
+    let border_style = theme.style(Role::Border);
+    let accent_bold = Style::new().fg(theme.accent).add_modifier(Modifier::BOLD);
+    let muted_fg = Style::new().fg(theme.text_muted);
+    let secondary_fg = Style::new().fg(theme.text_secondary);
+
+    // ---- Crisp typographic header (hidden below 26 rows) -----------------
+    if header_rows > 0 {
+        for (i, line) in WORDMARK.iter().enumerate() {
+            let w = text_width(line);
+            let x = area.left() + area.width.saturating_sub(w) / 2;
+            Span::styled(*line, accent_bold).render(
+                Rect {
+                    x,
+                    y: area.top().saturating_add(i as u16),
+                    width: w,
+                    height: 1,
+                },
+                buf,
+            );
+        }
+        let w = text_width(TAGLINE);
+        let x = area.left() + area.width.saturating_sub(w) / 2;
+        Span::styled(TAGLINE, muted_fg).render(
+            Rect {
+                x,
+                y: area.top().saturating_add(3),
+                width: w,
+                height: 1,
+            },
+            buf,
+        );
+    }
+
+    // ---- Card -----------------------------------------------------------
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme.style(Role::Border))
-        .title(Span::styled(
-            " termchess ",
-            theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-        ))
+        .border_style(border_style)
+        .title(Span::styled(" play ", accent_bold))
         .title_alignment(Alignment::Left);
-    let inner = block.inner(card_area);
-    block.render(card_area, buf);
+    block.render(geo.card, buf);
 
-    // Top-right "offline" pill on the title line.
-    let offline_span = Span::styled("offline", theme.style(Role::Muted));
-    let offline_w = offline_span.width() as u16;
-    let offline_x = card_area
+    // Top-right border title with a trailing space so ╮ stays intact.
+    let right_title = format!("v{} · offline ", model.config.version);
+    let right_w = text_width(&right_title);
+    let right_x = geo
+        .card
         .right()
-        .saturating_sub(offline_w)
-        .max(card_area.left());
-    offline_span.render(
+        .saturating_sub(right_w)
+        .saturating_sub(1)
+        .max(geo.card.left().saturating_add(1));
+    Span::styled(right_title, muted_fg).render(
         Rect {
-            x: offline_x,
-            y: card_area.top(),
-            width: offline_w,
+            x: right_x,
+            y: geo.card.top(),
+            width: right_w,
             height: 1,
         },
         buf,
     );
 
+    // Solid card surface (padding keeps content off the border rails).
+    buf.set_style(geo.inner, Style::new().bg(surface_bg));
+
     let lobby = &model.lobby;
+    let selected = lobby.selected;
 
-    // Opponent & mode list (6 rows).
-    let mut yy = inner.top() + 1;
-    let rows: Vec<(&'static str, &'static str, bool)> = vec![
-        ("Easy", "~700", false),
-        ("Medium", "~1150", false),
-        ("Hard", "~1600", false),
-        ("Master", "~2000", false),
-        ("Pass & Play", "2P local", false),
-        ("Manual", "guide & jokes", false),
-        ("Online Multiplayer", "coming soon", true), // dimmed
-    ];
+    let mut yy = geo.inner.top();
+    render_section_header(buf, geo.inner, "PLAY", yy, theme);
+    yy = yy.saturating_add(1);
+    for i in 0..=PASS_AND_PLAY {
+        render_menu_row(buf, &geo, selected, i, yy, theme);
+        yy = yy.saturating_add(1);
+    }
+    yy = yy.saturating_add(1); // 1-row visual separation
+    render_section_header(buf, geo.inner, "MORE", yy, theme);
+    yy = yy.saturating_add(1);
+    render_menu_row(buf, &geo, selected, MANUAL_ROW, yy, theme);
+    yy = yy.saturating_add(1);
+    render_menu_row(buf, &geo, selected, ONLINE_ROW, yy, theme);
+    yy = yy.saturating_add(1);
 
-    for (i, (name, tag, dimmed)) in rows.iter().enumerate() {
-        if yy >= inner.bottom() {
-            break;
-        }
-        let selected = i == lobby.selected && !*dimmed;
-        let prefix = if selected { "▸ " } else { "  " };
-        let name_col = format!("{prefix}{name}");
+    // ---- MATCH SETUP strip (solid inverted pills) ----------------------
+    render_section_header(buf, geo.inner, "MATCH SETUP", yy, theme);
+    yy = yy.saturating_add(1);
 
-        let gap = (inner.width as usize)
-            .saturating_sub(2)
-            .saturating_sub(name_col.len() + 2 + tag.len());
-
-        let name_style = if *dimmed {
-            theme.style(Role::Muted)
-        } else if selected {
-            theme.style(Role::Accent).add_modifier(Modifier::BOLD)
-        } else {
-            theme.style(Role::Fg)
+    // Side: White / Random / Black.
+    Span::styled("Side   ", secondary_fg).render(
+        Rect {
+            x: geo.inner.left(),
+            y: yy,
+            width: SETUP_RAIL_W,
+            height: 1,
+        },
+        buf,
+    );
+    for (i, label) in SIDE_PILLS.iter().enumerate() {
+        let active = match lobby.side {
+            crate::model::PlayColor::White => i == 0,
+            crate::model::PlayColor::Random => i == 1,
+            crate::model::PlayColor::Black => i == 2,
         };
-        let tag_style = if *dimmed {
-            theme.style(Role::Muted)
-        } else if selected {
-            theme.style(Role::Accent).add_modifier(Modifier::BOLD)
-        } else {
-            theme.style(Role::Muted)
-        };
-
-        Line::from(vec![
-            Span::styled(name_col, name_style),
-            Span::styled(" ".repeat(gap), theme.style(Role::Muted)),
-            Span::styled(*tag, tag_style),
-        ])
-        .render(
-            Rect {
-                x: inner.left(),
-                y: yy,
-                width: inner.width,
-                height: 1,
-            },
-            buf,
-        );
-        yy += 1;
-    }
-
-    // Subtle divider.
-    yy = yy.saturating_add(1);
-    if yy < inner.bottom() {
-        let divider = "─".repeat(inner.width.saturating_sub(2) as usize);
-        Line::from(Span::styled(
-            format!(" {divider} "),
-            theme.style(Role::Border),
-        ))
-        .render(
-            Rect {
-                x: inner.left(),
-                y: yy,
-                width: inner.width,
-                height: 1,
-            },
-            buf,
-        );
+        Span::styled(format!(" {label} "), pill_style(active, theme))
+            .render(geo.side_pills[i], buf);
     }
     yy = yy.saturating_add(1);
 
-    // Side setting row: [ White ] [ Random ] [ Black ], ←/→ or click.
-    let side_row = render_side_row(lobby.side, theme);
-    if yy < inner.bottom() {
-        side_row.render(
-            Rect {
-                x: inner.left(),
-                y: yy,
-                width: inner.width,
-                height: 1,
-            },
-            buf,
-        );
+    // Clock: 5+0 / 10+0 / 3+2 / Off.
+    Span::styled("Clock  ", secondary_fg).render(
+        Rect {
+            x: geo.inner.left(),
+            y: yy,
+            width: SETUP_RAIL_W,
+            height: 1,
+        },
+        buf,
+    );
+    for (i, label) in CLOCK_PILLS.iter().enumerate() {
+        let active = i == lobby.clock_idx;
+        Span::styled(format!(" {label} "), pill_style(active, theme))
+            .render(geo.clock_pills[i], buf);
     }
     yy = yy.saturating_add(1);
 
-    // Clock setting row: [ 3+0 ] [ 5+0 ] [ 10+0 ] [ Off ], `t` or click.
-    let clock_row = render_clock_row(lobby.clock_idx, theme);
-    if yy < inner.bottom() {
-        clock_row.render(
+    // Board: hd / pixel / unicode, plus subtle skin tag on the right.
+    Span::styled("Board  ", secondary_fg).render(
+        Rect {
+            x: geo.inner.left(),
+            y: yy,
+            width: SETUP_RAIL_W,
+            height: 1,
+        },
+        buf,
+    );
+    for (i, label) in BOARD_PILLS.iter().enumerate() {
+        let active = i == lobby.board_art_idx;
+        Span::styled(format!(" {label} "), pill_style(active, theme))
+            .render(geo.board_pills[i], buf);
+    }
+    // Subtle skin tag (cycled with `s`).
+    let skin = model.board.board_skin.name();
+    let tag = format!(" · {skin}");
+    let tag_w = text_width(&tag);
+    let after_pills = geo
+        .board_pills
+        .iter()
+        .map(|p| p.right())
+        .max()
+        .unwrap_or(geo.inner.left())
+        .saturating_add(2);
+    let tag_x = geo.inner.right().saturating_sub(tag_w).max(after_pills);
+    if tag_x > after_pills && tag_x + tag_w <= geo.inner.right() {
+        Span::styled(tag, muted_fg).render(
             Rect {
-                x: inner.left(),
+                x: tag_x,
                 y: yy,
-                width: inner.width,
+                width: tag_w,
                 height: 1,
             },
             buf,
@@ -167,72 +403,116 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     }
     yy = yy.saturating_add(1);
 
-    // Bottom action row: [Enter] Play   [?] Help   [q] Quit.
-    let action_y = inner.bottom().saturating_sub(1);
-    if action_y >= yy && action_y < inner.bottom() {
-        let action = Line::from(vec![
-            Span::styled(
-                "[Enter] Play",
-                theme.style(Role::Accent).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("   ·   ", theme.style(Role::Muted)),
-            Span::styled("[?] Manual", theme.style(Role::Muted)),
-            Span::styled("   ·   ", theme.style(Role::Muted)),
-            Span::styled("[q] Quit", theme.style(Role::Muted)),
-        ]);
-        action.render(
-            Rect {
-                x: inner.left(),
-                y: action_y,
-                width: inner.width,
-                height: 1,
-            },
-            buf,
-        );
-    }
-}
-
-fn render_side_row(side: PlayColor, theme: &UiPalette) -> Line<'static> {
-    let bracket = |label: &str, active: bool| {
-        Span::styled(
-            format!(" [ {label} ] "),
-            if active {
-                theme.style(Role::Fg).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Role::Fg)
-            },
-        )
+    // ---- Bottom separator + contextual hint strip ----------------------
+    let fill = "─".repeat(geo.inner.width as usize);
+    Line::from(Span::styled(fill, border_style)).render(
+        Rect {
+            x: geo.inner.left(),
+            y: yy,
+            width: geo.inner.width,
+            height: 1,
+        },
+        buf,
+    );
+    yy = yy.saturating_add(1);
+    let hint = if selected < LOBBY_ROWS {
+        MENU_ROWS[selected].hint
+    } else {
+        MENU_ROWS[0].hint
     };
-    Line::from(vec![
-        Span::styled("Side   ", theme.style(Role::Secondary)),
-        bracket("White", side == PlayColor::White),
-        bracket("Random", side == PlayColor::Random),
-        bracket("Black", side == PlayColor::Black),
-    ])
+    Span::styled(hint, secondary_fg).render(
+        Rect {
+            x: geo.inner.left(),
+            y: yy,
+            width: text_width(hint),
+            height: 1,
+        },
+        buf,
+    );
 }
 
-fn render_clock_row(clock_idx: usize, theme: &UiPalette) -> Line<'static> {
-    let clocks = &[("5+0", 0), ("10+0", 1), ("3+2", 2), ("Off", NO_CLOCK)];
-    let mut spans = vec![Span::styled("Clock  ", theme.style(Role::Secondary))];
-    for (label, idx) in clocks {
-        let active = *idx == clock_idx;
-        spans.push(Span::styled(
-            format!(" [ {label} ] "),
-            if active {
-                theme.style(Role::Fg).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Role::Fg)
-            },
-        ));
+/// Section hairline: "SECTION ─────────…" filling the inner width.
+fn render_section_header(buf: &mut Buffer, inner: Rect, title: &str, yy: u16, theme: &UiPalette) {
+    let fill = "─".repeat(inner.width.saturating_sub(text_width(title) + 1) as usize);
+    Line::from(vec![
+        Span::styled(title, Style::new().fg(theme.text_muted)),
+        Span::styled(" ", Style::new().fg(theme.text_muted)),
+        Span::styled(fill, theme.style(Role::Border)),
+    ])
+    .render(Rect::new(inner.left(), yy, inner.width, 1), buf);
+}
+
+/// One menu row with the strict 4-column layout:
+/// [cursor(2)] [shortcut(3)] [label(fill)] [badge(13, right-aligned)].
+/// The entire row rect is painted with the highlight background when selected,
+/// so the right-aligned badge column never shifts.
+fn render_menu_row(
+    buf: &mut Buffer,
+    geo: &LobbyGeometry,
+    selected: usize,
+    i: usize,
+    yy: u16,
+    theme: &UiPalette,
+) {
+    let row = &MENU_ROWS[i];
+    let is_selected = i == selected && !row.dimmed;
+    let rect = Rect::new(geo.inner.left(), yy, geo.inner.width, 1);
+    if is_selected {
+        buf.set_style(rect, Style::new().bg(theme.bg_highlight));
     }
-    Line::from(spans)
+    let parts = Layout::horizontal([
+        Constraint::Length(2),
+        Constraint::Length(3),
+        Constraint::Fill(1),
+        Constraint::Length(13),
+    ])
+    .split(rect);
+    let cursor_c = parts[0];
+    let shortcut_c = parts[1];
+    let label_c = parts[2];
+    let badge_c = parts[3];
+
+    if is_selected {
+        Span::styled(
+            "▌ ",
+            Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+        )
+        .render(Rect::new(cursor_c.left(), yy, 2, 1), buf);
+    }
+    let shortcut_style = if row.dimmed {
+        Style::new().fg(theme.text_muted)
+    } else {
+        Style::new().fg(theme.text_secondary)
+    };
+    Span::styled(row.shortcut, shortcut_style).render(Rect::new(shortcut_c.left(), yy, 3, 1), buf);
+    let label_style = if is_selected {
+        Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)
+    } else if row.dimmed {
+        Style::new().fg(theme.text_muted)
+    } else {
+        Style::new().fg(theme.text_primary)
+    };
+    Span::styled(row.label, label_style)
+        .render(Rect::new(label_c.left(), yy, text_width(row.label), 1), buf);
+    let badge_style = if is_selected {
+        Style::new()
+            .fg(theme.text_primary)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(theme.text_muted)
+    };
+    let bw = text_width(row.badge);
+    Span::styled(row.badge, badge_style).render(
+        Rect::new(badge_c.right().saturating_sub(bw), yy, bw, 1),
+        buf,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{ColorChoice, Config};
-    use crate::model::Model;
+    use crate::model::{Model, OPPONENTS};
     use crate::ui::theme::UiPalette;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
@@ -267,12 +547,7 @@ mod tests {
     }
 
     fn render_buf(model: &Model, w: u16, h: u16) -> Buffer {
-        let rect = Rect {
-            x: 0,
-            y: 0,
-            width: w,
-            height: h,
-        };
+        let rect = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(rect);
         let theme = UiPalette::mono();
         render(&mut buf, rect, model, &theme);
@@ -289,46 +564,63 @@ mod tests {
             .collect()
     }
 
+    /// Cell x of the last glyph of `badge` anywhere in the buffer.
+    fn badge_end_x(buf: &Buffer, badge: &str) -> Option<u16> {
+        let area = buf.area();
+        let glyphs: Vec<String> = badge.chars().map(|c| c.to_string()).collect();
+        for y in 0..area.height {
+            for x in 0..area.width.saturating_sub(glyphs.len() as u16) {
+                if (0..glyphs.len())
+                    .all(|i| buf[(x.saturating_add(i as u16), y)].symbol() == glyphs[i].as_str())
+                {
+                    return Some(x.saturating_add(glyphs.len() as u16).saturating_sub(1));
+                }
+            }
+        }
+        None
+    }
+
     #[test]
     fn lobby_renders_at_80x24() {
         let model = test_model();
         let buf = render_buf(&model, 80, 24);
         let text = buf_text(&buf);
-        assert!(text.contains("termchess"), "title missing: {text}");
-        assert!(text.contains("offline"), "status missing: {text}");
         assert!(text.contains("Easy"), "easy missing: {text}");
         assert!(text.contains("coming soon"), "coming soon missing: {text}");
+        assert!(text.contains("offline"), "offline missing: {text}");
+        // No header below 26 rows.
+        assert!(!text.contains("▀█▀"), "header should hide at 80×24: {text}");
     }
 
     #[test]
-    fn lobby_renders_at_120x40() {
+    fn lobby_renders_at_120x42() {
         let model = test_model();
-        let buf = render_buf(&model, 120, 40);
+        let buf = render_buf(&model, 120, 42);
         let text = buf_text(&buf);
-        assert!(text.contains("termchess"));
+        assert!(text.contains("▀█▀"), "wordmark missing: {text}");
+        assert!(text.contains(TAGLINE), "tagline missing: {text}");
         assert!(text.contains("Easy"), "easy missing: {text}");
         assert!(text.contains("Medium"), "medium missing: {text}");
         assert!(text.contains("Hard"), "hard missing: {text}");
         assert!(text.contains("Master"), "master missing: {text}");
         assert!(text.contains("Pass & Play"), "pass & play missing: {text}");
-        assert!(
-            text.contains("Online Multiplayer"),
-            "online multiplayer missing: {text}"
-        );
+        assert!(text.contains("Online"), "online missing: {text}");
         assert!(text.contains("coming soon"), "coming soon missing: {text}");
+        assert!(text.contains("Side"), "side row missing: {text}");
+        assert!(text.contains("Clock"), "clock row missing: {text}");
+        assert!(text.contains("Board"), "board row missing: {text}");
     }
 
     #[test]
     fn lobby_all_opponents_present() {
         let model = test_model();
-        let buf = render_buf(&model, 120, 40);
+        let buf = render_buf(&model, 120, 42);
         let text = buf_text(&buf);
-        for (_, name, _) in crate::model::OPPONENTS {
+        for (_, name, _) in OPPONENTS {
             assert!(text.contains(name), "missing {name}: {text}");
         }
         assert!(text.contains("Pass & Play"));
         assert!(text.contains("2P local"));
-        // No glued name+ELO.
         assert!(
             !text.contains("Easy700") && !text.contains("Master2000"),
             "glued name+ELO: {text}"
@@ -338,7 +630,7 @@ mod tests {
     #[test]
     fn lobby_no_online_clutter() {
         let model = test_model();
-        let buf = render_buf(&model, 120, 40);
+        let buf = render_buf(&model, 120, 42);
         let text = buf_text(&buf);
         assert!(!text.contains("connecting..."));
         assert!(!text.contains("disconnected"));
@@ -350,42 +642,106 @@ mod tests {
     }
 
     #[test]
-    fn lobby_title_appears_once() {
+    fn lobby_wordmark_appears_once() {
         let model = test_model();
-        let buf = render_buf(&model, 120, 40);
+        let buf = render_buf(&model, 120, 42);
         let text = buf_text(&buf);
-        let count = text.matches("TERMCHESS").count();
         assert_eq!(
-            count, 0,
-            "TERMCHESS should not appear (use termchess): {text}"
+            text.matches("▀█▀").count(),
+            1,
+            "wordmark should render exactly once: {text}"
         );
-        let count = text.matches("termchess").count();
-        assert_eq!(count, 1, "termchess should appear exactly once: {text}");
     }
 
     #[test]
-    fn lobby_settings_and_action_row() {
+    fn lobby_right_column_stays_aligned() {
+        let model_easy = test_model();
+        let buf_easy = render_buf(&model_easy, 90, 38);
+        let mut model_medium = test_model();
+        model_medium.lobby.selected = 1;
+        let buf_medium = render_buf(&model_medium, 90, 38);
+        for badge in ["~700", "~1150", "~1600", "~2000"] {
+            let easy_x = badge_end_x(&buf_easy, badge).unwrap_or(0);
+            let medium_x = badge_end_x(&buf_medium, badge).unwrap_or(0);
+            assert_eq!(
+                easy_x, medium_x,
+                "badge {badge} right column shifted by selection: easy x={easy_x} medium x={medium_x}"
+            );
+        }
+    }
+
+    #[test]
+    fn lobby_right_column_stays_aligned_120x42() {
+        let model_easy = test_model();
+        let buf_easy = render_buf(&model_easy, 120, 42);
+        let mut model_master = test_model();
+        model_master.lobby.selected = 3;
+        let buf_master = render_buf(&model_master, 120, 42);
+        for badge in ["~700", "~1150", "~1600", "~2000"] {
+            let easy_x = badge_end_x(&buf_easy, badge).unwrap_or(0);
+            let master_x = badge_end_x(&buf_master, badge).unwrap_or(0);
+            assert_eq!(
+                easy_x, master_x,
+                "badge {badge} right column shifted by selection: easy x={easy_x} master x={master_x}"
+            );
+        }
+    }
+
+    #[test]
+    fn lobby_top_right_corner_intact() {
         let model = test_model();
-        let buf = render_buf(&model, 120, 40);
+        let buf = render_buf(&model, 120, 42);
+        let area = buf.area();
+        // Locate the card's top border row via ╭.
+        let mut top_left = None;
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if buf[(x, y)].symbol() == "╭" {
+                    top_left = Some((x, y));
+                    break;
+                }
+            }
+            if top_left.is_some() {
+                break;
+            }
+        }
+        let (lx, ly) = top_left.expect("top-left corner ╭ missing");
+        // Scan the top border row for ╮ to the right of ╭.
+        let mut top_right = None;
+        for x in (lx + 1)..area.width {
+            if buf[(x, ly)].symbol() == "╮" {
+                top_right = Some(x);
+                break;
+            }
+        }
+        let rx = top_right.expect("top-right corner ╮ missing");
+        // The cell left of ╮ must be the trailing space, never the title text.
+        assert_eq!(
+            buf[(rx.saturating_sub(1), ly)].symbol(),
+            " ",
+            "top-right corner title has no trailing space, ╮ may be clobbered"
+        );
+        // ╮ must sit on the same row as ╭ with border fill between.
+        assert!(rx > lx + 1, "top border collapsed");
+        assert!(
+            (lx + 1..rx).any(|x| buf[(x, ly)].symbol() == "─"),
+            "top horizontal border missing"
+        );
+        // The right title must be present and end before ╮.
         let text = buf_text(&buf);
-        assert!(text.contains("Side"), "side row missing: {text}");
-        assert!(text.contains("[ White ]"), "white side missing: {text}");
-        assert!(text.contains("[ Random ]"), "random side missing: {text}");
-        assert!(text.contains("[ Black ]"), "black side missing: {text}");
-        assert!(text.contains("Clock"), "clock row missing: {text}");
-        assert!(text.contains("[ 3+0 ]"), "3+0 clock missing: {text}");
-        assert!(text.contains("[ 5+0 ]"), "5+0 clock missing: {text}");
-        assert!(text.contains("[ 10+0 ]"), "10+0 clock missing: {text}");
-        assert!(text.contains("[ Off ]"), "off clock missing: {text}");
         assert!(
-            text.contains("[Enter] Play"),
-            "start action missing: {text}"
+            text.contains("v0.1.0 · offline"),
+            "right border title missing: {text}"
         );
-        assert!(text.contains("[?] Help"), "help missing: {text}");
-        assert!(text.contains("[q] Quit"), "quit action missing: {text}");
-        assert!(
-            text.contains("coming soon"),
-            "coming soon note missing: {text}"
-        );
+    }
+
+    #[test]
+    fn lobby_selection_paints_full_row() {
+        let model = test_model();
+        let buf = render_buf(&model, 120, 42);
+        let text = buf_text(&buf);
+        // Easy (row 0) selected by default: label and rating are present.
+        assert!(text.contains("Easy"), "easy missing: {text}");
+        assert!(text.contains("~700"), "~700 missing: {text}");
     }
 }

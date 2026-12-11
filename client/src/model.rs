@@ -65,6 +65,24 @@ pub const JUMP_TARGET_KEYS: &[char] = &[
     'v', 'b', 'n', 'm', 'q', 't', 'y',
 ];
 
+/// Selectable lobby menu rows: Easy, Medium, Hard, Master, Pass & Play,
+/// Manual. The dimmed "Online / coming soon" row sits at `ONLINE_ROW` and is
+/// never part of the selectable cycle.
+pub const LOBBY_SELECTABLE: usize = 6;
+
+/// Index of the Manual row (direct hotkey `6`).
+pub const MANUAL_ROW: usize = 5;
+
+/// Index of the dimmed "Online Multiplayer / coming soon" row. Selectable for
+/// reading the note, but never starts a game or switches screens.
+pub const ONLINE_ROW: usize = 6;
+
+/// Total rows rendered in the lobby menu (incl. dimmed Online).
+pub const LOBBY_ROWS: usize = 7;
+
+/// Board art styles cycled with `v` in the lobby menu.
+pub const BOARD_ARTS: &[&str] = &["hd", "pixel", "unicode"];
+
 /// Available clocks in the lobby menu.
 pub const CLOCKS: &[TimeControl] = &[
     TimeControl {
@@ -93,6 +111,8 @@ pub struct LobbyModel {
     pub side: PlayColor,
     /// Index into `CLOCKS` (`NO_CLOCK` = none). Defaults to 1 (10+0).
     pub clock_idx: usize,
+    /// Index into `BOARD_ARTS` (hd / pixel / unicode), cycled with `v`.
+    pub board_art_idx: usize,
 }
 
 impl Default for LobbyModel {
@@ -101,6 +121,7 @@ impl Default for LobbyModel {
             selected: 0,
             side: PlayColor::default(),
             clock_idx: 1, // 10+0
+            board_art_idx: 0,
         }
     }
 }

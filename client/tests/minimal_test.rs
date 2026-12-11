@@ -13,12 +13,15 @@
 //! - Offline 2-turn loop (e2e4 → bot reply) works cleanly; unchanged
 //!   board renders trigger 0 HD image rebuilds.
 
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use termchess::chess::board::Color;
 use termchess::config::{ColorChoice, Config, PieceStyle, UrlSource};
 use termchess::message::{BoardMsg, Msg};
-use termchess::model::{Model, OPPONENTS, PASS_AND_PLAY};
+use termchess::model::{
+    Model, PlayColor, Screen, MANUAL_ROW, NO_CLOCK, ONLINE_ROW, OPPONENTS, PASS_AND_PLAY,
+};
 use termchess::ui::theme::UiPalette;
 use termchess::update::update;
 use termchess::view;
@@ -68,20 +71,19 @@ fn minimal_menu_renders_at_80x24() {
     model.screen = termchess::model::Screen::Lobby;
     let buf = render(&model, 80, 24);
     let text = buf_text(&buf);
-    assert!(text.contains("termchess"), "title missing: {text}");
     assert!(text.contains("offline"), "status missing: {text}");
     assert!(text.contains("Easy"), "easy missing: {text}");
     assert!(text.contains("coming soon"), "coming soon missing: {text}");
     assert!(!text.contains("connecting..."));
     assert!(!text.contains("disconnected"));
-    // Title appears only once.
-    assert_eq!(
-        text.matches("termchess").count(),
-        1,
-        "duplicate title: {text}"
+    // Footer key legend is owned by the status bar, zero clipping at 80×24.
+    assert!(
+        text.contains("offline"),
+        "offline missing from footer: {text}"
     );
-    // Footer has full [q] Quit with zero clipping at 80×24.
-    assert!(text.contains("[q] Quit"), "quit missing: {text}");
+    assert!(text.contains("q quit"), "quit missing from footer: {text}");
+    // Wordmark header hides below 26 rows.
+    assert!(!text.contains("▀█▀"), "header should hide at 80×24: {text}");
 }
 
 #[test]
@@ -90,26 +92,32 @@ fn minimal_menu_renders_at_120x40() {
     model.screen = termchess::model::Screen::Lobby;
     let buf = render(&model, 120, 40);
     let text = buf_text(&buf);
-    assert!(text.contains("termchess"), "title missing: {text}");
+    assert!(text.contains("▀█▀"), "wordmark missing: {text}");
+    assert!(
+        text.contains("keyboard-first terminal chess"),
+        "tagline missing: {text}"
+    );
     assert!(text.contains("offline"), "status missing: {text}");
     assert!(text.contains("Easy"), "easy missing: {text}");
     assert!(text.contains("Medium"), "medium missing: {text}");
     assert!(text.contains("Hard"), "hard missing: {text}");
     assert!(text.contains("Master"), "master missing: {text}");
     assert!(text.contains("Pass & Play"), "pass & play missing: {text}");
-    assert!(
-        text.contains("Online Multiplayer"),
-        "online multiplayer missing: {text}"
-    );
+    assert!(text.contains("Online"), "online missing: {text}");
     assert!(text.contains("coming soon"), "coming soon missing: {text}");
     assert!(!text.contains("connecting..."));
     assert!(!text.contains("disconnected"));
-    assert_eq!(
-        text.matches("termchess").count(),
-        1,
-        "duplicate title: {text}"
+    // Footer key legend with zero clipping.
+    assert!(
+        text.contains("offline"),
+        "offline missing from footer: {text}"
     );
-    assert!(text.contains("[q] Quit"), "quit missing: {text}");
+    assert!(text.contains("q quit"), "quit missing from footer: {text}");
+    assert_eq!(
+        text.matches("▀█▀").count(),
+        1,
+        "wordmark should render exactly once: {text}"
+    );
 }
 
 #[test]
@@ -157,20 +165,26 @@ fn minimal_menu_settings_and_action_row() {
     let buf = render(&model, 120, 40);
     let text = buf_text(&buf);
     assert!(text.contains("Side"), "side row missing: {text}");
-    assert!(text.contains("[ White ]"), "white side missing: {text}");
+    assert!(text.contains("White"), "white pill missing: {text}");
+    assert!(text.contains("Random"), "random pill missing: {text}");
+    assert!(text.contains("Black"), "black pill missing: {text}");
     assert!(text.contains("Clock"), "clock row missing: {text}");
+    assert!(text.contains("10+0"), "10+0 clock missing: {text}");
+    assert!(text.contains("5+0"), "5+0 clock missing: {text}");
+    assert!(text.contains("3+2"), "3+2 clock missing: {text}");
+    assert!(text.contains("Off"), "off clock missing: {text}");
     assert!(
-        text.contains("[Enter] Play"),
-        "start action missing: {text}"
+        text.contains("coming soon"),
+        "coming soon note missing: {text}"
     );
-    assert!(text.contains("[q] Quit"), "quit action missing: {text}");
 }
 
 #[test]
 fn lobby_selected_pass_and_play() {
     let mut model = base_model();
     model.screen = termchess::model::Screen::Lobby;
-    // PASS_AND_PLAY is index 4, need 4 SelectNext from 0.
+    // 6 selectable rows: Easy(0), Medium(1), Hard(2), Master(3),
+    // Pass & Play(4), Manual(5).
     for _ in 0..4 {
         update(
             &mut model,
@@ -178,7 +192,12 @@ fn lobby_selected_pass_and_play() {
         );
     }
     assert_eq!(model.lobby.selected, PASS_AND_PLAY);
-    // Wrap around.
+    // Manual is index 5, then wraps to Easy (0).
+    update(
+        &mut model,
+        Msg::Lobby(termchess::message::LobbyMsg::SelectNext),
+    );
+    assert_eq!(model.lobby.selected, 5);
     update(
         &mut model,
         Msg::Lobby(termchess::message::LobbyMsg::SelectNext),
@@ -534,4 +553,155 @@ fn game_over_clocks_frozen_on_subsequent_ticks() {
     }
     assert_eq!(model.board.clocks_white_ms, white_ms_before);
     assert_eq!(model.board.clocks_black_ms, black_ms_before);
+}
+// ------------------------------------------------------------------
+// Test 6: Lobby footer key legend — zero clipping at 80×24, 88×36, 140×48.
+
+#[test]
+fn lobby_footer_zero_clipping() {
+    for (w, h) in [(80, 24), (88, 36), (140, 48)] {
+        let mut model = base_model();
+        model.screen = Screen::Lobby;
+        let buf = render(&model, w, h);
+        // Footer is the last row of the buffer.
+        let footer: String = (0..buf.area().width)
+            .map(|x| buf[(x, buf.area().height - 1)].symbol().to_string())
+            .collect();
+        assert!(
+            footer.contains("offline"),
+            "offline missing from footer at {w}×{h}: {footer}"
+        );
+        assert!(
+            footer.contains("q quit"),
+            "q quit missing from footer at {w}×{h}: {footer}"
+        );
+    }
+}
+
+#[test]
+fn lobby_footer_adapts_to_width() {
+    let footer_at = |w: u16| {
+        let mut model = base_model();
+        model.screen = Screen::Lobby;
+        let buf = render(&model, w, 40);
+        (0..buf.area().width)
+            .map(|x| buf[(x, buf.area().height - 1)].symbol().to_string())
+            .collect::<String>()
+    };
+    let full = footer_at(140);
+    assert!(
+        full.contains("1-6 jump"),
+        "full legend missing 1-6 jump: {full}"
+    );
+    assert!(full.contains("v art"), "full legend missing v art: {full}");
+    let narrow = footer_at(80);
+    assert!(
+        !narrow.contains("1-6 jump"),
+        "narrow legend should drop 1-6 jump: {narrow}"
+    );
+    assert!(
+        !narrow.contains("v art"),
+        "narrow legend should drop v art: {narrow}"
+    );
+    assert!(
+        narrow.contains("q quit"),
+        "narrow legend keeps q quit: {narrow}"
+    );
+}
+
+// ------------------------------------------------------------------
+// Test 7: Lobby navigation & hotkeys (j/k, digits, h/l, t, v, s, Enter, Esc).
+
+fn key(code: KeyCode) -> Msg {
+    Msg::Input(Event::Key(KeyEvent {
+        code,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }))
+}
+
+#[test]
+fn lobby_navigation_and_hotkeys() {
+    // j/k move selection, wrapping top <-> bottom over the 6 selectable rows.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Char('j')));
+    assert_eq!(model.lobby.selected, 1);
+    update(&mut model, key(KeyCode::Down));
+    assert_eq!(model.lobby.selected, 2);
+    update(&mut model, key(KeyCode::Char('k')));
+    assert_eq!(model.lobby.selected, 1);
+    // Wrap from Manual back to Easy.
+    model.lobby.selected = MANUAL_ROW;
+    update(&mut model, key(KeyCode::Char('j')));
+    assert_eq!(model.lobby.selected, 0);
+
+    // Direct number hotkeys 1-5 select opponents; 6 opens Manual directly.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Char('3')));
+    assert_eq!(model.lobby.selected, 2);
+    update(&mut model, key(KeyCode::Char('6')));
+    assert_eq!(model.lobby.selected, MANUAL_ROW);
+    assert!(model.board.show_manual);
+
+    // h/l toggle side.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Char('h')));
+    assert_eq!(model.lobby.side, PlayColor::Random);
+    update(&mut model, key(KeyCode::Left));
+    assert_eq!(model.lobby.side, PlayColor::Black);
+    update(&mut model, key(KeyCode::Char('l')));
+    assert_eq!(model.lobby.side, PlayColor::White);
+
+    // t cycles clock: default 1 (10+0) -> 2 (3+2) -> 3 (Off) -> 0 (5+0).
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Char('t')));
+    assert_eq!(model.lobby.clock_idx, 2);
+    update(&mut model, key(KeyCode::Char('t')));
+    assert_eq!(model.lobby.clock_idx, NO_CLOCK);
+    update(&mut model, key(KeyCode::Char('t')));
+    assert_eq!(model.lobby.clock_idx, 0);
+
+    // v cycles board art; s cycles skin.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Char('v')));
+    assert_eq!(model.lobby.board_art_idx, 1);
+    let skin_before = model.board.board_skin;
+    update(&mut model, key(KeyCode::Char('s')));
+    assert_ne!(model.board.board_skin, skin_before);
+
+    // ? / m open the manual.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Char('?')));
+    assert!(model.board.show_manual);
+    model.board.show_manual = false;
+    update(&mut model, key(KeyCode::Char('m')));
+    assert!(model.board.show_manual);
+
+    // Esc quits cleanly.
+    let mut model = base_model();
+    update(&mut model, key(KeyCode::Esc));
+    assert!(model.should_quit);
+
+    // Enter starts a match when an opponent is selected.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    update(&mut model, key(KeyCode::Enter));
+    assert_eq!(model.screen, Screen::Match);
+
+    // Enter on Online ("coming soon") stays on the Main Menu.
+    let mut model = base_model();
+    model.screen = Screen::Lobby;
+    model.lobby.selected = ONLINE_ROW;
+    update(&mut model, key(KeyCode::Enter));
+    assert_eq!(model.screen, Screen::Lobby);
+    // Online is skipped by nav: selection must never land on it.
+    update(&mut model, key(KeyCode::Char('j')));
+    assert_ne!(model.lobby.selected, ONLINE_ROW);
 }

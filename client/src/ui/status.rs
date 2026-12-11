@@ -12,38 +12,48 @@ use ratatui::widgets::{Paragraph, Widget};
 /// Render the status bar at the bottom of the screen.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _tick: u64) {
     let line = match model.screen {
-        Screen::Lobby => render_lobby_footer(model, theme),
+        Screen::Lobby => render_lobby_footer(model, theme, area.width),
         Screen::Match => render_match_footer(model, theme, area.width),
         Screen::Connect => render_connect_footer(model, theme),
     };
     Paragraph::new(line).render(area, buf);
 }
 
-/// Lobby footer hints — fits comfortably inside 80 columns.
-fn render_lobby_footer(_model: &Model, theme: &UiPalette) -> Line<'static> {
+/// Lobby footer hints — Helix/Lazygit-style keycaps (bold amber key, muted
+/// label, 2-space gaps). Two variants so nothing is ever clipped mid-word:
+/// full width at >= 92 cols, compact below. Both variants fit comfortably
+/// inside 80 columns, guaranteeing zero clipping at 80×24, 88×36, 140×48.
+fn render_lobby_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
-    let gap = Span::styled("   ", label);
-    let mut spans: Vec<Span> = vec![Span::styled("offline", label), Span::styled("   ", label)];
-    let pairs: &[(&str, &str)] = &[
-        ("[↑/↓]", "Opponent"),
-        ("[←/→]", "Side"),
-        ("[t]", "Clock"),
-        ("[Enter]", "Play"),
-        ("[?]", "Help"),
-        ("[q]", "Quit"),
-    ];
-    let mut used = "offline   ".chars().count();
+    let gap = Span::styled("  ", label);
+    let mut spans: Vec<Span> = vec![Span::styled("offline", label), Span::styled("  ", label)];
+    let pairs: &[(&str, &str)] = if width >= 92 {
+        &[
+            ("j/k", "move"),
+            ("1-6", "jump"),
+            ("h/l", "side"),
+            ("t", "clock"),
+            ("v", "art"),
+            ("Enter", "play"),
+            ("?", "manual"),
+            ("q", "quit"),
+        ]
+    } else {
+        &[
+            ("j/k", "move"),
+            ("h/l", "side"),
+            ("t", "clock"),
+            ("Enter", "play"),
+            ("?", "manual"),
+            ("q", "quit"),
+        ]
+    };
     for &(k, l) in pairs {
-        let seg_len = k.chars().count() + 3 + l.chars().count() + 3;
-        if used + seg_len > 80 {
-            break;
-        }
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(" ", label));
         spans.push(Span::styled(l, label));
         spans.push(gap.clone());
-        used += seg_len;
     }
     Line::from(spans)
 }

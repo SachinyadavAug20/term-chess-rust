@@ -85,6 +85,10 @@ pub enum LobbyMsg {
     /// Cycle the clock forward / backward.
     CycleClockNext,
     CycleClockPrev,
+    /// Cycle the board art style (hd / pixel / unicode).
+    CycleBoardArt,
+    /// Cycle the board skin.
+    CycleSkin,
     /// Start the selected match (bot vs legend or Pass & Play).
     StartMatch,
 }

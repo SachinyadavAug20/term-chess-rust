@@ -8,11 +8,13 @@ use crate::chess::san::{is_san_char, resolve_san};
 use crate::command::Cmd;
 use crate::message::{BoardMsg, LobbyMsg, Msg, PromoPiece, ScrollDir};
 use crate::model::{
-    BoardModel, ConnStatus, GameOverModel, Model, MoveAdvice, PlayColor, Premove, Screen, CLOCKS,
-    JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, NO_CLOCK, OPPONENTS, PASS_AND_PLAY,
+    BoardModel, ConnStatus, GameOverModel, Model, MoveAdvice, PlayColor, Premove, Screen,
+    BOARD_ARTS, CLOCKS, JUMP_PIECE_KEYS, JUMP_TARGET_KEYS, MANUAL_ROW, NO_CLOCK, ONLINE_ROW,
+    OPPONENTS, PASS_AND_PLAY,
 };
 use crate::protocol::{ClientMsg, TimeControl};
 use crossterm::event::Event;
+use ratatui::layout::Rect;
 use shakmaty::zobrist::{Zobrist64, ZobristHash};
 use shakmaty::{EnPassantMode, Position};
 use std::sync::mpsc;
@@ -953,8 +955,18 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             KeyCode::Char('?') => {
                 return crate::update::update(model, Msg::ManualOpen);
             }
-            KeyCode::Char('q') => {
+            KeyCode::Char('q') | KeyCode::Esc => {
                 model.should_quit = true;
+                return None;
+            }
+            // Direct number hotkeys: 1-5 select the opponent row, 6 selects
+            // Manual (Enter then opens it).
+            KeyCode::Char(c) if ('1'..='6').contains(&c) => {
+                let idx = (c as u8 - b'1') as usize;
+                model.lobby.selected = idx.min(MANUAL_ROW);
+                if idx == MANUAL_ROW {
+                    return crate::update::update(model, Msg::ManualOpen);
+                }
                 return None;
             }
             KeyCode::Char('j') | KeyCode::Down => {
@@ -971,6 +983,12 @@ fn handle_lobby_input(model: &mut Model, event: crossterm::event::Event) -> Opti
             }
             KeyCode::Char('t') => {
                 return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleClockNext));
+            }
+            KeyCode::Char('v') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleBoardArt));
+            }
+            KeyCode::Char('s') => {
+                return crate::update::update(model, Msg::Lobby(LobbyMsg::CycleSkin));
             }
             KeyCode::Char('m') => {
                 return crate::update::update(model, Msg::ManualOpen);
@@ -1183,6 +1201,11 @@ fn handle_mouse_input(model: &mut Model, event: crossterm::event::MouseEvent) {
         return;
     }
 
+    // Exact terminal size so lobby hit-testing matches the rendered rects.
+    let area = crossterm::terminal::size()
+        .map(|(w, h)| Rect::new(0, 0, w, h))
+        .unwrap_or(Rect::new(0, 0, 80, 24));
+
     match model.screen {
         Screen::Match => {
             if let Some(sq) = screen_to_square(model, col, row) {
@@ -1190,7 +1213,7 @@ fn handle_mouse_input(model: &mut Model, event: crossterm::event::MouseEvent) {
             }
         }
         Screen::Lobby => {
-            handle_lobby_click(model, col, row);
+            handle_lobby_click(model, area, col, row);
         }
         _ => {}
     }
@@ -1263,15 +1286,56 @@ fn handle_board_click(model: &mut Model, sq: Square) {
     }
 }
 
-/// Handle lobby menu clicks by approximate row position.
-fn handle_lobby_click(model: &mut Model, _col: u16, row: u16) {
-    // Lobby menu rows are centered vertically; map row to opponent index.
-    let menu_start = 2;
-    let menu_row = row.saturating_sub(menu_start);
-    if let Some(idx) = menu_row.checked_sub(0) {
-        let n = OPPONENTS.len() + 1;
-        if idx < n as u16 {
-            model.lobby.selected = idx as usize;
+/// Handle lobby menu clicks with exact geometry: the same rects the renderer
+/// paints, so every row and pill hits its target precisely.
+fn handle_lobby_click(model: &mut Model, area: Rect, col: u16, row: u16) {
+    use crate::ui::lobby::lobby_geometry;
+
+    let header_rows = if area.height >= 26 { 5 } else { 0 };
+    let Some(geo) = lobby_geometry(area, header_rows) else {
+        return;
+    };
+    let hit = |rect: Rect| {
+        col >= rect.left() && col < rect.right() && row >= rect.top() && row < rect.bottom()
+    };
+
+    // Menu rows: click selects; click the already-selected row to start.
+    for (i, rect) in geo.rows.iter().enumerate() {
+        if hit(*rect) {
+            if i == ONLINE_ROW {
+                return; // "coming soon": never opens a connect screen.
+            }
+            if model.lobby.selected == i {
+                let _ = crate::update::update(model, Msg::Lobby(LobbyMsg::StartMatch));
+            } else {
+                model.lobby.selected = i;
+            }
+            return;
+        }
+    }
+    // Side pills: White / Random / Black.
+    for (i, rect) in geo.side_pills.iter().enumerate() {
+        if hit(*rect) {
+            model.lobby.side = match i {
+                0 => PlayColor::White,
+                1 => PlayColor::Random,
+                _ => PlayColor::Black,
+            };
+            return;
+        }
+    }
+    // Clock pills: 5+0 / 10+0 / 3+2 / Off.
+    for (i, rect) in geo.clock_pills.iter().enumerate() {
+        if hit(*rect) {
+            model.lobby.clock_idx = i;
+            return;
+        }
+    }
+    // Board art pills: hd / pixel / unicode.
+    for (i, rect) in geo.board_pills.iter().enumerate() {
+        if hit(*rect) {
+            model.lobby.board_art_idx = i;
+            return;
         }
     }
 }
@@ -1279,12 +1343,14 @@ fn handle_lobby_click(model: &mut Model, _col: u16, row: u16) {
 fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
     match msg {
         LobbyMsg::SelectNext => {
-            let n = OPPONENTS.len() + 1;
+            // 6 selectable rows: Easy, Medium, Hard, Master, Pass & Play, Manual.
+            // Online Multiplayer (index 6) is dimmed/"coming soon" and skipped.
+            let n = OPPONENTS.len() + 2;
             model.lobby.selected = (model.lobby.selected + 1).rem_euclid(n);
             None
         }
         LobbyMsg::SelectPrev => {
-            let n = OPPONENTS.len() + 1;
+            let n = OPPONENTS.len() + 2;
             model.lobby.selected = (model.lobby.selected + n - 1).rem_euclid(n);
             None
         }
@@ -1306,10 +1372,23 @@ fn update_lobby(model: &mut Model, msg: LobbyMsg) -> Option<Cmd> {
             model.lobby.clock_idx = (model.lobby.clock_idx + n - 1).rem_euclid(n);
             None
         }
+        LobbyMsg::CycleBoardArt => {
+            let n = BOARD_ARTS.len();
+            model.lobby.board_art_idx = (model.lobby.board_art_idx + 1).rem_euclid(n);
+            None
+        }
+        LobbyMsg::CycleSkin => {
+            model.board.board_skin = model.board.board_skin.next();
+            None
+        }
         LobbyMsg::StartMatch => {
             // Manual opens the full-screen pager instead of starting a match.
             if model.lobby.selected == 5 {
                 return crate::update::update(model, Msg::ManualOpen);
+            }
+            // Online Multiplayer is dimmed/"coming soon": do nothing.
+            if model.lobby.selected == 6 {
+                return None;
             }
             let (legend_idx, play_as) = if model.lobby.selected == PASS_AND_PLAY {
                 (0, PlayColor::White)
@@ -2089,14 +2168,16 @@ mod tests {
         model.screen = Screen::Lobby;
         model.conn = crate::model::ConnStatus::Offline;
         assert_eq!(model.lobby.selected, 0);
-        // PASS_AND_PLAY is index 4, need 4 SelectNext from 0.
+        // 6 selectable rows: Easy(0), Medium(1), Hard(2), Master(3),
+        // Pass & Play(4), Manual(5). Wrap from Manual back to Easy.
         for _ in 0..4 {
             let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
         }
         assert_eq!(model.lobby.selected, PASS_AND_PLAY);
-        // Wrap around.
         let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
-        assert_eq!(model.lobby.selected, 0);
+        assert_eq!(model.lobby.selected, 5); // Manual
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::SelectNext));
+        assert_eq!(model.lobby.selected, 0); // wrap to Easy
     }
 
     #[test]
@@ -2109,13 +2190,14 @@ mod tests {
         assert_eq!(model.lobby.side, PlayColor::Random);
         let _ = update(&mut model, Msg::Lobby(LobbyMsg::ToggleSide));
         assert_eq!(model.lobby.side, PlayColor::Black);
-        assert_eq!(model.lobby.clock_idx, 0);
-        let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
+        // Default clock is index 1 (10+0).
         assert_eq!(model.lobby.clock_idx, 1);
-        for _ in 0..2 {
-            let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
-        }
-        assert_eq!(model.lobby.clock_idx, NO_CLOCK);
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
+        assert_eq!(model.lobby.clock_idx, 2); // 3+2
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
+        assert_eq!(model.lobby.clock_idx, NO_CLOCK); // Off
+        let _ = update(&mut model, Msg::Lobby(LobbyMsg::CycleClockNext));
+        assert_eq!(model.lobby.clock_idx, 0); // wraps to 5+0
     }
 
     #[test]
@@ -2471,12 +2553,12 @@ mod tests {
             None,
         );
 
-        // Even a 1000 ms tick should only deduct 250 (clamped).
+        // Even a 1000 ms tick deducts the full 1000 ms (no per-tick clamp).
         update(&mut model, Msg::Tick(1000));
         assert_eq!(
             model.board.clocks_black_ms,
-            300_000 - 250,
-            "tick clamped at 250 ms"
+            300_000 - 1000,
+            "tick deducts full dt_ms"
         );
     }
 
