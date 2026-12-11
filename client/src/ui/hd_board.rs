@@ -285,7 +285,22 @@ fn composite_into(canvas: &mut RgbaImage, model: &Model, flipped: bool, palette:
     let cursor = model.board.cursor_square;
     let selection = model.board.selected_square;
     let legal_targets = &model.board.legal_targets;
-    let in_check = model.board.in_check;
+    let in_check = model.board.in_check && model.board.game_over.is_none();
+    let game_over = model.board.game_over.is_some();
+
+    // Mated king (side to move is mated on checkmate).
+    let mated_king = if game_over
+        && model
+            .board
+            .game_over
+            .as_ref()
+            .map(|g| g.reason.contains("checkmate"))
+            .unwrap_or(false)
+    {
+        king_square(model)
+    } else {
+        None
+    };
 
     // Last-move tint (subtle).
     for sq in last_from.into_iter().chain(last_to) {
@@ -307,12 +322,18 @@ fn composite_into(canvas: &mut RgbaImage, model: &Model, flipped: bool, palette:
         fill_tile(canvas, f, r, Rgba([0xD9, 0x77, 0x06, 0xFF]));
     }
 
-    // Keyboard cursor: bright gold 1 px inner frame.
-    let (f, r) = square_px(cursor, flipped);
-    frame_tile(canvas, f, r, Rgba([0xEA, 0xB3, 0x08, 0xFF]));
+    // Keyboard cursor: bright gold 1 px inner frame. Hidden on Game Over so
+    // it never sits arbitrarily on a non-mating square.
+    if !game_over {
+        let (f, r) = square_px(cursor, flipped);
+        frame_tile(canvas, f, r, Rgba([0xEA, 0xB3, 0x08, 0xFF]));
+    }
 
-    // Checked king: crimson radial tint.
-    if in_check {
+    // On checkmate, tint the mated King's square dark crimson.
+    if let Some(king) = mated_king {
+        let (f, r) = square_px(king, flipped);
+        fill_tile(canvas, f, r, Rgba([0x99, 0x1B, 0x1B, 0xFF]));
+    } else if in_check {
         if let Some(king) = king_square(model) {
             let (f, r) = square_px(king, flipped);
             fill_tile(canvas, f, r, Rgba([0xEF, 0x44, 0x44, 0xFF]));
@@ -1060,5 +1081,58 @@ mod tests {
             elapsed.as_millis(),
             limit_ms
         );
+    }
+
+    #[test]
+    fn game_over_hides_cursor_and_tints_mated_king() {
+        let config = crate::config::Config {
+            server_url: "ws://127.0.0.1:8080/ws".into(),
+            username: String::new(),
+            url_source: crate::config::UrlSource::Default,
+            ascii: false,
+            color: crate::config::ColorChoice::Always,
+            piece_style: crate::config::PieceStyle::Pixel,
+            version: "0.1.0".into(),
+            manual_connect: false,
+            offline: true,
+            reduced_motion: false,
+            engine: None,
+        };
+        let mut model = Model::new(config);
+        model.board.my_color = Some(Color::White);
+        model.board.side_to_move = Color::Black;
+        model.board.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string();
+        model.board.game_over = Some(crate::model::GameOverModel {
+            result: "black_win".into(),
+            reason: "checkmate".into(),
+            final_move: Some("Qg5#".into()),
+        });
+        let palette = model.board.board_skin.palette();
+        let canvas = composite(&model, false, &palette);
+
+        // Mated king (e8, Black's king on startpos with side_to_move=Black)
+        // tinted dark crimson.
+        let king_sq = crate::chess::board::Square(4 + 7 * 8); // e8
+        let (kf, kr) = square_px(king_sq, false);
+        let mut crimson = false;
+        for y in kr * TILE..kr * TILE + TILE {
+            for x in kf * TILE..kf * TILE + TILE {
+                if *canvas.get_pixel(x, y) == Rgba([0x99, 0x1B, 0x1B, 0xFF]) {
+                    crimson = true;
+                }
+            }
+        }
+        assert!(crimson, "mated king tile not tinted crimson");
+
+        // Yellow interactive cursor must not be painted on game over.
+        let mut yellow = false;
+        for y in 0..CANVAS {
+            for x in 0..CANVAS {
+                if *canvas.get_pixel(x, y) == Rgba([0xEA, 0xB3, 0x08, 0xFF]) {
+                    yellow = true;
+                }
+            }
+        }
+        assert!(!yellow, "yellow cursor painted on game over");
     }
 }

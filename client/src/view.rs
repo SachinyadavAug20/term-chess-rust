@@ -1,11 +1,104 @@
 //! Top-level view: dispatches to screen widgets. Render-only.
 
+use crate::chess::board::Color;
 use crate::model::{Model, Screen};
 use crate::ui::theme::{Role, UiPalette};
 use crate::ui::{board, history, lobby, status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::widgets::{Block, Padding, Widget};
+
+/// Perspective-aware outcome: one source of truth shared by the result card,
+/// player cards, board border, board tiles, and footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeBanner {
+    Victory,         // Bot mode: winner == my_color
+    Defeat,          // Bot mode: winner != my_color
+    Draw,            // Any mode: draw (stalemate, 3-fold, 50-move, material)
+    LocalWin(Color), // Pass & Play mode: White or Black wins
+}
+
+/// Human-readable score string for each outcome.
+pub fn outcome_score(outcome: OutcomeBanner, my_color: Color) -> &'static str {
+    match outcome {
+        OutcomeBanner::Victory => match my_color {
+            Color::White => "1–0",
+            Color::Black => "0–1",
+        },
+        OutcomeBanner::Defeat => match my_color {
+            Color::White => "0–1",
+            Color::Black => "1–0",
+        },
+        OutcomeBanner::Draw => "½–½",
+        OutcomeBanner::LocalWin(c) => match c {
+            Color::White => "1–0",
+            Color::Black => "0–1",
+        },
+    }
+}
+
+/// Resolve the outcome banner from the game-over state and local colour.
+pub fn resolve_outcome(model: &Model) -> Option<OutcomeBanner> {
+    let go = model.board.game_over.as_ref()?;
+    let is_draw = go.reason.contains("stalemate")
+        || go.reason.contains("threefold")
+        || go.reason.contains("50-move")
+        || go.reason.contains("insufficient")
+        || go.reason.contains("draw");
+    let my_color = model.board.my_color.unwrap_or(Color::White);
+    if is_draw {
+        return Some(OutcomeBanner::Draw);
+    }
+    let white_won = go.result == "white_win" || go.reason.contains("White wins");
+    let winner = if white_won {
+        Color::White
+    } else {
+        Color::Black
+    };
+    let pass_and_play = model.board.opponent_name == "Pass & Play" || !model.board.opponent_is_bot;
+    if pass_and_play {
+        return Some(OutcomeBanner::LocalWin(winner));
+    }
+    if winner == my_color {
+        Some(OutcomeBanner::Victory)
+    } else {
+        Some(OutcomeBanner::Defeat)
+    }
+}
+
+/// Concise human reason label for the outcome.
+pub fn outcome_reason(model: &Model) -> Option<&'static str> {
+    let go = model.board.game_over.as_ref()?;
+    let r = go.reason.as_str();
+    if r.contains("checkmate") {
+        Some("Checkmate")
+    } else if r.contains("resign") {
+        Some("Resignation")
+    } else if r.contains("time") || r.contains("timed out") {
+        Some("Time out")
+    } else if r.contains("stalemate") {
+        Some("Stalemate")
+    } else if r.contains("threefold") {
+        Some("Threefold repetition")
+    } else if r.contains("50-move") {
+        Some("50-move rule")
+    } else if r.contains("insufficient") {
+        Some("Insufficient material")
+    } else if r.contains("draw") {
+        Some("Draw by rules")
+    } else {
+        None
+    }
+}
+
+/// Reason detail line (final move + reason + move count).
+pub fn outcome_detail(model: &Model) -> Option<String> {
+    let go = model.board.game_over.as_ref()?;
+    let reason = outcome_reason(model).unwrap_or("Game over");
+    let final_move = go.final_move.as_deref().unwrap_or("—");
+    let count = model.board.move_history.len();
+    Some(format!("{reason} · {final_move}  ·  {count} moves"))
+}
 
 /// Render the full frame for `model` into `buf`.
 pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _tick: u64) {
@@ -71,7 +164,6 @@ fn render_match(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) 
     };
     render_sidebar(buf, sidebar_area, model, theme);
 }
-
 /// The right sidebar: opponent card, a compact contextual card (game over /
 /// promotion) when active, the moves card (always visible), and your card.
 fn render_sidebar(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
@@ -111,7 +203,7 @@ fn render_sidebar(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette
 }
 
 fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
-    use ratatui::style::Modifier;
+    use ratatui::style::{Color as RtColor, Modifier};
     use ratatui::text::{Line, Span};
     use ratatui::widgets::{Block, BorderType, Borders};
 
@@ -131,11 +223,28 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
     } else {
         b.opponent_name.clone()
     };
+    let outcome = resolve_outcome(model);
+
+    // Outcome-aware border: winner crowned, loser dimmed.
+    let border_style = match outcome {
+        Some(OutcomeBanner::Victory) | Some(OutcomeBanner::LocalWin(_)) => {
+            if opp_color == my_color {
+                // Opponent won (bot won) → dimmed defeated card.
+                theme.style(Role::Border).fg(RtColor::Rgb(0x2A, 0x31, 0x42))
+            } else {
+                // Opponent won in Pass & Play → amber crown
+                theme.style(Role::Border).fg(RtColor::Rgb(0xF5, 0x9E, 0x0B))
+            }
+        }
+        Some(OutcomeBanner::Defeat) => theme.style(Role::Border).fg(RtColor::Rgb(0x5C, 0x23, 0x28)),
+        Some(OutcomeBanner::Draw) => theme.style(Role::Border).fg(RtColor::Rgb(0x47, 0x55, 0x69)),
+        None => theme.style(Role::Border),
+    };
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme.style(Role::Border))
+        .border_style(border_style)
         .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     block.render(area, buf);
@@ -186,15 +295,39 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
             buf,
         );
     }
-    // Row 2: material advantage / thinking status.
+    // Row 1: outcome tag + material / thinking (dimmed when defeated).
     if inner.height >= 2 {
+        let tag_col = match outcome {
+            Some(OutcomeBanner::Victory) | Some(OutcomeBanner::LocalWin(_)) => {
+                if opp_color == my_color {
+                    RtColor::Rgb(0x6B, 0x72, 0x80)
+                } else {
+                    RtColor::Rgb(0xF5, 0x9E, 0x0B)
+                }
+            }
+            Some(OutcomeBanner::Defeat) => RtColor::Rgb(0xEF, 0x44, 0x44),
+            Some(OutcomeBanner::Draw) => RtColor::Rgb(0x38, 0xBD, 0xF8),
+            None => theme.style(Role::Muted).fg.unwrap_or(RtColor::Gray),
+        };
+        let tag_text = match outcome {
+            Some(OutcomeBanner::Victory) | Some(OutcomeBanner::LocalWin(_)) => {
+                if opp_color == my_color {
+                    " DEFEATED "
+                } else {
+                    " WINNER "
+                }
+            }
+            Some(OutcomeBanner::Defeat) => " CHECKMATED ",
+            Some(OutcomeBanner::Draw) => " DRAW · ½ ",
+            None => "",
+        };
+        let row = format!("{tag_text}{advantage}{thinking}");
         Line::from(Span::styled(
-            format!("{advantage}{thinking}"),
-            if material > 0 {
-                theme.style(Role::Warn).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Role::Muted)
-            },
+            row,
+            theme
+                .style(Role::Muted)
+                .fg(tag_col)
+                .add_modifier(Modifier::BOLD),
         ))
         .render(
             Rect {
@@ -248,91 +381,152 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
     use ratatui::text::{Line, Span};
     use ratatui::widgets::{Block, BorderType, Borders};
 
-    let go = model.board.game_over.as_ref().unwrap();
-    let white_won = go.result == "white_win" || go.reason.contains("White wins");
-    let is_timeout = go.reason.contains("timed out");
-
-    let (title, border_color) = if is_timeout {
-        let winner = if white_won { "White" } else { "Black" };
-        (
-            format!("Time out · {winner} wins on time"),
-            RtColor::Rgb(0xF5, 0x9E, 0x0B),
-        )
-    } else if go.reason.contains("checkmate") {
-        let winner = if white_won { "White" } else { "Black" };
-        (
-            format!("Checkmate · {winner} wins"),
+    let my_color = model.board.my_color.unwrap_or(Color::White);
+    let outcome = resolve_outcome(model).unwrap_or(OutcomeBanner::Draw);
+    // Perspective-aware styling.
+    let (border_color, title, pill, pill_fg, score) = match outcome {
+        OutcomeBanner::Victory => (
+            RtColor::Rgb(0x22, 0xC5, 0x5E),
+            "victory",
+            " YOU WIN ".to_string(),
+            RtColor::Rgb(0x0D, 0x10, 0x17),
+            outcome_score(outcome, my_color),
+        ),
+        OutcomeBanner::Defeat => (
             RtColor::Rgb(0xEF, 0x44, 0x44),
-        )
-    } else if go.reason.contains("stalemate") {
-        (
-            "Stalemate · Draw".to_string(),
+            "defeat",
+            " YOU LOST ".to_string(),
+            RtColor::Rgb(0xFF, 0xFF, 0xFF),
+            outcome_score(outcome, my_color),
+        ),
+        OutcomeBanner::Draw => (
+            RtColor::Rgb(0x38, 0xBD, 0xF8),
+            "draw",
+            " DRAW ".to_string(),
+            RtColor::Rgb(0x0D, 0x10, 0x17),
+            outcome_score(outcome, my_color),
+        ),
+        OutcomeBanner::LocalWin(c) => (
             RtColor::Rgb(0xF5, 0x9E, 0x0B),
-        )
-    } else if go.reason.contains("threefold") || go.reason.contains("50-move") {
-        (
-            "Draw · Draw by rules".to_string(),
-            RtColor::Rgb(0x6B, 0x72, 0x80),
-        )
-    } else {
-        (
-            "Draw · Insufficient material".to_string(),
-            RtColor::Rgb(0x6B, 0x72, 0x80),
-        )
+            "finished",
+            format!(
+                " {} WINS ",
+                if c == Color::White { "WHITE" } else { "BLACK" }
+            ),
+            RtColor::Rgb(0x0D, 0x10, 0x17),
+            outcome_score(outcome, my_color),
+        ),
     };
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme.style(Role::Error).fg(border_color))
+        .border_style(theme.style(Role::Border).fg(border_color))
         .title(Span::styled(
-            " Game Over ",
+            format!(" {title} "),
             theme
-                .style(Role::Error)
+                .style(Role::Border)
                 .fg(border_color)
                 .add_modifier(Modifier::BOLD),
-        ));
+        ))
+        .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     block.render(area, buf);
 
-    // No horizontal padding here: the action line must fit (and never clip
-    // `[q] Quit`) even on the narrowest sidebar.
-    let final_move = go.final_move.as_deref().unwrap_or("—");
-    let lines: Vec<Line> = vec![
+    // Row 0: solid inverted outcome pill + right-aligned score.
+    if inner.height >= 1 {
+        let pill_w = pill.chars().count() as u16;
+        let pill_x = inner.left();
         Line::from(Span::styled(
-            format!(" {title}"),
-            theme.style(Role::Fg).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            format!(" Final: {final_move}"),
-            theme.style(Role::Muted),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            " [r] Again [m] Menu [q] Quit",
-            theme.style(Role::Fg),
-        )),
-    ];
-    let mut yy = inner.top();
-    for line in lines {
-        if yy >= inner.bottom() {
-            break;
-        }
-        line.render(
+            pill,
+            theme
+                .style(Role::Fg)
+                .fg(pill_fg)
+                .bg(border_color)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .render(
             Rect {
-                x: inner.left(),
-                y: yy,
-                width: inner.width,
+                x: pill_x,
+                y: inner.top(),
+                width: pill_w.min(inner.width),
                 height: 1,
             },
             buf,
         );
-        yy += 1;
+        let score_len = score.chars().count() as u16;
+        let score_x = inner.right().saturating_sub(score_len).max(inner.left());
+        Line::from(Span::styled(
+            score,
+            theme
+                .style(Role::Fg)
+                .fg(border_color)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .render(
+            Rect {
+                x: score_x,
+                y: inner.top(),
+                width: score_len,
+                height: 1,
+            },
+            buf,
+        );
+    }
+    // Row 1: muted detail line.
+    if inner.height >= 2 {
+        let detail = outcome_detail(model).unwrap_or_default();
+        Line::from(Span::styled(format!(" {detail}"), theme.style(Role::Muted))).render(
+            Rect {
+                x: inner.left(),
+                y: inner.top() + 1,
+                width: detail.chars().count().min(inner.width as usize) as u16,
+                height: 1,
+            },
+            buf,
+        );
+    }
+    // Row 2: blank breathing row.
+    // Row 3: action row with solid primary CTA pill + muted links (compact,
+    // never clips at sidebar widths 26–34).
+    if inner.height >= 4 {
+        let rematch = " [r] Rematch ";
+        let links = " [m] Menu  [q] Quit";
+        let rematch_len = rematch.chars().count() as u16;
+        let rematch_x = inner.left();
+        Line::from(Span::styled(
+            rematch,
+            theme
+                .style(Role::Fg)
+                .fg(RtColor::Rgb(0x0D, 0x10, 0x17))
+                .bg(border_color)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .render(
+            Rect {
+                x: rematch_x,
+                y: inner.top() + 3,
+                width: rematch_len.min(inner.width),
+                height: 1,
+            },
+            buf,
+        );
+        let links_len = links.chars().count() as u16;
+        let links_x = inner.right().saturating_sub(links_len).max(inner.left());
+        Line::from(Span::styled(links, theme.style(Role::Muted))).render(
+            Rect {
+                x: links_x,
+                y: inner.top() + 3,
+                width: links_len,
+                height: 1,
+            },
+            buf,
+        );
     }
 }
 
 fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
-    use ratatui::style::Modifier;
+    use ratatui::style::{Color as RtColor, Modifier};
     use ratatui::text::{Line, Span};
     use ratatui::widgets::{Block, BorderType, Borders};
 
@@ -343,11 +537,34 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
         Color::Black => b.clocks_black_ms,
     };
     let clock = crate::view::status::format_clock(clock_ms);
-    let is_turn = b.my_turn() && b.game_over.is_none();
-    let border_style = if is_turn {
-        theme.style(Role::Success)
-    } else {
-        theme.style(Role::Border)
+    let outcome = resolve_outcome(model);
+
+    // Outcome-aware border: winner crowned, loser dimmed.
+    let you_won = matches!(outcome, Some(OutcomeBanner::Victory))
+        || matches!(
+            outcome,
+            Some(OutcomeBanner::LocalWin(c)) if c == my_color
+        );
+    let border_style = match outcome {
+        Some(OutcomeBanner::Victory) | Some(OutcomeBanner::LocalWin(_)) => {
+            if you_won {
+                // You won → emerald crown
+                theme.style(Role::Border).fg(RtColor::Rgb(0x22, 0xC5, 0x5E))
+            } else {
+                // You lost in Pass & Play → dimmed
+                theme.style(Role::Border).fg(RtColor::Rgb(0x2A, 0x31, 0x42))
+            }
+        }
+        Some(OutcomeBanner::Defeat) => theme.style(Role::Border).fg(RtColor::Rgb(0x5C, 0x23, 0x28)),
+        Some(OutcomeBanner::Draw) => theme.style(Role::Border).fg(RtColor::Rgb(0x47, 0x55, 0x69)),
+        None => {
+            let is_turn = b.my_turn() && b.game_over.is_none();
+            if is_turn {
+                theme.style(Role::Success)
+            } else {
+                theme.style(Role::Border)
+            }
+        }
     };
 
     let block = Block::default()
@@ -365,7 +582,45 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
         std::cmp::Ordering::Equal => String::new(),
     };
 
-    let turn_text = if is_turn {
+    let is_turn = b.my_turn() && b.game_over.is_none();
+    let _turn_text = if is_turn {
+        " ● your turn"
+    } else if b.in_check && b.game_over.is_none() {
+        "  CHECK"
+    } else {
+        ""
+    };
+
+    // Outcome tag on row 1 when game over.
+    let outcome_tag = match outcome {
+        Some(OutcomeBanner::Victory) => " WINNER ",
+        Some(OutcomeBanner::Defeat) => " DEFEATED ",
+        Some(OutcomeBanner::Draw) => " DRAW · ½ ",
+        Some(OutcomeBanner::LocalWin(c)) => {
+            if c == my_color {
+                " WINNER "
+            } else {
+                " DEFEATED "
+            }
+        }
+        None => "",
+    };
+    let tag_col = match outcome {
+        Some(OutcomeBanner::Victory) => RtColor::Rgb(0x22, 0xC5, 0x5E),
+        Some(OutcomeBanner::Defeat) => RtColor::Rgb(0xEF, 0x44, 0x44),
+        Some(OutcomeBanner::Draw) => RtColor::Rgb(0x38, 0xBD, 0xF8),
+        Some(OutcomeBanner::LocalWin(c)) => {
+            if c == my_color {
+                RtColor::Rgb(0x22, 0xC5, 0x5E)
+            } else {
+                RtColor::Rgb(0x6B, 0x72, 0x80)
+            }
+        }
+        None => RtColor::Rgb(0x5B, 0x64, 0x78),
+    };
+
+    let is_turn = b.my_turn() && b.game_over.is_none();
+    let _turn_text = if is_turn {
         " ● your turn"
     } else if b.in_check && b.game_over.is_none() {
         "  CHECK"
@@ -406,14 +661,19 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
             buf,
         );
     }
-    // Row 2: turn / check / material.
+    // Row 2: outcome tag / turn / check / material.
     if inner.height >= 2 {
         Line::from(Span::styled(
-            format!("{turn_text}{advantage}"),
+            format!("{outcome_tag}{_turn_text}{advantage}"),
             if is_turn {
                 theme.style(Role::Success).add_modifier(Modifier::BOLD)
             } else if b.in_check && b.game_over.is_none() {
                 theme.style(Role::Error).add_modifier(Modifier::BOLD)
+            } else if !outcome_tag.is_empty() {
+                theme
+                    .style(Role::Muted)
+                    .fg(tag_col)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 theme.style(Role::Muted)
             },
@@ -473,8 +733,6 @@ pub fn board_panel_rect(area: Rect, _model: &Model) -> Rect {
             });
     board_pane
 }
-
-use crate::chess::board::Color;
 
 #[cfg(test)]
 mod tests {
@@ -546,16 +804,16 @@ mod tests {
         let text = buf_text(&buf);
         assert!(text.contains("03:00"), "full white clock missing: {text}");
         assert!(text.contains("02:59"), "full black clock missing: {text}");
-        assert!(text.contains("[q] Quit"), "quit action missing: {text}");
+        assert!(text.contains("q quit"), "quit action missing: {text}");
         assert!(text.contains("moves"), "moves card missing: {text}");
         assert!(text.contains("offline"), "offline missing: {text}");
         assert!(
             !text.contains("disconnected"),
             "disconnected must not appear offline: {text}"
         );
-        assert!(text.contains("[v] Art"), "footer art missing: {text}");
-        assert!(text.contains("[s] Skin"), "footer skin missing: {text}");
-        assert!(text.contains("[u] Undo"), "footer undo missing: {text}");
+        assert!(text.contains("u undo"), "footer undo missing: {text}");
+        assert!(text.contains("v art"), "footer art missing: {text}");
+        assert!(text.contains("s skin"), "footer skin missing: {text}");
     }
 
     #[test]
@@ -565,12 +823,12 @@ mod tests {
         let text = buf_text(&buf);
         assert!(text.contains("03:00"));
         assert!(text.contains("02:59"));
-        assert!(text.contains("[q] Quit"));
+        assert!(text.contains("q quit"));
         assert!(text.contains("moves"));
         assert!(text.contains("offline"));
         assert!(!text.contains("disconnected"));
-        assert!(text.contains("[v] Art"));
-        assert!(text.contains("[s] Skin"));
-        assert!(text.contains("[u] Undo"));
+        assert!(text.contains("u undo"));
+        assert!(text.contains("v art"));
+        assert!(text.contains("s skin"));
     }
 }

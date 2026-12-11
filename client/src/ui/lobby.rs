@@ -16,7 +16,7 @@ const CARD_MAX_W: u16 = 56;
 /// Card content height in rows (padded inner area).
 const CARD_H: u16 = 19;
 /// Minimum terminal height for the typographic wordmark header.
-const HEADER_MIN_H: u16 = 26;
+const HEADER_MIN_H: u16 = 28;
 /// Left label rail width for MATCH SETUP pill rows (8-col label + 1 space gap).
 const SETUP_RAIL_W: u16 = 9;
 /// Header zone rows when the wordmark is shown (3 lines + tagline + breathing row).
@@ -244,15 +244,18 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     let muted_fg = Style::new().fg(theme.text_muted);
     let secondary_fg = Style::new().fg(theme.text_secondary);
 
-    // ---- Crisp typographic header (hidden below 26 rows) -----------------
+    // ---- Crisp typographic header (hidden below 28 rows) -----------------
+    // Grouped with the card: wordmark + tagline sit immediately above the
+    // card top (gap <= 2 rows) instead of floating at row 0.
     if header_rows > 0 {
+        let header_start = geo.card.top().saturating_sub(HEADER_ROWS).max(area.top());
         for (i, line) in WORDMARK.iter().enumerate() {
             let w = text_width(line);
             let x = area.left() + area.width.saturating_sub(w) / 2;
             Span::styled(*line, accent_bold).render(
                 Rect {
                     x,
-                    y: area.top().saturating_add(i as u16),
+                    y: header_start.saturating_add(i as u16),
                     width: w,
                     height: 1,
                 },
@@ -264,7 +267,7 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         Span::styled(TAGLINE, muted_fg).render(
             Rect {
                 x,
-                y: area.top().saturating_add(3),
+                y: header_start.saturating_add(3),
                 width: w,
                 height: 1,
             },
@@ -322,14 +325,16 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     yy = yy.saturating_add(1);
 
     // ---- MATCH SETUP strip (solid inverted pills) ----------------------
+    // Each label and its pills share the exact same y row (geometry fixes the
+    // pill rows at inner.top()+12 / +13 / +14), so nothing shifts.
     render_section_header(buf, geo.inner, "MATCH SETUP", yy, theme);
-    yy = yy.saturating_add(1);
 
-    // Side: White / Random / Black.
+    // Side: White / Random / Black (label and pills share inner.top()+12).
+    let side_y = geo.inner.top().saturating_add(12);
     Span::styled("Side   ", secondary_fg).render(
         Rect {
             x: geo.inner.left(),
-            y: yy,
+            y: side_y,
             width: SETUP_RAIL_W,
             height: 1,
         },
@@ -344,13 +349,13 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         Span::styled(format!(" {label} "), pill_style(active, theme))
             .render(geo.side_pills[i], buf);
     }
-    yy = yy.saturating_add(1);
 
-    // Clock: 5+0 / 10+0 / 3+2 / Off.
+    // Clock: 5+0 / 10+0 / 3+2 / Off (label and pills share inner.top()+13).
+    let clock_y = geo.inner.top().saturating_add(13);
     Span::styled("Clock  ", secondary_fg).render(
         Rect {
             x: geo.inner.left(),
-            y: yy,
+            y: clock_y,
             width: SETUP_RAIL_W,
             height: 1,
         },
@@ -361,13 +366,13 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         Span::styled(format!(" {label} "), pill_style(active, theme))
             .render(geo.clock_pills[i], buf);
     }
-    yy = yy.saturating_add(1);
 
-    // Board: hd / pixel / unicode, plus subtle skin tag on the right.
+    // Board: hd / pixel / unicode (label and pills share inner.top()+14).
+    let board_y = geo.inner.top().saturating_add(14);
     Span::styled("Board  ", secondary_fg).render(
         Rect {
             x: geo.inner.left(),
-            y: yy,
+            y: board_y,
             width: SETUP_RAIL_W,
             height: 1,
         },
@@ -394,14 +399,14 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
         Span::styled(tag, muted_fg).render(
             Rect {
                 x: tag_x,
-                y: yy,
+                y: board_y,
                 width: tag_w,
                 height: 1,
             },
             buf,
         );
     }
-    yy = yy.saturating_add(1);
+    yy = board_y.saturating_add(1);
 
     // ---- Bottom separator + contextual hint strip ----------------------
     let fill = "─".repeat(geo.inner.width as usize);

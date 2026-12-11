@@ -354,7 +354,7 @@ fn game_over_renders_strictly_in_sidebar() {
     let buf = render(&model, 80, 24);
     let text = buf_text(&buf);
     assert!(
-        text.contains("Game Over"),
+        text.contains("defeat") || text.contains("YOU LOST"),
         "game over title missing: {text}"
     );
     assert!(text.contains("Qg5#"), "final move missing: {text}");
@@ -704,4 +704,138 @@ fn lobby_navigation_and_hotkeys() {
     // Online is skipped by nav: selection must never land on it.
     update(&mut model, key(KeyCode::Char('j')));
     assert_ne!(model.lobby.selected, ONLINE_ROW);
+}
+
+// ------------------------------------------------------------------
+// Phase 3 regression tests for the v0.1.0 visual-bug fixes.
+
+/// Return the row `y` on which `substr` first appears in the buffer.
+fn row_of(buf: &Buffer, substr: &str) -> Option<u16> {
+    let area = buf.area();
+    let w = area.width as usize;
+    for y in 0..area.height {
+        let row: String = (0..w)
+            .map(|x| buf[(x as u16, y)].symbol().to_string())
+            .collect();
+        if row.contains(substr) {
+            return Some(y);
+        }
+    }
+    None
+}
+
+/// Test: MATCH SETUP pill rows align labels and pills on the exact same `y`.
+#[test]
+fn lobby_pill_row_alignment() {
+    for (w, h) in [(90, 38), (120, 42)] {
+        let model = base_model();
+        let buf = render(&model, w, h);
+        assert_eq!(
+            row_of(&buf, "Side"),
+            row_of(&buf, "White"),
+            "Side label and White pill not on same row at {w}×{h}"
+        );
+        assert_eq!(
+            row_of(&buf, "Clock"),
+            row_of(&buf, "10+0"),
+            "Clock label and 10+0 pill not on same row at {w}×{h}"
+        );
+        assert_eq!(
+            row_of(&buf, "Board"),
+            row_of(&buf, "hd"),
+            "Board label and hd pill not on same row at {w}×{h}"
+        );
+    }
+}
+
+/// Test: wordmark + tagline sit immediately above the card (gap <= 2 rows),
+/// never pinned at row 0 with a large gap.
+#[test]
+fn lobby_wordmark_proximity() {
+    let model = base_model();
+    let buf = render(&model, 100, 40);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("keyboard-first terminal chess"),
+        "tagline missing: {text}"
+    );
+    let tagline_row = row_of(&buf, "keyboard-first terminal chess").unwrap();
+    let card_top = row_of(&buf, "╭ play").unwrap();
+    let gap = card_top.saturating_sub(tagline_row);
+    assert!(
+        gap <= 2,
+        "wordmark tagline-to-card gap too large: tagline row={tagline_row} card top={card_top} gap={gap}"
+    );
+}
+
+/// Test: offline Match footer starts with `offline`, never `online`/`disconnected`,
+/// and rank gutters render 8..1 on both edges.
+#[test]
+fn match_offline_footer_and_rank_gutters() {
+    let mut model = checkmate_model();
+    model.board.game_over = None; // live offline match
+    let buf = render(&model, 100, 38);
+    let text = buf_text(&buf);
+    // Footer is the last row.
+    let footer: String = (0..buf.area().width)
+        .map(|x| buf[(x, buf.area().height - 1)].symbol().to_string())
+        .collect();
+    assert!(
+        footer.starts_with("offline"),
+        "footer does not start with offline: {footer:?}"
+    );
+    assert!(
+        !footer.contains("online") && !footer.contains("disconnected"),
+        "footer must not say online/disconnected offline: {footer:?}"
+    );
+    // Rank gutters render 8..1.
+    for digit in "87654321".chars() {
+        assert!(
+            text.contains(digit),
+            "rank digit {digit} missing from gutters: {text}"
+        );
+    }
+}
+
+// ------------------------------------------------------------------
+// Preferences persistence (save/reload round-trip in a temp file).
+
+#[test]
+fn prefs_persistence_round_trip() {
+    use std::collections::HashMap;
+    use std::env;
+    use std::fs;
+
+    let tmp = env::temp_dir().join(format!("termchess-prefs-test-{}.toml", std::process::id()));
+    env::set_var("TERMCHESS_PREFS_PATH", &tmp);
+    let _ = fs::remove_file(&tmp);
+
+    let mut prefs: HashMap<String, String> = HashMap::new();
+    prefs.insert("pieces".into(), "unicode".into());
+    prefs.insert("skin".into(), "Walnut Wood".into());
+    prefs.insert("clock".into(), "0".into());
+    prefs.insert("difficulty".into(), "pass".into());
+    prefs.insert("side".into(), "black".into());
+    termchess::config::save_prefs(&prefs).expect("save prefs");
+
+    let loaded = termchess::config::load_prefs();
+    assert_eq!(loaded.get("pieces"), Some(&"unicode".to_string()));
+    assert_eq!(loaded.get("skin"), Some(&"Walnut Wood".to_string()));
+    assert_eq!(loaded.get("clock"), Some(&"0".to_string()));
+    assert_eq!(loaded.get("difficulty"), Some(&"pass".to_string()));
+    assert_eq!(loaded.get("side"), Some(&"black".to_string()));
+
+    // apply_prefs round-trips into the model.
+    let mut model = base_model();
+    model.apply_prefs(&loaded);
+    assert_eq!(
+        model.board.board_skin,
+        termchess::ui::theme::BoardSkin::WalnutWood
+    );
+    assert_eq!(model.lobby.clock_idx, 0);
+    assert_eq!(model.lobby.selected, termchess::model::PASS_AND_PLAY);
+    assert_eq!(model.lobby.side, PlayColor::Black);
+
+    let _ = fs::remove_file(&tmp);
+    env::remove_var("TERMCHESS_PREFS_PATH");
 }

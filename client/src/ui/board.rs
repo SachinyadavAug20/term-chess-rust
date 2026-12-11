@@ -198,10 +198,65 @@ impl BoardWidget {
 
         let piece_style = model.config.piece_style;
         let skin_name = model.board.board_skin.name();
+        let game_over = model.board.game_over.is_some();
+
+        // Outcome-aware board border accent (kept inside the sidebar so the
+        // HD board stays unobstructed).
+        let board_border_color = model.board.game_over.as_ref().and_then(|go| {
+            let is_draw = go.reason.contains("stalemate")
+                || go.reason.contains("threefold")
+                || go.reason.contains("50-move")
+                || go.reason.contains("insufficient")
+                || go.reason.contains("draw");
+            if is_draw {
+                Some(RtColor::Rgb(0x38, 0xBD, 0xF8))
+            } else if go.reason.contains("checkmate") {
+                let white_won = go.result == "white_win" || go.reason.contains("White wins");
+                let my_color = model.board.my_color.unwrap_or(Color::White);
+                let winner = if white_won {
+                    Color::White
+                } else {
+                    Color::Black
+                };
+                let is_bot = model.board.opponent_is_bot || model.board.opponent_name == "Easy";
+                if !is_bot {
+                    // Pass & Play: gold
+                    Some(RtColor::Rgb(0xF5, 0x9E, 0x0B))
+                } else if winner == my_color {
+                    // Victory: emerald
+                    Some(RtColor::Rgb(0x22, 0xC5, 0x5E))
+                } else {
+                    // Defeat: muted crimson
+                    Some(RtColor::Rgb(0x7F, 0x1D, 0x1D))
+                }
+            } else {
+                None
+            }
+        });
+
+        // On Game Over the mated side is the side to move; resolve its king
+        // once so we can tint the mated king square crimson. (Pure: the
+        // engine is stateless and cheap to construct per frame.)
+        let mated_king = if game_over
+            && model
+                .board
+                .game_over
+                .as_ref()
+                .map(|g| g.reason.contains("checkmate"))
+                .unwrap_or(false)
+        {
+            king_square(model)
+        } else {
+            None
+        };
+
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(theme.style(Role::Border))
+            .border_style(board_border_color.map_or_else(
+                || theme.style(Role::Border),
+                |c| theme.style(Role::Border).fg(c),
+            ))
             .title(
                 Title::from(" termchess ")
                     .position(Position::Top)
@@ -367,8 +422,15 @@ impl BoardWidget {
                 if selection == Some(square) {
                     bg = rgb(theme, palette.selected);
                 }
-                if cursor == square {
+                // Game over: hide the bright yellow cursor square entirely so
+                // it never sits arbitrarily on a non-mating square.
+                if !game_over && cursor == square {
                     bg = rgb(theme, palette.cursor);
+                }
+                // On checkmate, tint the mated King's square dark crimson so
+                // the checkmate pattern reads at a glance.
+                if mated_king == Some(square) {
+                    bg = rgb(theme, (0x99, 0x1B, 0x1B));
                 }
 
                 // X-Ray: cool cyan/emerald tint when you control more; warm

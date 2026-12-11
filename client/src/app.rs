@@ -80,6 +80,10 @@ impl App {
         });
 
         let mut model = Model::new(self.config.clone());
+        // Restore saved user preferences (skin, pieces, clock, difficulty,
+        // side) so the app remembers your choices across restarts. Fails
+        // silently if no prefs file exists yet.
+        model.apply_prefs(&crate::config::load_prefs());
         let mut tick_count: u64 = 0;
         let mut quit = false;
 

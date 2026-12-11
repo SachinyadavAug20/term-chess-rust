@@ -1,7 +1,9 @@
 //! Client configuration: server URL precedence, colour/ascii flags, and
 //! `--show-config` reporting.
 
+use std::collections::HashMap;
 use std::env;
+use std::path::PathBuf;
 
 /// Compile-time default server URL, baked by `build.rs` from
 /// `TERMCHESS_DEFAULT_SERVER_URL` (falls back to `wss://termchess.fly.dev/ws`).
@@ -251,7 +253,12 @@ pub fn load_config() -> Result<Config, ConfigError> {
 
     let color = cli.color.unwrap_or_else(ColorChoice::from_env);
 
-    let piece_style = cli.pieces.unwrap_or_default();
+    // CLI `--pieces` wins; otherwise restore the saved preference, falling
+    // back to the default (HD).
+    let saved_piece_style = load_prefs()
+        .get("pieces")
+        .and_then(|v| parse_piece_style(v));
+    let piece_style = cli.pieces.or(saved_piece_style).unwrap_or_default();
 
     // HD needs a terminal graphics protocol; fall back to pixel for
     // monochrome / headless / non-graphics terminals.
@@ -307,6 +314,64 @@ pub fn show_config(config: &Config) {
         "engine: {}",
         config.engine.as_deref().unwrap_or("(built-in)")
     );
+}
+
+/// Preference keys persisted to `~/.config/termchess/prefs.toml` (overridable
+/// via `TERMCHESS_PREFS_PATH` for tests so the real user config is never
+/// touched).
+pub const PREFS_KEYS: &[&str] = &["pieces", "skin", "clock", "difficulty", "side"];
+
+/// Resolve the prefs file path. Tests should set `TERMCHESS_PREFS_PATH` to a
+/// temp file so the user's real `~/.config` is never touched.
+pub fn prefs_path() -> PathBuf {
+    if let Ok(p) = env::var("TERMCHESS_PREFS_PATH") {
+        return PathBuf::from(p);
+    }
+    let home = env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    home.join(".config/termchess/prefs.toml")
+}
+
+/// Load persisted preferences as raw `key = value` pairs. Fails silently
+/// (returns empty) if the file is missing or unreadable.
+pub fn load_prefs() -> HashMap<String, String> {
+    let path = prefs_path();
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(_) => return HashMap::new(),
+    };
+    let mut map = HashMap::new();
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    map
+}
+
+/// Persist preferences as sorted `key = value` lines. Fails silently on IO
+/// error (returns `Err` so callers can ignore it).
+pub fn save_prefs(prefs: &HashMap<String, String>) -> std::io::Result<()> {
+    let path = prefs_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut lines: Vec<String> = prefs
+        .iter()
+        .map(|(k, v)| format!("{} = {}", k, v))
+        .collect();
+    lines.sort();
+    let contents = if lines.is_empty() {
+        String::new()
+    } else {
+        lines.join("\n") + "\n"
+    };
+    std::fs::write(&path, contents)
 }
 
 #[derive(Debug, thiserror::Error)]

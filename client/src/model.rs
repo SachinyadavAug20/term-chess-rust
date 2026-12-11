@@ -8,6 +8,7 @@ use crate::protocol::{TimeControl, User};
 use crate::ui::theme::BoardSkin;
 use shakmaty::zobrist::{Zobrist64, ZobristHash};
 use shakmaty::{Chess, EnPassantMode};
+use std::collections::HashMap;
 use std::time::Instant;
 
 /// Top-level screens.
@@ -403,6 +404,56 @@ impl Model {
 
     pub fn connected(&self) -> bool {
         matches!(self.conn, ConnStatus::Online { .. })
+    }
+
+    /// Apply persisted user preferences to the lobby/board model. CLI flags
+    /// take precedence; this only fills in values the user previously saved.
+    /// Unknown or unparseable values are ignored silently.
+    pub fn apply_prefs(&mut self, prefs: &HashMap<String, String>) {
+        if let Some(v) = prefs.get("skin") {
+            if let Some(skin) = BoardSkin::ALL
+                .iter()
+                .find(|s| s.name().eq_ignore_ascii_case(v))
+            {
+                self.board.board_skin = *skin;
+            }
+        }
+        if let Some(v) = prefs.get("clock") {
+            if let Ok(idx) = v.parse::<usize>() {
+                if idx <= NO_CLOCK {
+                    self.lobby.clock_idx = idx;
+                }
+            }
+        }
+        if let Some(v) = prefs.get("difficulty") {
+            let idx = match v.as_str() {
+                "easy" => 0,
+                "medium" => 1,
+                "hard" => 2,
+                "master" => 3,
+                "pass" | "pass_and_play" | "pass & play" => PASS_AND_PLAY,
+                _ => {
+                    if let Ok(i) = v.parse::<usize>() {
+                        if i <= PASS_AND_PLAY {
+                            i
+                        } else {
+                            return;
+                        }
+                    } else {
+                        return;
+                    }
+                }
+            };
+            self.lobby.selected = idx;
+        }
+        if let Some(v) = prefs.get("side") {
+            self.lobby.side = match v.as_str() {
+                "white" => PlayColor::White,
+                "random" => PlayColor::Random,
+                "black" => PlayColor::Black,
+                _ => self.lobby.side,
+            };
+        }
     }
 }
 

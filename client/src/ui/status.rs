@@ -1,7 +1,7 @@
 //! Status bar widget: one-line footer with keycap hints.
 //! Render-only: never mutates `Model`.
 
-use crate::model::{ConnStatus, Model, Screen};
+use crate::model::{Model, Screen};
 use crate::ui::theme::{Role, UiPalette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -58,50 +58,53 @@ fn render_lobby_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'s
     Line::from(spans)
 }
 
-/// Match footer — bold amber keys with muted gray labels.
+/// Match footer — always `offline` in offline/local mode (never `online` or
+/// `disconnected`). Bracket-free keycap typography matching the lobby:
+/// bold amber key `#F59E0B` + muted gray label `#6B7280`, 2-space gaps.
 ///
-/// Drops `[u] Undo` and `[f] Flip` gracefully when terminal width < 96 so
-/// nothing ever truncates mid-bracket.
-pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
-    let prefix = if model.config.offline {
-        "offline  "
-    } else {
-        match &model.conn {
-            ConnStatus::Online { .. } => "online  ",
-            ConnStatus::Connecting | ConnStatus::Disconnected | ConnStatus::Offline => "offline  ",
-        }
-    };
+/// Wide (>= 104 cols): `offline   Space jump   x xray   u undo   v art   s
+/// skin   f flip   ^R resign   ? manual`
+/// Narrow (< 104 cols): drops `f flip` to guarantee zero clipping.
+///
+/// Zero clipping at 80×24, 96×36, 140×48.
+pub(crate) fn render_match_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
+    // Offline/local mode always reads `offline`. Never `online` or
+    // `disconnected` during an offline bot game.
+    let prefix = Span::styled("offline", theme.style(Role::Muted));
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
     let gap = Span::styled("  ", label);
     // (key, label) pairs in priority order — highest priority first.
-    let pairs: &[(&str, &str)] = &[
-        ("[Click/Arrows]", "Move"),
-        ("[a-h/1-8]", "Square"),
-        ("[u]", "Undo"),
-        ("[v]", "Art"),
-        ("[s]", "Skin"),
-        ("[f]", "Flip"),
-        ("[^R]", "Resign"),
-        ("[?]", "Help"),
-    ];
-    let mut spans: Vec<Span> = vec![Span::styled(prefix, label)];
-    let mut used = prefix.chars().count();
+    let pairs: &[(&str, &str)] = if width >= 104 {
+        &[
+            ("Space", "jump"),
+            ("x", "xray"),
+            ("u", "undo"),
+            ("v", "art"),
+            ("s", "skin"),
+            ("f", "flip"),
+            ("^R", "resign"),
+            ("?", "manual"),
+            ("q", "quit"),
+        ]
+    } else {
+        &[
+            ("Space", "jump"),
+            ("x", "xray"),
+            ("u", "undo"),
+            ("v", "art"),
+            ("s", "skin"),
+            ("^R", "resign"),
+            ("?", "manual"),
+            ("q", "quit"),
+        ]
+    };
+    let mut spans: Vec<Span> = vec![prefix, Span::styled("   ", label)];
     for &(k, l) in pairs {
-        // Drop [u] Undo and [f] Flip when terminal is narrow (< 96 cols).
-        let seg_skip = matches!(k, "[u]" | "[f]") && width < 96;
-        if seg_skip {
-            continue;
-        }
-        let seg_len = k.chars().count() + 1 + l.chars().count() + 2;
-        if used + seg_len > width as usize {
-            break; // drop this and every lower-priority pair
-        }
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(" ", label));
         spans.push(Span::styled(l, label));
         spans.push(gap.clone());
-        used += seg_len;
     }
     Line::from(spans)
 }

@@ -993,16 +993,17 @@ mod tests {
         let footer = text.lines().last().unwrap_or("");
         let trimmed = footer.trim_end();
         assert!(
-            trimmed.contains("[Click/Arrows]"),
-            "move hint missing: {trimmed:?}"
-        );
-        assert!(
             trimmed.contains("offline"),
             "offline prefix missing: {trimmed:?}"
         );
         assert!(
-            trimmed.contains("[f] Flip"),
-            "flip hint missing: {trimmed:?}"
+            trimmed.contains("Space jump"),
+            "jump hint missing: {trimmed:?}"
+        );
+        // Narrow sidebar (<104 cols) drops [f] Flip to avoid clipping.
+        assert!(
+            !trimmed.contains("f flip"),
+            "narrow footer should drop f flip: {trimmed:?}"
         );
     }
 
@@ -1035,8 +1036,13 @@ mod tests {
         );
         let footer = text.lines().last().unwrap_or("");
         assert!(
-            footer.trim_end().contains("[?] Help"),
+            footer.trim_end().contains("? manual"),
             "footer truncated at 140 cols: {:?}",
+            footer.trim_end()
+        );
+        assert!(
+            footer.trim_end().contains("f flip"),
+            "wide footer should keep f flip: {:?}",
             footer.trim_end()
         );
     }

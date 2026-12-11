@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.0] - 2026-12-11
+
+### Released
+
+- Redesign the Main Menu as a formal TUI: centered card (max 56 cols), crisp block wordmark header (auto-hides below 28 rows so 80×24 stays clean), grouped PLAY/MORE/MATCH SETUP sections with hairline headers, full-row solid selection bars, solid inverted pills (Side / Clock / Board art), and a one-line contextual hint strip.
+- Fix MATCH SETUP pill alignment: labels and pills now share the exact same row; right-aligned ELO column never shifts when the selection bar moves; top-right `╮` corner stays intact.
+- Fix the Match footer: always `offline` offline (never `online`/`disconnected`), bracket-free amber keycaps, zero clipping at 80×24, 96×36, 140×48.
+- Restore `8..1` rank coordinates on both edges of the HD board.
+- Clean game-over UI: emerald/crimson/gold-bordered result cards (`YOU WIN` / `YOU LOST` / `DRAW` / `WHITE WINS` / `BLACK WINS`), crowned/dimmed player cards, board border accent, crimson mated-King highlight, yellow cursor hidden on game over.
+- Persist user preferences (skin, pieces, clock, difficulty, side) to `~/.config/termchess/prefs.toml` (overridable via `TERMCHESS_PREFS_PATH`).
+- Add regression tests for all four visual bugs plus preference persistence.
+- Polish README/CHANGELOG for the shipped v0.1.0 app.
+
 ## 0.1.0
 
 ### M1 — Foundations
