@@ -20,35 +20,24 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette, _t
 }
 
 /// Lobby footer hints — Helix/Lazygit-style keycaps (bold amber key, muted
-/// label, 2-space gaps). Two variants so nothing is ever clipped mid-word:
-/// full width at >= 92 cols, compact below. Both variants fit comfortably
-/// inside 80 columns, guaranteeing zero clipping at 80×24, 88×36, 140×48.
-fn render_lobby_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
+/// label, 2-space gaps). Always shows the compact set so nothing is ever
+/// clipped mid-word: `offline   Enter play   j/k move   h/l side   t clock
+/// v art   ? guide   q quit`. Fits inside 80 columns, guaranteeing zero
+/// clipping at 80×24, 88×36, 140×48.
+fn render_lobby_footer(_model: &Model, theme: &UiPalette, _width: u16) -> Line<'static> {
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
     let gap = Span::styled("  ", label);
     let mut spans: Vec<Span> = vec![Span::styled("offline", label), Span::styled("  ", label)];
-    let pairs: &[(&str, &str)] = if width >= 92 {
-        &[
-            ("j/k", "move"),
-            ("1-6", "jump"),
-            ("h/l", "side"),
-            ("t", "clock"),
-            ("v", "art"),
-            ("Enter", "play"),
-            ("?", "manual"),
-            ("q", "quit"),
-        ]
-    } else {
-        &[
-            ("j/k", "move"),
-            ("h/l", "side"),
-            ("t", "clock"),
-            ("Enter", "play"),
-            ("?", "manual"),
-            ("q", "quit"),
-        ]
-    };
+    let pairs: &[(&str, &str)] = &[
+        ("Enter", "play"),
+        ("j/k", "move"),
+        ("h/l", "side"),
+        ("t", "clock"),
+        ("v", "art"),
+        ("?", "guide"),
+        ("q", "quit"),
+    ];
     for &(k, l) in pairs {
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(" ", label));
@@ -62,20 +51,32 @@ fn render_lobby_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'s
 /// `disconnected`). Bracket-free keycap typography matching the lobby:
 /// bold amber key `#F59E0B` + muted gray label `#6B7280`, 2-space gaps.
 ///
-/// Wide (>= 104 cols): `offline   Space jump   x xray   u undo   v art   s
-/// skin   f flip   ^R resign   ? manual`
-/// Narrow (< 104 cols): drops `f flip` to guarantee zero clipping.
+/// During play (>= 104 cols): `offline   Space jump   x xray   u undo   v art   s
+/// skin   f flip   ^R resign   ? manual   q quit`
+/// During play (< 104 cols): drops `f flip` to guarantee zero clipping.
+/// On game over: `offline   r again   m menu   v art   s skin   f flip   ? guide   q quit`.
 ///
 /// Zero clipping at 80×24, 96×36, 140×48.
-pub(crate) fn render_match_footer(_model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
+pub(crate) fn render_match_footer(model: &Model, theme: &UiPalette, width: u16) -> Line<'static> {
     // Offline/local mode always reads `offline`. Never `online` or
     // `disconnected` during an offline bot game.
     let prefix = Span::styled("offline", theme.style(Role::Muted));
     let key = theme.style(Role::Accent).add_modifier(Modifier::BOLD);
     let label = theme.style(Role::Muted);
     let gap = Span::styled("  ", label);
+    let game_over = model.board.game_over.is_some();
     // (key, label) pairs in priority order — highest priority first.
-    let pairs: &[(&str, &str)] = if width >= 104 {
+    let pairs: &[(&str, &str)] = if game_over {
+        &[
+            ("r", "again"),
+            ("m", "menu"),
+            ("v", "art"),
+            ("s", "skin"),
+            ("f", "flip"),
+            ("?", "guide"),
+            ("q", "quit"),
+        ]
+    } else if width >= 104 {
         &[
             ("Space", "jump"),
             ("x", "xray"),

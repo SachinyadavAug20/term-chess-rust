@@ -51,49 +51,49 @@ const MENU_ROWS: [MenuRow; LOBBY_ROWS] = [
         shortcut: "1  ",
         label: "Easy",
         badge: "~700",
-        hint: "Relaxed sparring bot (Softmax T=220) · great for warmups",
+        hint: "Friendly bot · makes mistakes, fun to beat",
         dimmed: false,
     },
     MenuRow {
         shortcut: "2  ",
         label: "Medium",
         badge: "~1150",
-        hint: "Balanced club opponent (Softmax T=90) · punishes hangs",
+        hint: "Balanced club opponent · fair tactical games",
         dimmed: false,
     },
     MenuRow {
         shortcut: "3  ",
         label: "Hard",
         badge: "~1600",
-        hint: "Sharp tactical search (depth 3) · tight calculation",
+        hint: "Sharp opponent · punishes blunders quickly",
         dimmed: false,
     },
     MenuRow {
         shortcut: "4  ",
         label: "Master",
         badge: "~2000",
-        hint: "Near-deterministic engine (depth 3) · full strength",
+        hint: "Full engine strength · toughest challenge",
         dimmed: false,
     },
     MenuRow {
         shortcut: "5  ",
         label: "Pass & Play",
         badge: "2P local",
-        hint: "Local two-player chess on one terminal",
+        hint: "Two players sharing one keyboard",
         dimmed: false,
     },
     MenuRow {
         shortcut: "6  ",
-        label: "Manual",
-        badge: "guide & keys",
-        hint: "Jump labels, SAN typing, X-ray, coach whisper & jokes",
+        label: "How to Play",
+        badge: "quick guide",
+        hint: "Simple controls, jump keys & quick tips",
         dimmed: false,
     },
     MenuRow {
         shortcut: "   ",
         label: "Online",
         badge: "coming soon",
-        hint: "Ranked queues & 6-char friend rooms — coming soon",
+        hint: "Multiplayer matchmaking · coming soon",
         dimmed: true,
     },
 ];
@@ -310,8 +310,8 @@ pub fn render(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalette) {
     let selected = lobby.selected;
 
     let mut yy = geo.inner.top();
-    render_section_header(buf, geo.inner, "PLAY", yy, theme);
-    yy = yy.saturating_add(1);
+    // PLAY section: rows start directly below the border title (no redundant
+    // "PLAY" hairline).
     for i in 0..=PASS_AND_PLAY {
         render_menu_row(buf, &geo, selected, i, yy, theme);
         yy = yy.saturating_add(1);

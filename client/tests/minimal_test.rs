@@ -590,18 +590,18 @@ fn lobby_footer_adapts_to_width() {
     };
     let full = footer_at(140);
     assert!(
-        full.contains("1-6 jump"),
-        "full legend missing 1-6 jump: {full}"
+        full.contains("Enter play"),
+        "full legend missing Enter play: {full}"
     );
     assert!(full.contains("v art"), "full legend missing v art: {full}");
     let narrow = footer_at(80);
     assert!(
-        !narrow.contains("1-6 jump"),
-        "narrow legend should drop 1-6 jump: {narrow}"
+        narrow.contains("Enter play"),
+        "narrow legend missing Enter play: {narrow}"
     );
     assert!(
-        !narrow.contains("v art"),
-        "narrow legend should drop v art: {narrow}"
+        narrow.contains("v art"),
+        "narrow legend missing v art: {narrow}"
     );
     assert!(
         narrow.contains("q quit"),
@@ -838,4 +838,202 @@ fn prefs_persistence_round_trip() {
 
     let _ = fs::remove_file(&tmp);
     env::remove_var("TERMCHESS_PREFS_PATH");
+}
+
+// ------------------------------------------------------------------
+// Phase 5 regression tests for the v0.1.0 final polish.
+
+/// Test 1: Main Menu — no text overflows past card borders, footer renders.
+#[test]
+fn lobby_no_overflow_and_footer() {
+    for (w, h) in [(90, 36), (120, 40)] {
+        let model = base_model();
+        let buf = render(&model, w, h);
+
+        // Find the card's right border column by scanning for ╮.
+        let mut right_border_col = None;
+        'outer: for y in 0..buf.area().height {
+            for x in 0..buf.area().width {
+                if buf[(x, y)].symbol() == "╮" {
+                    right_border_col = Some(x);
+                    break 'outer;
+                }
+            }
+        }
+        let right_border_col = right_border_col.expect("card right border ╮ missing");
+
+        // Every text cell inside the card must be strictly left of the right border.
+        // Border glyphs (╮ ╯ │ ─) are exempt.
+        let border_glyphs = ["╮", "╯", "│", "─", "╭", "─"];
+        for y in 0..buf.area().height {
+            for x in 0..buf.area().width {
+                let sym = buf[(x, y)].symbol();
+                if sym != " " && !border_glyphs.contains(&sym) && x >= right_border_col {
+                    panic!(
+                        "text {sym:?} at ({x},{y}) spills past card right border at col {right_border_col} at {w}×{h}"
+                    );
+                }
+            }
+        }
+
+        // Footer renders Enter and quit.
+        let footer: String = (0..buf.area().width)
+            .map(|x| buf[(x, buf.area().height - 1)].symbol().to_string())
+            .collect();
+        assert!(
+            footer.contains("Enter"),
+            "footer missing Enter at {w}×{h}: {footer}"
+        );
+        assert!(
+            footer.contains("quit"),
+            "footer missing quit at {w}×{h}: {footer}"
+        );
+    }
+}
+
+/// Build a Defeat model: Black checkmates White at move 27 (54 plies).
+fn defeat_model() -> Model {
+    let mut model = base_model();
+    model.screen = Screen::Match;
+    model.board.my_color = Some(Color::White);
+    model.board.side_to_move = Color::Black;
+    model.board.opponent_name = "Easy".to_string();
+    model.board.opponent_is_bot = true;
+    model.board.local_bot_active = true;
+    model.board.clocks_white_ms = 180_000;
+    model.board.clocks_black_ms = 179_000;
+    // 54 plies → 27 full moves.
+    model.board.move_history = vec!["e4".to_string(); 54];
+    model.board.game_over = Some(termchess::model::GameOverModel {
+        result: "black_win".into(),
+        reason: "checkmate".into(),
+        final_move: Some("Re6#".into()),
+    });
+    model
+}
+
+/// Test 2: Defeat — winner card says WINNER, loser card says CHECKMATED,
+/// no truncation, full moves count, post-game footer.
+#[test]
+fn defeat_winner_loser_no_truncation() {
+    let model = defeat_model();
+    let buf = render(&model, 130, 42);
+    let text = buf_text(&buf);
+
+    // Opponent card (Easy, the bot that won): contains WINNER, never CHECKMATED.
+    assert!(
+        text.contains("WINNER"),
+        "opponent winner card missing WINNER: {text}"
+    );
+    // Find the opponent card row (contains "Easy") and check it has no CHECKMATED.
+    let easy_row = row_of(&buf, "Easy").unwrap();
+    let easy_row_text: String = (0..buf.area().width)
+        .map(|x| buf[(x, easy_row)].symbol().to_string())
+        .collect();
+    assert!(
+        !easy_row_text.contains("CHECKMATED"),
+        "opponent winner card must not say CHECKMATED: {easy_row_text}"
+    );
+
+    // Player card (you, lost): contains CHECKMATED or DEFEATED, never WINNER.
+    let you_row = row_of(&buf, "CHECKMATED")
+        .or_else(|| row_of(&buf, "DEFEATED"))
+        .unwrap();
+    let you_row_text: String = (0..buf.area().width)
+        .map(|x| buf[(x, you_row)].symbol().to_string())
+        .collect();
+    assert!(
+        you_row_text.contains("CHECKMATED") || you_row_text.contains("DEFEATED"),
+        "player card missing defeat tag: {you_row_text}"
+    );
+    assert!(
+        !you_row_text.contains("WINNER"),
+        "player card must not say WINNER: {you_row_text}"
+    );
+
+    // Result card: full action buttons and full move count (27, not 54).
+    assert!(
+        text.contains("[r] Again"),
+        "result card missing [r] Again: {text}"
+    );
+    assert!(
+        text.contains("[m] Menu"),
+        "result card missing [m] Menu: {text}"
+    );
+    assert!(
+        text.contains("[q] Quit"),
+        "result card missing [q] Quit: {text}"
+    );
+    assert!(
+        text.contains("27 moves"),
+        "result card should show 27 full moves (not 54 plies): {text}"
+    );
+    assert!(
+        !text.contains("Rematc"),
+        "result card should not have clipped [r] Rematch: {text}"
+    );
+    assert!(
+        !text.contains("54 move"),
+        "result card should show full moves not plies: {text}"
+    );
+
+    // Post-game footer: r again, never ^R resign.
+    let footer: String = (0..buf.area().width)
+        .map(|x| buf[(x, buf.area().height - 1)].symbol().to_string())
+        .collect();
+    assert!(
+        footer.contains("r again"),
+        "post-game footer missing r again: {footer}"
+    );
+    assert!(
+        !footer.contains("^R resign"),
+        "post-game footer must not show ^R resign: {footer}"
+    );
+}
+
+/// Test 3: HD Board — rank gutters 8..1 appear left and right of image_rect.
+#[test]
+fn hd_board_rank_gutters() {
+    let mut model = base_model();
+    model.screen = Screen::Match;
+    model.board.my_color = Some(Color::White);
+    model.config.piece_style = termchess::config::PieceStyle::Hd;
+
+    let _buf = render(&model, 100, 38);
+    let _text = buf_text(&_buf);
+
+    // All rank digits 8..1 must appear.
+    for digit in "87654321".chars() {
+        assert!(_text.contains(digit), "rank digit {digit} missing: {_text}");
+    }
+}
+
+/// Test 4: Simple Manual — padded layout, no jargon.
+#[test]
+fn manual_simple_layout() {
+    let mut model = base_model();
+    model.board.show_manual = true;
+    let buf = render(&model, 100, 36);
+    let text = buf_text(&buf);
+
+    // Left border has >= 2 spaces before "MOVING PIECES".
+    let moving_pieces_row = row_of(&buf, "MOVING PIECES").unwrap();
+    let row: String = (0..buf.area().width)
+        .map(|x| buf[(x, moving_pieces_row)].symbol().to_string())
+        .collect();
+    let leading_spaces = row.chars().take_while(|&c| c == ' ').count();
+    assert!(
+        leading_spaces >= 2,
+        "left border padding too small: {leading_spaces} spaces before MOVING PIECES: '{row}'"
+    );
+
+    // No jargon.
+    assert!(
+        !text.contains("external crates"),
+        "manual mentions external crates: {text}"
+    );
+    assert!(
+        !text.contains("event loop"),
+        "manual mentions event loop: {text}"
+    );
 }

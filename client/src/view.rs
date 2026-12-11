@@ -96,8 +96,8 @@ pub fn outcome_detail(model: &Model) -> Option<String> {
     let go = model.board.game_over.as_ref()?;
     let reason = outcome_reason(model).unwrap_or("Game over");
     let final_move = go.final_move.as_deref().unwrap_or("—");
-    let count = model.board.move_history.len();
-    Some(format!("{reason} · {final_move}  ·  {count} moves"))
+    let count = model.board.move_history.len().div_ceil(2);
+    Some(format!("{reason} · {final_move} · {count} moves"))
 }
 
 /// Render the full frame for `model` into `buf`.
@@ -297,29 +297,24 @@ fn render_opponent_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiP
     }
     // Row 1: outcome tag + material / thinking (dimmed when defeated).
     if inner.height >= 2 {
-        let tag_col = match outcome {
-            Some(OutcomeBanner::Victory) | Some(OutcomeBanner::LocalWin(_)) => {
+        // Determine the opponent's outcome tag from OUR outcome banner.
+        // If we lost (Defeat), the opponent won → they are the WINNER.
+        // If we won (Victory), the opponent lost → DEFEATED.
+        let (tag_text, tag_col) = match outcome {
+            Some(OutcomeBanner::Victory) => (" DEFEATED ", RtColor::Rgb(0x6B, 0x72, 0x80)),
+            Some(OutcomeBanner::Defeat) => {
+                // Opponent won by checkmate — their card says WINNER, not CHECKMATED.
+                (" WINNER ", RtColor::Rgb(0xF5, 0x9E, 0x0B))
+            }
+            Some(OutcomeBanner::Draw) => (" DRAW · ½ ", RtColor::Rgb(0x38, 0xBD, 0xF8)),
+            Some(OutcomeBanner::LocalWin(_)) => {
                 if opp_color == my_color {
-                    RtColor::Rgb(0x6B, 0x72, 0x80)
+                    (" WINNER ", RtColor::Rgb(0xF5, 0x9E, 0x0B))
                 } else {
-                    RtColor::Rgb(0xF5, 0x9E, 0x0B)
+                    (" DEFEATED ", RtColor::Rgb(0x6B, 0x72, 0x80))
                 }
             }
-            Some(OutcomeBanner::Defeat) => RtColor::Rgb(0xEF, 0x44, 0x44),
-            Some(OutcomeBanner::Draw) => RtColor::Rgb(0x38, 0xBD, 0xF8),
-            None => theme.style(Role::Muted).fg.unwrap_or(RtColor::Gray),
-        };
-        let tag_text = match outcome {
-            Some(OutcomeBanner::Victory) | Some(OutcomeBanner::LocalWin(_)) => {
-                if opp_color == my_color {
-                    " DEFEATED "
-                } else {
-                    " WINNER "
-                }
-            }
-            Some(OutcomeBanner::Defeat) => " CHECKMATED ",
-            Some(OutcomeBanner::Draw) => " DRAW · ½ ",
-            None => "",
+            None => ("", RtColor::Rgb(0x5B, 0x64, 0x78)),
         };
         let row = format!("{tag_text}{advantage}{thinking}");
         Line::from(Span::styled(
@@ -476,7 +471,7 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
     // Row 1: muted detail line.
     if inner.height >= 2 {
         let detail = outcome_detail(model).unwrap_or_default();
-        Line::from(Span::styled(format!(" {detail}"), theme.style(Role::Muted))).render(
+        Line::from(Span::styled(detail.as_str(), theme.style(Role::Muted))).render(
             Rect {
                 x: inner.left(),
                 y: inner.top() + 1,
@@ -490,8 +485,8 @@ fn render_game_over_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &Ui
     // Row 3: action row with solid primary CTA pill + muted links (compact,
     // never clips at sidebar widths 26–34).
     if inner.height >= 4 {
-        let rematch = " [r] Rematch ";
-        let links = " [m] Menu  [q] Quit";
+        let rematch = "[r] Again";
+        let links = "[m] Menu  [q] Quit";
         let rematch_len = rematch.chars().count() as u16;
         let rematch_x = inner.left();
         Line::from(Span::styled(
@@ -594,7 +589,15 @@ fn render_you_card(buf: &mut Buffer, area: Rect, model: &Model, theme: &UiPalett
     // Outcome tag on row 1 when game over.
     let outcome_tag = match outcome {
         Some(OutcomeBanner::Victory) => " WINNER ",
-        Some(OutcomeBanner::Defeat) => " DEFEATED ",
+        Some(OutcomeBanner::Defeat) => {
+            // Losing side: show the specific reason (checkmate / timeout / resignation).
+            match outcome_reason(model).unwrap_or("Game over") {
+                "Checkmate" => " CHECKMATED ",
+                "Time out" => " TIME OUT ",
+                "Resignation" => " RESIGNED ",
+                _ => " DEFEATED ",
+            }
+        }
         Some(OutcomeBanner::Draw) => " DRAW · ½ ",
         Some(OutcomeBanner::LocalWin(c)) => {
             if c == my_color {
@@ -811,9 +814,23 @@ mod tests {
             !text.contains("disconnected"),
             "disconnected must not appear offline: {text}"
         );
-        assert!(text.contains("u undo"), "footer undo missing: {text}");
-        assert!(text.contains("v art"), "footer art missing: {text}");
-        assert!(text.contains("s skin"), "footer skin missing: {text}");
+        // Post-game footer replaces in-play hints.
+        assert!(
+            text.contains("r again"),
+            "post-game footer missing r again: {text}"
+        );
+        assert!(
+            text.contains("q quit"),
+            "post-game footer missing q quit: {text}"
+        );
+        assert!(
+            !text.contains("u undo"),
+            "post-game footer should not show u undo: {text}"
+        );
+        assert!(
+            !text.contains("^R resign"),
+            "post-game footer should not show ^R resign: {text}"
+        );
     }
 
     #[test]
@@ -827,8 +844,14 @@ mod tests {
         assert!(text.contains("moves"));
         assert!(text.contains("offline"));
         assert!(!text.contains("disconnected"));
-        assert!(text.contains("u undo"));
-        assert!(text.contains("v art"));
-        assert!(text.contains("s skin"));
+        assert!(text.contains("r again"), "post-game footer missing r again");
+        assert!(
+            !text.contains("u undo"),
+            "post-game footer should not show u undo"
+        );
+        assert!(
+            !text.contains("^R resign"),
+            "post-game footer should not show ^R resign"
+        );
     }
 }

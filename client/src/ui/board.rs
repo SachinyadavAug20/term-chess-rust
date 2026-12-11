@@ -82,21 +82,31 @@ fn inner_of(panel: Rect) -> Rect {
 }
 
 /// Compute board geometry from the board panel area (including its frame).
+///
+/// Reserves 2 columns on each side for rank gutters (`"8 "` / `" 8"`) outside
+/// the board border rim, so the Kitty/HD image protocol never covers or
+/// crowds out the rank labels.
 pub fn geometry(panel: Rect, model: &Model) -> BoardGeometry {
     let inner = inner_of(panel);
     let geom = pick_cell_geometry(panel.width, panel.height);
     let board_w = BOARD_SIZE as u16 * geom.cell_w;
     let board_h = BOARD_SIZE as u16 * geom.cell_h;
+    // Reserve 2 columns left + 2 columns right for rank gutters, plus 1 column
+    // each for the board rim. Total extra = 6 columns.
+    let extra = 6u16;
+    let avail_w = inner.width.saturating_sub(extra);
+    let board_w_fit = board_w.min(avail_w);
     let board_x = inner
         .left()
-        .saturating_add(inner.width.saturating_sub(board_w) / 2);
+        .saturating_add(3)
+        .saturating_add((avail_w.saturating_sub(board_w_fit)) / 2);
     let board_y = inner
         .top()
         .saturating_add(inner.height.saturating_sub(board_h + 2) / 2 + 1);
     BoardGeometry {
         board_x,
         board_y,
-        board_w,
+        board_w: board_w_fit,
         board_h,
         cell_w: geom.cell_w,
         cell_h: geom.cell_h,
@@ -352,14 +362,14 @@ impl BoardWidget {
             let rank_label = (b'1' + display_rank) as char;
             let left_y = g.board_y + rank as u16 * g.cell_h + g.cell_h / 2;
 
-            if g.board_x >= 3 {
+            if g.board_x >= inner.left().saturating_add(3) {
                 Paragraph::new(Line::from(Span::styled(
                     format!("{rank_label} "),
                     theme.style(Role::Muted),
                 )))
                 .render(
                     Rect {
-                        x: g.board_x - 3,
+                        x: g.board_x.saturating_sub(3),
                         y: left_y,
                         width: 2,
                         height: 1,
@@ -369,7 +379,7 @@ impl BoardWidget {
             }
 
             let right_x = g.board_x + g.board_w + 1;
-            if right_x + 2 <= area.right() {
+            if right_x.saturating_add(2) <= inner.right() {
                 Paragraph::new(Line::from(Span::styled(
                     format!(" {rank_label}"),
                     theme.style(Role::Muted),
